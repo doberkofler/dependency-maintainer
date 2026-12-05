@@ -94,6 +94,9 @@ async function mailReport(config: FleetConfig, source: Environment, report: Flee
 	if (source.SMTP_HOST === undefined) {
 		throw new Error('SMTP_HOST is required to email the digest.');
 	}
+	if (source.SMTP_USER !== undefined && source.SMTP_PASS === undefined) {
+		throw new Error('SMTP_PASS is required when SMTP_USER is set.');
+	}
 	const from = config.mail.from ?? source.SMTP_FROM;
 	if (from === undefined) {
 		throw new Error('Set mail.from or SMTP_FROM to the sender address.');

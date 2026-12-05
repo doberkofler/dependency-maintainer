@@ -1,17 +1,22 @@
 import {z} from 'zod';
 
+/** Treats an empty CI variable as unset instead of failing validation. */
+function emptyAsUndefined<T extends z.ZodType>(schema: T): z.ZodType<z.output<T> | undefined> {
+	return z.preprocess((value) => (value === '' ? undefined : value), schema.optional());
+}
+
 const environmentSchema = z.object({
-	GITHUB_TOKEN: z.string().min(1).optional(),
+	GITHUB_TOKEN: emptyAsUndefined(z.string().min(1)),
 	GITHUB_API_URL: z.url().default('https://api.github.com'),
-	SMTP_HOST: z.string().min(1).optional(),
-	SMTP_PORT: z.coerce.number().int().positive().max(65_535).default(587),
+	SMTP_HOST: emptyAsUndefined(z.string().min(1)),
+	SMTP_PORT: z.preprocess((value) => (value === '' ? undefined : value), z.coerce.number().int().positive().max(65_535).default(587)),
 	SMTP_SECURE: z
 		.string()
 		.optional()
 		.transform((value) => value === 'true'),
-	SMTP_USER: z.string().min(1).optional(),
-	SMTP_PASS: z.string().min(1).optional(),
-	SMTP_FROM: z.email().optional(),
+	SMTP_USER: emptyAsUndefined(z.string().min(1)),
+	SMTP_PASS: emptyAsUndefined(z.string().min(1)),
+	SMTP_FROM: emptyAsUndefined(z.email()),
 });
 
 export type Environment = z.output<typeof environmentSchema>;
