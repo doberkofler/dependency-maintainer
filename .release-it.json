@@ -19,6 +19,7 @@
 		}
 	},
 	"hooks": {
-		"before:init": "pnpm verify"
+		"before:init": "pnpm verify",
+		"after:bump": "pnpm exec oxfmt CHANGELOG.md"
 	}
 }
