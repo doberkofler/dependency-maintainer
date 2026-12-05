@@ -1,0 +1,24 @@
+{
+	"git": {
+		"commitMessage": "chore(release): ${version}",
+		"tagName": "v${version}",
+		"requireCleanWorkingDir": true
+	},
+	"github": {
+		"release": true
+	},
+	"npm": {
+		"publish": false
+	},
+	"plugins": {
+		"@release-it/conventional-changelog": {
+			"preset": {
+				"name": "conventionalcommits"
+			},
+			"infile": "CHANGELOG.md"
+		}
+	},
+	"hooks": {
+		"before:init": "pnpm verify"
+	}
+}

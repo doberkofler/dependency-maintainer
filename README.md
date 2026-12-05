@@ -188,3 +188,14 @@ pnpm verify
 `skipLibCheck` is enabled because the `@types/nodemailer` SMTP error typings conflict with Node 26's `ErrnoException`; project sources are still checked with the full strict configuration.
 
 Integration tests run against a temporary local registry with npm and pnpm, plus a local GitHub API stub and SMTP server for the fleet digest. The repository is MIT-licensed.
+
+## Release
+
+Commits follow Conventional Commits; the Husky `commit-msg` hook rejects other messages. Releases run locally:
+
+```sh
+GITHUB_TOKEN=$(gh auth token) pnpm release           # version from commits
+GITHUB_TOKEN=$(gh auth token) pnpm release 0.1.0     # explicit version
+```
+
+`release-it` runs `pnpm verify`, prepends `CHANGELOG.md`, updates the package version, commits `chore(release): <version>`, tags `v<version>`, pushes, and creates the GitHub release. npm publishing is disabled in `.release-it.json`.
