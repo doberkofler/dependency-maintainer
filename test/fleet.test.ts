@@ -1,0 +1,337 @@
+import {execFile} from 'node:child_process';
+import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {createServer, type Server as HttpServer} from 'node:http';
+import {createServer as createNetServer} from 'node:net';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {type TestContext, test} from 'node:test';
+import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
+import assert from 'node:assert/strict';
+
+import {z} from 'zod';
+
+const exec = promisify(execFile);
+const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+const packageName = 'fleet-fixture';
+const fleetReport = z.object({
+	version: z.literal(1),
+	generatedAt: z.string(),
+	owner: z.string(),
+	repositories: z.array(
+		z.object({
+			name: z.string(),
+			status: z.string(),
+			checks: z.string(),
+			latestRelease: z.object({tag: z.string(), url: z.string()}).nullable(),
+			totals: z.object({outdated: z.number(), eligible: z.number()}),
+			findings: z.array(z.object({package: z.string(), current: z.string(), latest: z.string(), target: z.string().optional()})),
+			problems: z.array(z.unknown()),
+		}),
+	),
+});
+
+async function temporary(context: TestContext): Promise<string> {
+	const root = await mkdtemp(join(tmpdir(), 'dependency-maintainer-fleet-'));
+	context.after(() => rm(root, {force: true, recursive: true}));
+	return root;
+}
+
+async function run(root: string, env: Record<string, string>, ...args: string[]): Promise<{stdout: string; stderr: string; code: number}> {
+	try {
+		return {
+			...(await exec(process.execPath, [cli, '--root', root, ...args], {timeout: 60_000, env: {...process.env, ...env}})),
+			code: 0,
+		};
+	} catch (error) {
+		return z.object({stdout: z.string(), stderr: z.string(), code: z.number()}).parse(error);
+	}
+}
+
+async function listen(server: HttpServer): Promise<string> {
+	server.listen(0, '127.0.0.1');
+	await new Promise<void>((ready, reject) => {
+		server.once('listening', ready);
+		server.once('error', reject);
+	});
+	const address = server.address();
+	assert(address && typeof address !== 'string');
+	return `http://127.0.0.1:${address.port}`;
+}
+
+type Closable = {
+	close: (callback: (error?: Error) => void) => unknown;
+	closeAllConnections?: () => void;
+};
+
+function close(server: Closable): Promise<void> {
+	server.closeAllConnections?.();
+	return new Promise<void>((closed, reject) => {
+		server.close((error) => {
+			if (error) {
+				reject(error);
+			} else {
+				closed();
+			}
+		});
+	});
+}
+
+async function registryServer(context: TestContext): Promise<{url: string; publish: () => void}> {
+	const versions = ['1.0.0', '1.1.0', '2.0.0'];
+	let available = versions.slice(0, 1);
+	const server = createServer((request, response) => {
+		if (request.url === `/${packageName}`) {
+			const metadata = {
+				name: packageName,
+				'dist-tags': {latest: available.at(-1)},
+				versions: Object.fromEntries(available.map((version) => [version, {name: packageName, version}])),
+			};
+			response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(metadata));
+		} else {
+			response.writeHead(404).end();
+		}
+	});
+	const url = await listen(server);
+	context.after(() => close(server));
+	return {
+		url,
+		publish: () => {
+			available = versions;
+		},
+	};
+}
+
+async function sourceCheckout(context: TestContext, registry: string): Promise<string> {
+	const root = await temporary(context);
+	await writeFile(
+		join(root, 'package.json'),
+		JSON.stringify({private: true, packageManager: 'npm@12.2.3', dependencies: {[packageName]: '^1.0.0'}}),
+	);
+	await writeFile(join(root, '.npmrc'), `registry=${registry}\ncache=${join(root, '.cache')}\n`);
+	await writeFile(join(root, '.gitignore'), '.cache/\n');
+	await exec('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], {cwd: root, env: {...process.env}});
+	await exec('git', ['init', '-b', 'main'], {cwd: root});
+	await exec('git', ['add', '.'], {cwd: root});
+	await exec('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-m', 'fixture'], {cwd: root});
+	return root;
+}
+
+async function githubServer(context: TestContext, cloneUrl: string): Promise<string> {
+	const repositories = [
+		{
+			name: 'archived-repo',
+			full_name: 'fleet-owner/archived-repo',
+			private: false,
+			archived: true,
+			disabled: false,
+			fork: false,
+			default_branch: 'main',
+			pushed_at: '2026-01-01T00:00:00Z',
+			html_url: 'https://github.example/fleet-owner/archived-repo',
+			clone_url: cloneUrl,
+		},
+		{
+			name: 'private-repo',
+			full_name: 'fleet-owner/private-repo',
+			private: true,
+			archived: false,
+			disabled: false,
+			fork: false,
+			default_branch: 'main',
+			pushed_at: '2026-02-01T00:00:00Z',
+			html_url: 'https://github.example/fleet-owner/private-repo',
+			clone_url: cloneUrl,
+		},
+		{
+			name: 'sample-repo',
+			full_name: 'fleet-owner/sample-repo',
+			private: false,
+			archived: false,
+			disabled: false,
+			fork: false,
+			default_branch: 'main',
+			pushed_at: '2026-03-01T00:00:00Z',
+			html_url: 'https://github.example/fleet-owner/sample-repo',
+			clone_url: cloneUrl,
+		},
+	];
+	const server = createServer((request, response) => {
+		const path = (request.url ?? '').split('?')[0];
+		if (path === '/user') {
+			response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({login: 'fleet-owner'}));
+		} else if (path === '/users/fleet-owner') {
+			response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({type: 'User'}));
+		} else if (path === '/user/repos') {
+			response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(repositories));
+		} else if (path === '/repos/fleet-owner/sample-repo/releases/latest') {
+			response
+				.writeHead(200, {'content-type': 'application/json'})
+				.end(JSON.stringify({tag_name: 'v1.2.3', html_url: 'https://github.example/release', published_at: '2026-02-15T00:00:00Z'}));
+		} else if (path === '/repos/fleet-owner/sample-repo/commits/main/check-runs') {
+			response
+				.writeHead(200, {'content-type': 'application/json'})
+				.end(JSON.stringify({check_runs: [{status: 'completed', conclusion: 'success'}]}));
+		} else if (path === '/repos/fleet-owner/sample-repo/deployments') {
+			response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify([]));
+		} else {
+			response.writeHead(404).end();
+		}
+	});
+	const url = await listen(server);
+	context.after(() => close(server));
+	return url;
+}
+
+type Mailbox = {readonly port: number; readonly messages: string[]; readonly server: Closable};
+
+async function smtpServer(): Promise<Mailbox> {
+	const messages: string[] = [];
+	const server = createNetServer((socket) => {
+		socket.write('220 localhost ESMTP dependency-maintainer\r\n');
+		let buffer = '';
+		let dataMode = false;
+		socket.on('data', (chunk: Buffer) => {
+			buffer += chunk.toString('utf8');
+			for (;;) {
+				if (dataMode) {
+					const end = buffer.indexOf('\r\n.\r\n');
+					if (end === -1) {
+						return;
+					}
+					messages.push(buffer.slice(0, end));
+					buffer = buffer.slice(end + 5);
+					dataMode = false;
+					socket.write('250 2.0.0 queued\r\n');
+					continue;
+				}
+				const end = buffer.indexOf('\r\n');
+				if (end === -1) {
+					return;
+				}
+				const line = buffer.slice(0, end);
+				buffer = buffer.slice(end + 2);
+				const command = line.toUpperCase();
+				if (command.startsWith('EHLO')) {
+					socket.write('250-localhost\r\n250 SIZE 10485760\r\n');
+				} else if (command.startsWith('DATA')) {
+					dataMode = true;
+					socket.write('354 End data with <CR><LF>.<CR><LF>\r\n');
+				} else if (command.startsWith('QUIT')) {
+					socket.write('221 Bye\r\n');
+					socket.end();
+				} else {
+					socket.write('250 OK\r\n');
+				}
+			}
+		});
+	});
+	server.listen(0, '127.0.0.1');
+	await new Promise<void>((ready, reject) => {
+		server.once('listening', ready);
+		server.once('error', reject);
+	});
+	const address = server.address();
+	assert(address && typeof address !== 'string');
+	return {port: address.port, messages, server};
+}
+
+async function fleetFixture(context: TestContext, mail?: {port: number}): Promise<{root: string; env: Record<string, string>}> {
+	const root = await temporary(context);
+	const registry = await registryServer(context);
+	const source = await sourceCheckout(context, registry.url);
+	registry.publish();
+	const api = await githubServer(context, `file://${source}`);
+	const config = {
+		owner: 'fleet-owner',
+		concurrency: 1,
+		checkout: join(root, 'checkouts'),
+		scan: {},
+		...(mail === undefined
+			? {}
+			: {
+					mail: {
+						to: ['dev@example.com'],
+						from: 'fleet@example.com',
+					},
+				}),
+	};
+	await writeFile(join(root, 'dependency-maintainer.fleet.json'), JSON.stringify(config));
+	await mkdir(join(root, 'checkouts'), {recursive: true});
+	return {
+		root,
+		env: {
+			GITHUB_TOKEN: 'test-token',
+			GITHUB_API_URL: api,
+			...(mail === undefined ? {} : {SMTP_HOST: '127.0.0.1', SMTP_PORT: String(mail.port), SMTP_SECURE: 'false'}),
+		},
+	};
+}
+
+await test('fleet check inventories GitHub repositories, scans clones, and renders an HTML digest', async (context) => {
+	const {root, env} = await fleetFixture(context);
+	const htmlPath = join(root, 'reports', 'digest.html');
+	const checked = await run(root, env, 'fleet', 'check', '--json', '--html', htmlPath);
+	assert.equal(checked.code, 0, checked.stderr || checked.stdout);
+	const report = fleetReport.parse(JSON.parse(checked.stdout));
+	assert.equal(report.owner, 'fleet-owner');
+	assert.deepEqual(
+		report.repositories.map(({name, status}) => ({name, status})),
+		[
+			{name: 'archived-repo', status: 'skipped'},
+			{name: 'private-repo', status: 'updates'},
+			{name: 'sample-repo', status: 'updates'},
+		],
+	);
+	await writeFile('/tmp/fleet-debug.json', JSON.stringify(report.repositories, null, 2));
+	const sample = report.repositories.find(({name}) => name === 'sample-repo');
+	assert(sample);
+	assert.equal(sample.checks, 'success');
+	assert.equal(sample.latestRelease?.tag, 'v1.2.3');
+	assert.deepEqual(
+		sample.findings.map(({package: dependency, current, latest, target}) => ({dependency, current, latest, target})),
+		[{dependency: packageName, current: '1.0.0', latest: '2.0.0', target: '1.1.0'}],
+	);
+	assert.equal(sample.totals.outdated, 1);
+	assert.equal(sample.totals.eligible, 1);
+	const html = await readFile(htmlPath, 'utf8');
+	assert.match(html, /Dependency maintenance digest/);
+	assert.match(html, /sample-repo/);
+	assert.match(html, /Updates available/);
+	assert.match(html, new RegExp(packageName));
+});
+
+await test('fleet check emails the HTML digest over SMTP', async (context) => {
+	const mailbox = await smtpServer();
+	context.after(() => close(mailbox.server));
+	const {root, env} = await fleetFixture(context, {port: mailbox.port});
+	const checked = await run(root, env, 'fleet', 'check', '--json', '--mail');
+	assert.equal(checked.code, 0, checked.stderr || checked.stdout);
+	assert.equal(mailbox.messages.length, 1);
+	const message = mailbox.messages[0] ?? '';
+	assert.match(message, /To: dev@example.com/);
+	assert.match(message, /From: fleet@example.com/);
+	assert.match(message, /Subject: Dependency maintenance digest/);
+	assert.match(message, /sample-repo/);
+	assert.match(message, /Dependency maintenance digest/);
+});
+
+await test('fleet inventory reports private, archived, and fork state without cloning', async (context) => {
+	const {root, env} = await fleetFixture(context);
+	const listed = await run(root, env, 'fleet', 'inventory', '--json');
+	assert.equal(listed.code, 0, listed.stderr || listed.stdout);
+	const inventory = z
+		.object({
+			owner: z.string(),
+			repositories: z.array(z.object({name: z.string(), private: z.boolean(), archived: z.boolean(), fork: z.boolean()})),
+		})
+		.parse(JSON.parse(listed.stdout));
+	assert.deepEqual(
+		inventory.repositories.map(({name, private: isPrivate, archived}) => ({name, private: isPrivate, archived})),
+		[
+			{name: 'archived-repo', private: false, archived: true},
+			{name: 'private-repo', private: true, archived: false},
+			{name: 'sample-repo', private: false, archived: false},
+		],
+	);
+});

@@ -6,7 +6,7 @@ import {validRange} from 'semver';
 import {z} from 'zod';
 
 const commandSchema = z.tuple([z.string().min(1)]).rest(z.string());
-const configSchema = z.strictObject({
+export const configSchema = z.strictObject({
 	exclude: z.array(z.string().min(1)).default([]),
 	verify: commandSchema.optional(),
 	verifyByProject: z.record(z.string(), commandSchema).default({}),
@@ -62,6 +62,7 @@ const cliOptions = {
 		project: {type: 'string'},
 		json: {type: 'boolean'},
 		html: {type: 'string'},
+		mail: {type: 'boolean'},
 		all: {type: 'boolean'},
 		apply: {type: 'boolean'},
 		help: {type: 'boolean', short: 'h'},

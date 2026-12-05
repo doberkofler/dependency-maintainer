@@ -2,6 +2,8 @@
 
 Find outdated npm and pnpm dependencies across a checkout. Generate CI reports or batch exact updates, verify them in a temporary copy, and apply the verified manifest and lockfile changes.
 
+It can also inventory every repository of a GitHub account, scan each one in a local checkout cache, and email a single HTML digest for the whole fleet.
+
 ## Run
 
 Requires Node.js 26+, npm or pnpm on `PATH` for the projects you manage, and macOS or Linux.
@@ -26,6 +28,23 @@ dependency-maintainer update '.:devDependencies:typescript' --apply
 ```
 
 The scan root defaults to the current directory; use `--root` to scan elsewhere. `--project` selects a manifest directory relative to that root, using `.` for the root itself. JSON includes stable finding IDs and separate scan problems. The HTML report opens directly in a browser. Schedule `check` in your CI system and retain the generated reports as artifacts.
+
+### Fleet digest
+
+```sh
+export GITHUB_TOKEN=$(gh auth token)
+dependency-maintainer fleet inventory
+dependency-maintainer fleet check --html reports/digest.html
+dependency-maintainer fleet check --json --html reports/digest.html --mail
+```
+
+- `fleet inventory` lists every repository owned by the configured account, including private repositories. GitHub is the source of truth, so a repository that was never cloned locally is still reported.
+- `fleet check` clones or refreshes each selected repository in a local cache, scans its npm/pnpm lockfiles, and renders one digest. Repositories without an npm/pnpm project, forks, and archived repositories stay visible with a status instead of disappearing.
+- For each repository the digest includes the checked commit, latest release, latest check-run result, latest deployment state, outdated dependencies, and scan problems. Metadata lookups are best effort and appear as warnings rather than hiding the dependency result.
+- `--mail` sends the digest itself as the HTML email body. No attachment, tracker, or remote image is added. SMTP settings come from the environment (see below).
+- `fleet check` exits `2` when any selected repository has scan problems, after it has written and mailed the report.
+
+Exit codes are the same for both modes.
 
 | Exit code     | Meaning                                                       |
 | ------------- | ------------------------------------------------------------- |
@@ -54,6 +73,101 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 - `verify` gives the default command as an argument array. `verifyByProject` overrides it by **lockfile owner**, so a workspace test runs once from the workspace root even when updating a single member.
 - A `defer` rule matches a package and target SemVer range; add `project` to restrict it to a relative manifest directory. An eligible lower target can still be selected.
 
+### Fleet configuration
+
+`fleet` reads `dependency-maintainer.fleet.json` from the root, or `--config <path>`. The scan section accepts the same keys as `dependency-maintainer.config.json`.
+
+```json
+{
+	"owner": "doberkofler",
+	"repositories": {
+		"include": ["*"],
+		"exclude": ["archived-experiment"],
+		"forks": false,
+		"archived": false,
+		"disabled": false
+	},
+	"checkout": ".dependency-maintainer/checkouts",
+	"concurrency": 2,
+	"scan": {
+		"verify": ["pnpm", "verify"],
+		"exclude": ["fixtures/**"]
+	},
+	"mail": {
+		"to": ["maintainer@example.com"],
+		"from": "dependency-maintainer@example.com",
+		"subject": "Dependency maintenance digest"
+	}
+}
+```
+
+- `owner` is a user or organization account. The authenticated token must be able to read every repository that should appear; use a fine-grained token with contents, checks, and deployments read access, or a GitHub App installation token.
+- `repositories.include` and `exclude` match repository names. Forks, archived, and disabled repositories are listed but skipped unless enabled here.
+- `checkout` holds shallow clones. Every run fetches the default branch and discards untracked files, so the directory must be dedicated to this tool. Keep it out of version control, for example by adding `.dependency-maintainer/` to `.gitignore`.
+- `scan` is used only for reporting; fleet mode never applies updates. Verification is not required to mark an upgrade as eligible.
+- `mail.from` falls back to `SMTP_FROM`. Only recipients configured here receive the digest.
+
+### Mail environment
+
+| Variable                 | Purpose                                                                  |
+| ------------------------ | ------------------------------------------------------------------------ |
+| `GITHUB_TOKEN`           | Required for `fleet`; determines which private repositories are visible. |
+| `GITHUB_API_URL`         | Optional API base for tests; defaults to `https://api.github.com`.       |
+| `SMTP_HOST`              | Required with `--mail`.                                                  |
+| `SMTP_PORT`              | Defaults to `587`.                                                       |
+| `SMTP_SECURE`            | Set to `true` for implicit TLS.                                          |
+| `SMTP_USER`, `SMTP_PASS` | Optional SMTP authentication.                                            |
+| `SMTP_FROM`              | Default sender when `mail.from` is absent.                               |
+
+The digest is generated locally and sent directly over SMTP. It uses inline styles, contains no remote images or scripts, and includes a plain-text alternative.
+
+### Weekly email in a private repository
+
+Keep the fleet configuration and secrets in a private repository, not here. A scheduled workflow can check out the public tool and run it against the configuration:
+
+```yaml
+name: dependency-digest
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: doberkofler/dependency-maintainer
+          path: .tool
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile && pnpm build
+        working-directory: .tool
+      - run: node .tool/dist/cli.js fleet check --html reports/digest.html --mail
+        env:
+          GITHUB_TOKEN: ${{ secrets.FLEET_TOKEN }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_SECURE: ${{ secrets.SMTP_SECURE }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+      - uses: actions/upload-artifact@v5
+        with:
+          name: dependency-digest
+          path: reports/digest.html
+```
+
+`GITHUB_TOKEN` inside Actions is scoped to the workflow repository, so cross-repository access needs a fine-grained token or a GitHub App token stored as `FLEET_TOKEN`. Artifacts inherit the private repository's access control.
+
 ## Coverage and updates
 
 - Discovery finds standalone manifests and npm/pnpm workspaces. Manager evidence comes from `packageManager`, lockfiles, and workspace configuration. Hidden directories and common generated directories are skipped.
@@ -71,4 +185,6 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-Integration tests run against a temporary local registry with npm and pnpm. The repository is MIT-licensed.
+`skipLibCheck` is enabled because the `@types/nodemailer` SMTP error typings conflict with Node 26's `ErrnoException`; project sources are still checked with the full strict configuration.
+
+Integration tests run against a temporary local registry with npm and pnpm, plus a local GitHub API stub and SMTP server for the fleet digest. The repository is MIT-licensed.

@@ -7,7 +7,13 @@ import {z} from 'zod';
 
 import {apply} from './apply.js';
 import {errorMessage, parseCli, readConfig} from './config.js';
-import {describe, plain, print, showInventory, showReport, writeReport} from './output.js';
+import {environment, type Environment} from './environment.js';
+import {fleetProblems, runFleet, type FleetReport} from './fleet.js';
+import {readFleetConfig, type FleetConfig} from './fleetConfig.js';
+import {listRepositories} from './github.js';
+import {renderFleetReport, renderFleetText} from './html.js';
+import {sendMail} from './mail.js';
+import {describe, plain, print, showInventory, showReport, writeHtml, writeReport} from './output.js';
 import {discover, portablePath, type Inventory} from './project.js';
 import {isUpdate, scan, type Report} from './scan.js';
 
@@ -17,12 +23,15 @@ const HELP = `Usage: dependency-maintainer <command> [options]
   check                        Report outdated dependencies found in lockfiles
   explain <id>                 Explain a finding from a fresh scan
   update <id> | --all          Preview eligible updates; --apply verifies and applies them
+  fleet inventory              Inventory every repository owned by the configured GitHub account
+  fleet check                  Clone, scan, and report every selected repository
 
   --root <path>                Scan directory (default: current directory)
-  --config <path>              Config file (default: dependency-maintainer.config.json under the root)
+  --config <path>              Config file (default: dependency-maintainer.config.json or dependency-maintainer.fleet.json)
   --project <path>             Limit check, explain, or update to a project relative to the root
   --json                       Write machine-readable output to stdout
-  --html <path>                Write an HTML report (check only)
+  --html <path>                Write an HTML report (check or fleet check)
+  --mail                       Email the fleet digest (fleet check only)
   -h, --help                   Show this help
   -v, --version                Show the version
 
@@ -65,6 +74,95 @@ async function updateCommand(
 	return canApply ? (options.apply && id !== undefined && !updates.length ? 1 : 0) : 2;
 }
 
+function fleetText(report: FleetReport): string {
+	const active = report.repositories.filter((repository) => repository.status !== 'skipped');
+	const skipped = report.repositories.length - active.length;
+	return [
+		`${active.length} active repository(ies) of ${report.repositories.length} for ${report.owner}, generated ${report.generatedAt}.`,
+		...active.map(
+			(repository) =>
+				`${repository.name}  ${repository.status}${repository.reason === null ? '' : ` · ${repository.reason}`} · ${repository.totals.outdated} outdated, ${repository.totals.eligible} eligible`,
+		),
+		...(skipped > 0 ? [`${skipped} repository(ies) skipped by configuration.`] : []),
+	].join('\n');
+}
+
+async function mailReport(config: FleetConfig, source: Environment, report: FleetReport, html: string): Promise<void> {
+	if (config.mail === undefined) {
+		throw new Error('Fleet mail is not configured. Add a "mail" section to the fleet configuration.');
+	}
+	if (source.SMTP_HOST === undefined) {
+		throw new Error('SMTP_HOST is required to email the digest.');
+	}
+	const from = config.mail.from ?? source.SMTP_FROM;
+	if (from === undefined) {
+		throw new Error('Set mail.from or SMTP_FROM to the sender address.');
+	}
+	await sendMail(
+		{
+			host: source.SMTP_HOST,
+			port: source.SMTP_PORT,
+			secure: source.SMTP_SECURE,
+			user: source.SMTP_USER,
+			pass: source.SMTP_PASS,
+			from,
+			to: config.mail.to,
+			subject: config.mail.subject ?? `Dependency maintenance digest - ${report.generatedAt.slice(0, 10)}`,
+		},
+		{html, text: renderFleetText(report)},
+	);
+	console.error(plain(`Digest mailed to ${config.mail.to.join(', ')}.`));
+}
+
+async function fleetCommand(
+	subcommand: string | undefined,
+	values: ReturnType<typeof parseCli>['values'],
+	root: string,
+	signal: AbortSignal,
+): Promise<number> {
+	const config = await readFleetConfig(root, values.config);
+	const source = environment();
+	if (source.GITHUB_TOKEN === undefined) {
+		throw new Error('GITHUB_TOKEN is required to inventory repositories, including private ones.');
+	}
+	if (subcommand === 'inventory') {
+		const repositories = await listRepositories({
+			owner: config.owner,
+			apiUrl: source.GITHUB_API_URL,
+			token: source.GITHUB_TOKEN,
+			signal,
+		});
+		print(
+			{version: 1, owner: config.owner, repositories},
+			values.json ?? false,
+			() =>
+				`${repositories.length} repository(ies) for ${config.owner}.\n${repositories
+					.map(
+						(repository) =>
+							`${repository.name}  ${repository.private ? 'private' : 'public'}${repository.archived ? ' · archived' : ''}${repository.fork ? ' · fork' : ''} · ${repository.defaultBranch} · pushed ${repository.pushedAt?.slice(0, 10) ?? 'never'}`,
+					)
+					.join('\n')}`,
+		);
+		return 0;
+	}
+	const report = await runFleet({
+		root,
+		config,
+		apiUrl: source.GITHUB_API_URL,
+		token: source.GITHUB_TOKEN,
+		signal,
+	});
+	const html = renderFleetReport(report);
+	if (values.html !== undefined) {
+		console.error(plain(`HTML report: ${await writeHtml(values.html, html)}`));
+	}
+	print(report, values.json ?? false, () => fleetText(report));
+	if (values.mail ?? false) {
+		await mailReport(config, source, report, html);
+	}
+	return fleetProblems(report) > 0 ? 2 : 0;
+}
+
 async function main(args: readonly string[], signal: AbortSignal): Promise<number> {
 	const {
 		values,
@@ -79,11 +177,21 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 		console.log(HELP);
 		return 0;
 	}
-	if (
+	const fleetInvalid =
 		extra.length > 0 ||
-		(command !== 'discover' && command !== 'check' && command !== 'explain' && command !== 'update') ||
-		(command !== 'update' && (values.apply || values.all)) ||
-		(command !== 'check' && values.html !== undefined) ||
+		(id !== 'inventory' && id !== 'check') ||
+		(values.apply ?? false) ||
+		(values.all ?? false) ||
+		values.project !== undefined ||
+		(id === 'inventory' && (values.html !== undefined || (values.mail ?? false)));
+	if (
+		(command === 'fleet' && fleetInvalid) ||
+		extra.length > 0 ||
+		(command !== 'discover' && command !== 'check' && command !== 'explain' && command !== 'update' && command !== 'fleet') ||
+		(command !== 'update' && (values.apply ?? false)) ||
+		(command !== 'update' && (values.all ?? false)) ||
+		(command !== 'check' && command !== 'fleet' && values.html !== undefined) ||
+		(command !== 'fleet' && (values.mail ?? false)) ||
 		(command === 'discover' && values.project !== undefined) ||
 		((command === 'check' || command === 'discover') && id !== undefined) ||
 		(command === 'explain' && id === undefined) ||
@@ -95,6 +203,9 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 		throw new Error('Supported platforms: macOS and Linux.');
 	}
 	const root = await realpath(resolve(values.root ?? '.'));
+	if (command === 'fleet') {
+		return fleetCommand(id, values, root, signal);
+	}
 	const config = await readConfig(root, values.config);
 	const inventory = await discover(root, config);
 	signal.throwIfAborted();

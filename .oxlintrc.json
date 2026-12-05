@@ -34,5 +34,13 @@
 		"typescript/require-await": "error",
 		"typescript/return-await": ["error", "error-handling-correctness-only"]
 	},
-	"ignorePatterns": ["dist/"]
+	"ignorePatterns": ["dist/"],
+	"overrides": [
+		{
+			"files": ["src/environment.ts", "test/**/*.ts"],
+			"rules": {
+				"node/no-process-env": "off"
+			}
+		}
+	]
 }

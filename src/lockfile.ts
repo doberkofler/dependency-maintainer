@@ -5,6 +5,7 @@ import {valid} from 'semver';
 import {parse} from 'yaml';
 import {z} from 'zod';
 
+import {errorMessage} from './config.js';
 import {type Scope, type Section} from './project.js';
 
 const npmEntry = z.object({
@@ -77,5 +78,10 @@ export async function readLock(scope: Scope, directory: string = scope.directory
 	if (!scope.lockfile) {
 		throw new Error('No supported lockfile. Generate one with your package manager and retry.');
 	}
-	return parseLock(scope, await readFile(join(directory, scope.lockfile), 'utf8'));
+	const name = scope.lockfile;
+	try {
+		return parseLock(scope, await readFile(join(directory, name), 'utf8'));
+	} catch (cause) {
+		throw new Error(`Invalid ${name}: ${errorMessage(cause)}`, {cause});
+	}
 }

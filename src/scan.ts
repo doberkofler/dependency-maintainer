@@ -88,12 +88,15 @@ async function lookup(scope: Scope, name: string, signal: AbortSignal): Promise<
 	return registrySchema.parse(JSON.parse(text));
 }
 
+type DecideOptions = {readonly requireVerification: boolean};
+
 function decide(
 	declaration: Declaration,
 	current: string,
 	metadata: z.output<typeof metadataSchema>,
 	project: Project,
 	config: Config,
+	options: DecideOptions,
 ): Finding | undefined {
 	const latest = valid(metadata['dist-tags'].latest);
 	if (!latest) {
@@ -124,7 +127,12 @@ function decide(
 	const occurrences = sections
 		.filter((section) => section !== 'peerDependencies')
 		.filter((section) => Object.hasOwn(project.manifest[section], declaration.package)).length;
-	if (target !== undefined && replacement !== undefined && project.scope.verify && occurrences === 1) {
+	if (
+		target !== undefined &&
+		replacement !== undefined &&
+		(project.scope.verify !== undefined || !options.requireVerification) &&
+		occurrences === 1
+	) {
 		let reason = replacement === declaration.declared ? 'Lockfile refresh only.' : 'Update the declaration and lockfile.';
 		if (target !== latest) {
 			reason += ` Latest ${latest} requires review${latestDeferred ? `: ${latestDeferred}` : ''}.`;
@@ -133,7 +141,12 @@ function decide(
 	}
 
 	if (target !== undefined) {
-		const reason = occurrences > 1 ? 'Declared in multiple install sections.' : 'Configure verification before applying updates.';
+		const reason =
+			occurrences > 1
+				? 'Declared in multiple install sections.'
+				: options.requireVerification
+					? 'Configure verification before applying updates.'
+					: 'Unsupported declaration change.';
 		return {...result, status: 'manual', target, reason};
 	}
 	return latestDeferred
@@ -146,6 +159,7 @@ function taskQueue(
 	locks: ReadonlyMap<Scope, Lock>,
 	report: {findings: Finding[]; problems: Problem[]},
 	config: Config,
+	options: DecideOptions,
 	signal: AbortSignal,
 ): (() => Promise<void>)[] {
 	const lookups = new Map<Scope, Map<string, ReturnType<typeof lookup>>>();
@@ -181,7 +195,7 @@ function taskQueue(
 				}
 				const metadata = cache.get(declaration.package) ?? lookup(project.scope, declaration.package, signal);
 				cache.set(declaration.package, metadata);
-				const finding = decide(declaration, locked.version, await metadata, project, config);
+				const finding = decide(declaration, locked.version, await metadata, project, config, options);
 				if (finding) {
 					report.findings.push(finding);
 				}
@@ -193,12 +207,16 @@ function taskQueue(
 	});
 }
 
+export type ScanOptions = {readonly requireVerification?: boolean};
+
 export async function scan(
 	inventory: Inventory,
 	requestedProject: string | undefined,
 	config: Config,
 	signal: AbortSignal,
+	scanOptions: ScanOptions = {},
 ): Promise<Report> {
+	const options: DecideOptions = {requireVerification: scanOptions.requireVerification ?? true};
 	const projects = inventory.projects.filter((project) => requestedProject === undefined || project.path === requestedProject);
 	if (requestedProject !== undefined && projects.length === 0) {
 		throw new Error(`Unknown or unsupported project: ${requestedProject}`);
@@ -219,7 +237,7 @@ export async function scan(
 			}
 		}),
 	);
-	const tasks = taskQueue(projects, locks, {findings, problems}, config, signal);
+	const tasks = taskQueue(projects, locks, {findings, problems}, config, options, signal);
 	let next = 0;
 	async function worker(): Promise<void> {
 		for (;;) {
