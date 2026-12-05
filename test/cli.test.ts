@@ -1,0 +1,186 @@
+import {execFile} from 'node:child_process';
+import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {createServer} from 'node:http';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {type TestContext, test} from 'node:test';
+import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
+import assert from 'node:assert/strict';
+
+import {z} from 'zod';
+
+const exec = promisify(execFile);
+const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+const name = 'dependency-maintainer-fixture';
+const fixtureReport = z.object({
+	findings: z.array(z.object({id: z.string(), status: z.string(), current: z.string(), latest: z.string(), target: z.string().optional()})),
+	problems: z.array(z.unknown()),
+});
+
+async function temporary(testContext: TestContext): Promise<string> {
+	const root = await mkdtemp(join(tmpdir(), 'dependency-maintainer-test-'));
+	testContext.after(() => rm(root, {force: true, recursive: true}));
+	return root;
+}
+
+async function run(root: string, ...args: string[]): Promise<{stdout: string; stderr: string; code: number}> {
+	try {
+		return {...(await exec(process.execPath, [cli, '--root', root, ...args], {timeout: 45_000})), code: 0};
+	} catch (error) {
+		return z.object({stdout: z.string(), stderr: z.string(), code: z.number()}).parse(error);
+	}
+}
+
+async function fixtureRegistry(testContext: TestContext): Promise<{url: string; publish: () => void}> {
+	const root = await temporary(testContext);
+	const versions = ['1.0.0', '1.1.0', '2.0.0'];
+	const blobs = new Map<string, Buffer>();
+	for (const version of versions) {
+		const directory = join(root, version);
+		const folder = join(directory, 'package');
+		await mkdir(folder, {recursive: true});
+		await writeFile(join(folder, 'package.json'), JSON.stringify({name, version}));
+		const archive = join(directory, 'fixture.tgz');
+		await exec('tar', ['-czf', archive, '-C', directory, 'package']);
+		blobs.set(version, await readFile(archive));
+	}
+
+	let available = versions.slice(0, 1);
+	let url = '';
+	const server = createServer((request, response) => {
+		const version = request.url?.match(/^\/tarball\/([\d.]+)\.tgz$/)?.[1];
+		const blob = version === undefined ? undefined : blobs.get(version);
+		if (blob) {
+			response.writeHead(200, {'content-type': 'application/octet-stream'}).end(blob);
+		} else if (request.url === `/${name}`) {
+			const metadata = {
+				name,
+				'dist-tags': {latest: available.at(-1)},
+				versions: Object.fromEntries(available.map((item) => [item, {name, version: item, dist: {tarball: `${url}/tarball/${item}.tgz`}}])),
+				time: Object.fromEntries(available.map((item) => [item, '2024-01-01T00:00:00.000Z'])),
+			};
+			response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(metadata));
+		} else {
+			response.writeHead(404).end();
+		}
+	});
+	server.listen(0, '127.0.0.1');
+	await new Promise<void>((ready, reject) => {
+		server.once('listening', ready);
+		server.once('error', reject);
+	});
+	testContext.after(() => {
+		server.closeAllConnections();
+		return new Promise<void>((closed, reject) => {
+			server.close((error) => {
+				if (error) {
+					reject(error);
+				} else {
+					closed();
+				}
+			});
+		});
+	});
+	const address = server.address();
+	assert(address && typeof address !== 'string');
+	url = `http://127.0.0.1:${address.port}`;
+	return {
+		url,
+		publish: () => {
+			available = versions;
+		},
+	};
+}
+
+await test('npm finds a safe in-range alternative, leaves files untouched on failure, and applies a lockfile-only update', async (context) => {
+	const registry = await fixtureRegistry(context);
+	const root = await temporary(context);
+	const manifest = join(root, 'package.json');
+	const lock = join(root, 'package-lock.json');
+	const config = join(root, 'dependency-maintainer.config.json');
+	const npmrc = join(root, '.npmrc');
+	await writeFile(npmrc, `registry=${registry.url}\ncache=${join(root, '.cache')}\n`);
+	const manifestText = `{"private":true,"dependencies":{"${name}":"^1.0.0"}}\n`;
+	await writeFile(manifest, manifestText);
+	await exec('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], {cwd: root});
+	const originalLock = await readFile(lock, 'utf8');
+	registry.publish();
+	await writeFile(config, JSON.stringify({verify: ['node', '-e', 'throw new Error("verification rejected")']}));
+
+	const report = await run(root, 'check', '--json', '--html', join(root, 'report.html'));
+	assert.equal(report.code, 0, report.stderr || report.stdout);
+	const data = fixtureReport.parse(JSON.parse(report.stdout));
+	assert.equal(data.problems.length, 0);
+	assert.deepEqual(data.findings, [{id: `.:dependencies:${name}`, status: 'update', current: '1.0.0', target: '1.1.0', latest: '2.0.0'}]);
+	assert.match(await readFile(join(root, 'report.html'), 'utf8'), /1\.0\.0.*2\.0\.0.*1\.1\.0/);
+	const preview = await run(root, 'update', '--all');
+	assert.equal(preview.code, 0, preview.stderr);
+	assert.match(preview.stdout, /1\.0\.0 → 1\.1\.0/);
+	assert.equal(await readFile(lock, 'utf8'), originalLock);
+
+	const rejected = await run(root, 'update', '--all', '--apply');
+	assert.equal(rejected.code, 1, rejected.stderr || rejected.stdout);
+	assert.match(rejected.stderr, /verification rejected/);
+	assert.equal(await readFile(lock, 'utf8'), originalLock);
+	assert.equal(await readFile(manifest, 'utf8'), manifestText);
+
+	const editDuringVerification = `require('node:fs').appendFileSync(${JSON.stringify(npmrc)}, '# concurrent edit\\n')`;
+	await writeFile(config, JSON.stringify({verify: ['node', '-e', editDuringVerification]}));
+	const raced = await run(root, 'update', '--all', '--apply');
+	assert.equal(raced.code, 1, raced.stderr || raced.stdout);
+	assert.match(raced.stderr, /File changed during the update: .*\.npmrc/);
+	assert.match(await readFile(npmrc, 'utf8'), /# concurrent edit/);
+	assert.equal(await readFile(lock, 'utf8'), originalLock);
+
+	const verifiesVersion = `if (require('${name}/package.json').version !== '1.1.0') process.exit(1)`;
+	await writeFile(config, JSON.stringify({verify: ['node', '-e', verifiesVersion]}));
+	const applied = await run(root, 'update', `.:dependencies:${name}`, '--apply');
+	assert.equal(applied.code, 0, applied.stderr || applied.stdout);
+	assert.match(applied.stdout, /Updated package-lock\.json/);
+	assert.match(await readFile(lock, 'utf8'), /"version": "1\.1\.0"/);
+	assert.equal(await readFile(manifest, 'utf8'), manifestText);
+});
+
+await test('pnpm applies a selected workspace member update and verifies from the lockfile owner', async (context) => {
+	const registry = await fixtureRegistry(context);
+	const root = await temporary(context);
+	await writeFile(join(root, '.npmrc'), `registry=${registry.url}\nstore-dir=.store\n`);
+	await writeFile(join(root, 'package.json'), '{"name":"example-root","private":true}\n');
+	await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n');
+	for (const member of ['web', 'api']) {
+		const path = join(root, 'packages', member);
+		await mkdir(path, {recursive: true});
+		await writeFile(join(path, 'package.json'), JSON.stringify({name: member, dependencies: {[name]: '1.0.0'}}));
+	}
+	await exec('pnpm', ['install', '--lockfile-only', '--ignore-scripts'], {cwd: root});
+	registry.publish();
+	const requireWebVersion = `if(require('./packages/web/node_modules/${name}/package.json').version !== '1.1.0') process.exit(1)`;
+	await writeFile(
+		join(root, 'dependency-maintainer.config.json'),
+		JSON.stringify({verifyByProject: {'.': ['node', '-e', requireWebVersion]}}),
+	);
+	const discovered = await run(root, 'discover');
+	assert.equal(discovered.code, 0, discovered.stderr || discovered.stdout);
+	assert.match(discovered.stdout, /packages\/web {2}pnpm · root \./);
+	await mkdir(join(root, 'outside'));
+	await writeFile(join(root, 'outside/package.json'), '{');
+	const applied = await run(root, 'update', '--all', '--project', 'packages/web', '--apply');
+	assert.equal(applied.code, 0, applied.stderr || applied.stdout);
+	assert.match(applied.stdout, /Updated packages\/web\/package\.json/);
+	assert.match(await readFile(join(root, 'packages/web/package.json'), 'utf8'), /"1\.1\.0"/);
+	assert.match(await readFile(join(root, 'packages/api/package.json'), 'utf8'), /"1\.0\.0"/);
+	assert.match(await readFile(join(root, 'pnpm-lock.yaml'), 'utf8'), /specifier: 1\.1\.0/);
+});
+
+await test('incomplete checks write reports and refuse batch application', async (context) => {
+	const root = await temporary(context);
+	await writeFile(join(root, 'package.json'), '{"packageManager":"npm@12","dependencies":{"example":"1.0.0"}}');
+	const checked = await run(root, 'check', '--json', '--html', join(root, 'reports', 'dependencies.html'));
+	assert.equal(checked.code, 2, checked.stderr || checked.stdout);
+	assert.equal(fixtureReport.parse(JSON.parse(checked.stdout)).problems.length, 1);
+	assert.match(await readFile(join(root, 'reports', 'dependencies.html'), 'utf8'), /No supported lockfile/);
+	const applied = await run(root, 'update', '--all', '--apply');
+	assert.equal(applied.code, 2);
+	assert.match(applied.stderr, /scan was incomplete/);
+});

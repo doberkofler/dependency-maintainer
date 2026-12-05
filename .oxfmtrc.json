@@ -1,0 +1,7 @@
+{
+	"printWidth": 140,
+	"useTabs": true,
+	"singleQuote": true,
+	"bracketSpacing": false,
+	"ignorePatterns": ["dist/", "pnpm-lock.yaml"]
+}

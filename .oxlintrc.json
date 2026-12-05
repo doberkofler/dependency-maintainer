@@ -1,0 +1,38 @@
+{
+	"plugins": ["eslint", "typescript", "node", "import"],
+	"options": {
+		"typeAware": true,
+		"reportUnusedDisableDirectives": "error"
+	},
+	"rules": {
+		"eslint/curly": "error",
+		"eslint/eqeqeq": "error",
+		"eslint/no-eval": "error",
+		"eslint/no-implied-eval": "error",
+		"eslint/no-new-func": "error",
+		"eslint/no-shadow": "error",
+		"eslint/no-throw-literal": "off",
+		"eslint/no-var": "error",
+		"eslint/prefer-const": "warn",
+		"import/consistent-type-specifier-style": ["error", "prefer-inline"],
+		"import/no-duplicates": ["error", {"prefer-inline": true}],
+		"node/no-process-env": "error",
+		"typescript/ban-ts-comment": [
+			"error",
+			{"ts-ignore": true, "ts-expect-error": "allow-with-description", "minimumDescriptionLength": 12}
+		],
+		"typescript/consistent-type-imports": ["error", {"fixStyle": "inline-type-imports"}],
+		"typescript/no-explicit-any": "error",
+		"typescript/no-floating-promises": "error",
+		"typescript/no-misused-promises": "error",
+		"typescript/no-unsafe-argument": "error",
+		"typescript/no-unsafe-assignment": "error",
+		"typescript/no-unsafe-call": "error",
+		"typescript/no-unsafe-member-access": "error",
+		"typescript/no-unsafe-return": "error",
+		"typescript/only-throw-error": "error",
+		"typescript/require-await": "error",
+		"typescript/return-await": ["error", "error-handling-correctness-only"]
+	},
+	"ignorePatterns": ["dist/"]
+}

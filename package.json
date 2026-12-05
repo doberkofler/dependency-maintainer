@@ -1,0 +1,46 @@
+{
+	"name": "dependency-maintainer",
+	"version": "0.1.0",
+	"description": "Find outdated npm and pnpm dependencies and apply verified updates across projects.",
+	"license": "MIT",
+	"author": "Dieter Oberkofler",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/doberkofler/dependency-maintainer.git"
+	},
+	"bin": {
+		"dependency-maintainer": "dist/cli.js"
+	},
+	"files": [
+		"dist",
+		"README.md",
+		"LICENSE"
+	],
+	"type": "module",
+	"scripts": {
+		"build": "tsc -p tsconfig.json",
+		"typecheck": "tsc --noEmit -p tsconfig.json && tsc -p test/tsconfig.json",
+		"lint": "oxlint",
+		"format:check": "oxfmt --check",
+		"test": "pnpm run build && node --test",
+		"verify": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test"
+	},
+	"dependencies": {
+		"jsonc-parser": "3.3.1",
+		"minimatch": "11.0.10",
+		"semver": "7.8.6",
+		"yaml": "2.9.1",
+		"zod": "4.6.7"
+	},
+	"devDependencies": {
+		"@types/node": "26.6.11",
+		"@types/semver": "7.8.0",
+		"oxfmt": "0.81.0",
+		"oxlint": "1.96.0",
+		"oxlint-tsgolint": "7.0.2009",
+		"typescript": "7.0.2"
+	},
+	"engines": {
+		"node": ">=26"
+	}
+}

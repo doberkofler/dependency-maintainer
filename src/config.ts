@@ -1,0 +1,70 @@
+import {readFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {parseArgs} from 'node:util';
+
+import {validRange} from 'semver';
+import {z} from 'zod';
+
+const commandSchema = z.tuple([z.string().min(1)]).rest(z.string());
+const configSchema = z.strictObject({
+	exclude: z.array(z.string().min(1)).default([]),
+	verify: commandSchema.optional(),
+	verifyByProject: z.record(z.string(), commandSchema).default({}),
+	defer: z
+		.array(
+			z.strictObject({
+				package: z.string().min(1),
+				project: z.string().min(1).optional(),
+				to: z.string().refine((value) => validRange(value) !== null, 'Expected a semantic version or range'),
+				reason: z.string().min(1),
+			}),
+		)
+		.default([]),
+});
+
+export type Config = z.output<typeof configSchema>;
+
+export function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+export function isMissing(error: unknown): boolean {
+	return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+}
+
+export async function readConfig(root: string, explicitPath: string | undefined): Promise<Config> {
+	const path = explicitPath === undefined ? resolve(root, 'dependency-maintainer.config.json') : resolve(explicitPath);
+	let text: string;
+	try {
+		text = await readFile(path, 'utf8');
+	} catch (error) {
+		if (explicitPath === undefined && isMissing(error)) {
+			return configSchema.parse({});
+		}
+		throw error;
+	}
+	try {
+		return configSchema.parse(JSON.parse(text));
+	} catch (cause) {
+		throw new Error(`Invalid configuration ${path}: ${errorMessage(cause)}`, {cause});
+	}
+}
+
+export function parseCli(args: readonly string[]): ReturnType<typeof parseArgs<typeof cliOptions>> {
+	return parseArgs({...cliOptions, args: [...args]});
+}
+
+const cliOptions = {
+	allowPositionals: true,
+	options: {
+		root: {type: 'string'},
+		config: {type: 'string'},
+		project: {type: 'string'},
+		json: {type: 'boolean'},
+		html: {type: 'string'},
+		all: {type: 'boolean'},
+		apply: {type: 'boolean'},
+		help: {type: 'boolean', short: 'h'},
+		version: {type: 'boolean', short: 'v'},
+	},
+} as const;
