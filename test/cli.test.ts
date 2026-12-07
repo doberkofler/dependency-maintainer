@@ -32,9 +32,13 @@ async function run(root: string, ...args: string[]): Promise<{stdout: string; st
 	}
 }
 
-async function fixtureRegistry(testContext: TestContext): Promise<{url: string; publish: () => void}> {
+const OLD_RELEASE = '2024-01-01T00:00:00.000Z';
+
+async function fixtureRegistry(
+	testContext: TestContext,
+	versions = ['1.0.0', '1.1.0', '2.0.0'],
+): Promise<{url: string; publish: (times?: Readonly<Record<string, string>>) => void}> {
 	const root = await temporary(testContext);
-	const versions = ['1.0.0', '1.1.0', '2.0.0'];
 	const blobs = new Map<string, Buffer>();
 	for (const version of versions) {
 		const directory = join(root, version);
@@ -47,6 +51,7 @@ async function fixtureRegistry(testContext: TestContext): Promise<{url: string; 
 	}
 
 	let available = versions.slice(0, 1);
+	let times: Readonly<Record<string, string>> = {};
 	let url = '';
 	const server = createServer((request, response) => {
 		const version = request.url?.match(/^\/tarball\/([\d.]+)\.tgz$/)?.[1];
@@ -58,7 +63,7 @@ async function fixtureRegistry(testContext: TestContext): Promise<{url: string; 
 				name,
 				'dist-tags': {latest: available.at(-1)},
 				versions: Object.fromEntries(available.map((item) => [item, {name, version: item, dist: {tarball: `${url}/tarball/${item}.tgz`}}])),
-				time: Object.fromEntries(available.map((item) => [item, '2024-01-01T00:00:00.000Z'])),
+				time: Object.fromEntries(available.map((item) => [item, times[item] ?? OLD_RELEASE])),
 			};
 			response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(metadata));
 		} else {
@@ -87,8 +92,9 @@ async function fixtureRegistry(testContext: TestContext): Promise<{url: string; 
 	url = `http://127.0.0.1:${address.port}`;
 	return {
 		url,
-		publish: () => {
+		publish: (published = {}) => {
 			available = versions;
+			times = published;
 		},
 	};
 }
@@ -171,6 +177,53 @@ await test('pnpm applies a selected workspace member update and verifies from th
 	assert.match(await readFile(join(root, 'packages/web/package.json'), 'utf8'), /"1\.1\.0"/);
 	assert.match(await readFile(join(root, 'packages/api/package.json'), 'utf8'), /"1\.0\.0"/);
 	assert.match(await readFile(join(root, 'pnpm-lock.yaml'), 'utf8'), /specifier: 1\.1\.0/);
+});
+
+await test('pnpm hides updates that are still inside the minimum release age', async (context) => {
+	const registry = await fixtureRegistry(context, ['1.0.0', '1.1.0', '1.2.0']);
+	const root = await temporary(context);
+	await writeFile(join(root, '.npmrc'), `registry=${registry.url}\nstore-dir=.store\n`);
+	await writeFile(join(root, 'package.json'), JSON.stringify({name: 'example', private: true, dependencies: {[name]: '1.0.0'}}));
+	await writeFile(join(root, 'pnpm-workspace.yaml'), '');
+	await writeFile(join(root, 'dependency-maintainer.config.json'), JSON.stringify({verify: ['node', '-e', '']}));
+	await exec('pnpm', ['install', '--lockfile-only', '--ignore-scripts'], {cwd: root});
+	registry.publish({'1.1.0': OLD_RELEASE, '1.2.0': new Date().toISOString()});
+
+	const report = z
+		.object({
+			findings: z.array(
+				z.object({
+					id: z.string(),
+					status: z.string(),
+					current: z.string(),
+					latest: z.string(),
+					target: z.string().optional(),
+					reason: z.string(),
+				}),
+			),
+			problems: z.array(z.unknown()),
+		})
+		.parse(JSON.parse((await run(root, 'check', '--json')).stdout));
+	assert.equal(report.problems.length, 0);
+	assert.equal(report.findings.length, 1);
+	const [finding] = report.findings;
+	assert.equal(finding?.target, '1.1.0');
+	assert.equal(finding?.latest, '1.2.0');
+	assert.equal(finding?.status, 'update');
+	assert.match(finding?.reason ?? '', /1\.2\.0 is within the package manager minimum release age/);
+
+	await writeFile(join(root, 'pnpm-workspace.yaml'), `minimumReleaseAgeExclude:\n  - ${name}\n`);
+	const excluded = z
+		.object({findings: z.array(z.object({latest: z.string(), target: z.string().optional(), reason: z.string()}))})
+		.parse(JSON.parse((await run(root, 'check', '--json')).stdout));
+	assert.equal(excluded.findings[0]?.target, '1.2.0');
+	assert.doesNotMatch(excluded.findings[0]?.reason ?? '', /minimum release age/);
+
+	await writeFile(join(root, 'pnpm-workspace.yaml'), `minimumReleaseAgeExclude:\n  - ${name}\n  - '!${name}'\n`);
+	const reverted = z
+		.object({findings: z.array(z.object({latest: z.string(), target: z.string().optional()}))})
+		.parse(JSON.parse((await run(root, 'check', '--json')).stdout));
+	assert.equal(reverted.findings[0]?.target, '1.1.0');
 });
 
 await test('incomplete checks write reports and refuse batch application', async (context) => {
