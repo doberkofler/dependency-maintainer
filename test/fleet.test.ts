@@ -299,6 +299,12 @@ await test('fleet check inventories GitHub repositories, scans clones, and rende
 	assert.match(html, /sample-repo/);
 	assert.match(html, /Updates available/);
 	assert.match(html, new RegExp(packageName));
+	assert.match(html, /href="#repo-sample-repo"/);
+	assert.match(html, /<section id="repo-sample-repo"/);
+	assert.match(html, /<section id="repo-archived-repo"/);
+	assert.match(html, /<section id="repo-private-repo"/);
+	assert.match(html, /View on GitHub/);
+	assert.match(html, />Prod</);
 });
 
 await test('fleet check emails the HTML digest over SMTP', async (context) => {

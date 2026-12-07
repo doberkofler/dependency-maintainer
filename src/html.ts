@@ -1,5 +1,5 @@
 import {type FleetReport, type FleetRepository, type FleetStatus} from './fleet.js';
-import {type Problem} from './project.js';
+import {type Problem, type Section} from './project.js';
 import {type Finding, type Report} from './scan.js';
 
 function escapeHtml(text: string): string {
@@ -70,9 +70,26 @@ const statusColors: Record<FleetStatus, string> = {
 	error: '#cf222e',
 };
 
-const tableCell = 'padding:6px 10px;border-bottom:1px solid #d0d7de;vertical-align:top;font-size:13px;text-align:left';
-const tableHead = `${tableCell}background:#f6f8fa;font-weight:600`;
+const tableCell = 'padding:4px 8px;border-bottom:1px solid #d0d7de;vertical-align:top;font-size:13px;text-align:left;';
+const tableCompact = `${tableCell}white-space:nowrap`;
+const tableHead = `${tableCell}background:#f6f8fa;font-weight:600;white-space:nowrap`;
 const card = 'border:1px solid #d0d7de;border-radius:6px;padding:14px 16px;margin:16px 0';
+const linkStyle = 'color:#0969da';
+
+const sectionLabels: Record<Section, string> = {
+	dependencies: 'Prod',
+	devDependencies: 'Dev',
+	optionalDependencies: 'Optional',
+	peerDependencies: 'Peer',
+};
+
+function repositoryAnchor(repository: FleetRepository): string {
+	return `repo-${repository.name}`;
+}
+
+function repositoryLink(repository: FleetRepository): string {
+	return `<a href="#${escapeHtml(repositoryAnchor(repository))}" style="${linkStyle}">${escapeHtml(repository.name)}</a>`;
+}
 
 function statusText(status: FleetStatus): string {
 	return `<span style="color:${statusColors[status]};font-weight:600">${statusLabels[status]}</span>`;
@@ -111,16 +128,16 @@ function attention(report: FleetReport): readonly FleetRepository[] {
 function findingsTable(findings: readonly Finding[]): string {
 	const rows = findings.map((finding) => {
 		const cells = [
-			finding.package,
-			finding.section,
-			finding.declared,
-			finding.current ?? '—',
-			finding.latest ?? '—',
-			finding.target ?? '—',
-			finding.status,
-			finding.reason,
+			`<td style="${tableCell}">${escapeHtml(finding.package)}</td>`,
+			`<td style="${tableCompact}">${escapeHtml(sectionLabels[finding.section])}</td>`,
+			`<td style="${tableCompact}">${escapeHtml(finding.declared)}</td>`,
+			`<td style="${tableCompact}">${escapeHtml(finding.current ?? '—')}</td>`,
+			`<td style="${tableCompact}">${escapeHtml(finding.latest ?? '—')}</td>`,
+			`<td style="${tableCompact}">${escapeHtml(finding.target ?? '—')}</td>`,
+			`<td style="${tableCompact}">${escapeHtml(finding.status)}</td>`,
+			`<td style="${tableCell}">${escapeHtml(finding.reason)}</td>`,
 		];
-		return `<tr>${cells.map((cell) => `<td style="${tableCell}">${escapeHtml(cell)}</td>`).join('')}</tr>`;
+		return `<tr>${cells.join('')}</tr>`;
 	});
 	return `<table role="presentation" style="border-collapse:collapse;width:100%;margin:8px 0"><thead><tr>
 <th style="${tableHead}">Package</th><th style="${tableHead}">Section</th><th style="${tableHead}">Declared</th>
@@ -147,10 +164,10 @@ function repositoryDetails(repository: FleetRepository): string {
 				.join('')}</ul>`,
 		);
 	}
-	if (parts.length === 0) {
-		return '';
-	}
-	return `<section style="${card}"><h2 style="margin:0 0 4px;font-size:17px"><a href="${escapeHtml(repository.url)}" style="color:#0969da;text-decoration:none">${escapeHtml(repository.name)}</a></h2>${parts.join('')}</section>`;
+	const status = `${statusText(repository.status)}${repository.reason === null ? '' : ` · ${escapeHtml(repository.reason)}`}`;
+	return `<section id="${escapeHtml(repositoryAnchor(repository))}" style="${card}"><h2 style="margin:0 0 4px;font-size:17px">${escapeHtml(repository.name)}</h2>
+<p style="margin:0 0 4px;font-size:13px">${status} · <a href="${escapeHtml(repository.url)}" style="${linkStyle}">View on GitHub</a></p>
+${parts.join('')}</section>`;
 }
 
 /**
@@ -176,24 +193,29 @@ export function renderFleetReport(report: FleetReport): string {
 						: null;
 			const checks = repository.checks === 'failure' ? 'CI failing' : null;
 			const detail = [reason, checks].filter((item) => item !== null).join(' · ');
-			return `<li style="font-size:13px;margin:2px 0"><a href="${escapeHtml(repository.url)}" style="color:#0969da">${escapeHtml(repository.name)}</a> — ${escapeHtml(detail)}</li>`;
+			return `<li style="font-size:13px;margin:2px 0">${repositoryLink(repository)} — ${escapeHtml(detail)}</li>`;
 		})
 		.join('');
 	const rows = report.repositories
 		.map((repository) => {
-			const cells = [
-				`<a href="${escapeHtml(repository.url)}" style="color:#0969da">${escapeHtml(repository.name)}</a>${repository.private ? ' <span style="color:#57606a;font-size:11px">private</span>' : ''}${repository.fork ? ' <span style="color:#57606a;font-size:11px">fork</span>' : ''}`,
-				escapeHtml(repository.defaultBranch),
-				shortDate(repository.pushedAt),
-				releaseCell(repository),
-				repository.checks,
+			const deployment =
 				repository.deployment === null
 					? '—'
-					: `${escapeHtml(repository.deployment.environment)}: ${escapeHtml(repository.deployment.state)} (${shortDate(repository.deployment.createdAt)})`,
-				statusText(repository.status),
-				`${repository.totals.outdated} outdated · ${repository.totals.eligible} eligible`,
+					: `${escapeHtml(repository.deployment.environment)}: ${escapeHtml(repository.deployment.state)} (${shortDate(repository.deployment.createdAt)})`;
+			const cells: readonly (readonly [string, string])[] = [
+				[
+					`${repositoryLink(repository)}${repository.private ? ' <span style="color:#57606a;font-size:11px">private</span>' : ''}${repository.fork ? ' <span style="color:#57606a;font-size:11px">fork</span>' : ''}`,
+					tableCell,
+				],
+				[escapeHtml(repository.defaultBranch), tableCompact],
+				[shortDate(repository.pushedAt), tableCompact],
+				[releaseCell(repository), tableCompact],
+				[repository.checks, tableCompact],
+				[deployment, tableCompact],
+				[statusText(repository.status), tableCompact],
+				[`${repository.totals.outdated} outdated · ${repository.totals.eligible} eligible`, tableCompact],
 			];
-			return `<tr>${cells.map((cell) => `<td style="${tableCell}">${cell}</td>`).join('')}</tr>`;
+			return `<tr>${cells.map(([cell, style]) => `<td style="${style}">${cell}</td>`).join('')}</tr>`;
 		})
 		.join('\n');
 	const details = report.repositories.map(repositoryDetails).join('\n');
