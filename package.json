@@ -1,6 +1,6 @@
 {
 	"name": "dependency-maintainer",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "Find outdated npm and pnpm dependencies and apply verified updates across projects.",
 	"license": "MIT",
 	"author": "Dieter Oberkofler",
