@@ -70,11 +70,11 @@ const statusColors: Record<FleetStatus, string> = {
 	error: '#cf222e',
 };
 
-const tableCell = 'padding:4px 8px;border-bottom:1px solid #d0d7de;vertical-align:top;font-size:13px;text-align:left;';
-const tableCompact = `${tableCell}white-space:nowrap`;
-const tableHead = `${tableCell}background:#f6f8fa;font-weight:600;white-space:nowrap`;
 const card = 'border:1px solid #d0d7de;border-radius:6px;padding:14px 16px;margin:16px 0';
 const linkStyle = 'color:#0969da';
+const separator = 'border-bottom:1px solid #d0d7de';
+const metaLine = 'margin-top:2px;color:#57606a;font-size:12px';
+const attentionRank: Record<FleetStatus, number> = {error: 0, updates: 1, review: 2, clean: 3, unsupported: 4, skipped: 5};
 
 const sectionLabels: Record<Section, string> = {
 	dependencies: 'Prod',
@@ -95,14 +95,16 @@ function statusText(status: FleetStatus): string {
 	return `<span style="color:${statusColors[status]};font-weight:600">${statusLabels[status]}</span>`;
 }
 
-function shortDate(value: string | null): string {
-	return value === null ? '—' : value.slice(0, 10);
+function badge(label: string): string {
+	return `<span style="display:inline-block;margin-left:6px;padding:0 6px;border:1px solid #d0d7de;border-radius:9px;color:#57606a;font-size:11px;font-weight:400;vertical-align:middle">${escapeHtml(label)}</span>`;
 }
 
-function releaseCell(repository: FleetRepository): string {
-	return repository.latestRelease === null
-		? '—'
-		: `<a href="${escapeHtml(repository.latestRelease.url)}" style="color:#0969da">${escapeHtml(repository.latestRelease.tag)}</a>`;
+function timestamp(value: string): string {
+	return `${value.replace('T', ' ').slice(0, 16)} UTC`;
+}
+
+function shortDate(value: string | null): string {
+	return value === null ? '—' : value.slice(0, 10);
 }
 
 function summaryCounts(report: FleetReport): readonly {label: string; value: number}[] {
@@ -119,36 +121,103 @@ function summaryCounts(report: FleetReport): readonly {label: string; value: num
 }
 
 function attention(report: FleetReport): readonly FleetRepository[] {
-	return report.repositories.filter(
-		(repository) =>
-			repository.status === 'error' || repository.status === 'updates' || repository.status === 'review' || repository.checks === 'failure',
-	);
+	return report.repositories
+		.filter(
+			(repository) =>
+				repository.status === 'error' ||
+				repository.status === 'updates' ||
+				repository.status === 'review' ||
+				repository.checks === 'failure',
+		)
+		.sort((left, right) => attentionRank[left.status] - attentionRank[right.status]);
 }
 
-function findingsTable(findings: readonly Finding[]): string {
-	const rows = findings.map((finding) => {
-		const cells = [
-			`<td style="${tableCell}">${escapeHtml(finding.package)}</td>`,
-			`<td style="${tableCompact}">${escapeHtml(sectionLabels[finding.section])}</td>`,
-			`<td style="${tableCompact}">${escapeHtml(finding.declared)}</td>`,
-			`<td style="${tableCompact}">${escapeHtml(finding.current ?? '—')}</td>`,
-			`<td style="${tableCompact}">${escapeHtml(finding.latest ?? '—')}</td>`,
-			`<td style="${tableCompact}">${escapeHtml(finding.target ?? '—')}</td>`,
-			`<td style="${tableCompact}">${escapeHtml(finding.status)}</td>`,
-			`<td style="${tableCell}">${escapeHtml(finding.reason)}</td>`,
-		];
-		return `<tr>${cells.join('')}</tr>`;
-	});
-	return `<table role="presentation" style="border-collapse:collapse;width:100%;margin:8px 0"><thead><tr>
-<th style="${tableHead}">Package</th><th style="${tableHead}">Section</th><th style="${tableHead}">Declared</th>
-<th style="${tableHead}">Locked</th><th style="${tableHead}">Latest</th><th style="${tableHead}">Candidate</th><th style="${tableHead}">Status</th><th style="${tableHead}">Reason</th>
-</tr></thead><tbody>${rows.join('\n')}</tbody></table>`;
+function attentionNotes(repository: FleetRepository): readonly string[] {
+	const parts: string[] = [];
+	if (repository.status === 'error') {
+		parts.push(repository.reason ?? 'Scan incomplete.');
+	}
+	if (repository.status === 'updates') {
+		parts.push(`${repository.totals.outdated} outdated · ${repository.totals.eligible} eligible`);
+	}
+	if (repository.status === 'review') {
+		parts.push(`${repository.totals.review} need review`);
+	}
+	if (repository.checks === 'failure') {
+		parts.push('CI failing');
+	}
+	return parts;
+}
+
+function attentionDetail(repository: FleetRepository): string {
+	const parts = attentionNotes(repository);
+	return parts.length > 0 ? parts.map((part) => escapeHtml(part)).join(' · ') : escapeHtml(statusLabels[repository.status]);
+}
+
+function repositoryRow(repository: FleetRepository): string {
+	const release =
+		repository.latestRelease === null
+			? null
+			: `release <a href="${escapeHtml(repository.latestRelease.url)}" style="${linkStyle}">${escapeHtml(repository.latestRelease.tag)}</a>`;
+	const deployment =
+		repository.deployment === null
+			? null
+			: `${escapeHtml(repository.deployment.environment)}: ${escapeHtml(repository.deployment.state)} (${shortDate(repository.deployment.createdAt)})`;
+	const facts = [
+		escapeHtml(repository.defaultBranch),
+		`pushed ${shortDate(repository.pushedAt)}`,
+		...(release === null ? [] : [release]),
+		`CI ${escapeHtml(repository.checks)}`,
+		...(deployment === null ? [] : [deployment]),
+	];
+	const badges = [
+		...(repository.private ? ['private'] : []),
+		...(repository.fork ? ['fork'] : []),
+		...(repository.archived ? ['archived'] : []),
+	]
+		.map(badge)
+		.join('');
+	const note =
+		repository.totals.projects > 0
+			? `${repository.totals.outdated} outdated · ${repository.totals.eligible} eligible`
+			: repository.status === 'error' || repository.status === 'skipped'
+				? repository.reason === null
+					? null
+					: escapeHtml(repository.reason)
+				: null;
+	const lines = [
+		`<div style="font-size:14px;font-weight:600">${repositoryLink(repository)}${badges}</div>`,
+		`<div style="${metaLine}">${facts.join(' · ')}</div>`,
+		...(note === null ? [] : [`<div style="${metaLine}">${note}</div>`]),
+	];
+	return `<tr><td style="padding:9px 10px;${separator};vertical-align:top;font-size:13px;word-break:break-word">${lines.join('')}</td><td style="width:150px;padding:9px 10px;${separator};vertical-align:top;font-size:13px;white-space:nowrap;text-align:right">${statusText(repository.status)}</td></tr>`;
+}
+
+function findingRow(finding: Finding): string {
+	const versions = [
+		`declared ${finding.declared}`,
+		`locked ${finding.current ?? '—'}`,
+		`latest ${finding.latest ?? '—'}`,
+		...(finding.target === undefined ? [] : [`candidate ${finding.target}`]),
+	].join(' · ');
+	const lines = [
+		`<div style="font-size:13px;font-weight:600">${escapeHtml(finding.package)}</div>`,
+		`<div style="${metaLine}"><span>${escapeHtml(sectionLabels[finding.section])}</span> · ${escapeHtml(versions)}</div>`,
+		`<div style="${metaLine}">${escapeHtml(finding.reason)}</div>`,
+	];
+	return `<tr><td style="padding:8px 10px;${separator};vertical-align:top;font-size:13px;word-break:break-word">${lines.join('')}</td><td style="width:110px;padding:8px 10px;${separator};vertical-align:top;font-size:13px;white-space:nowrap;text-align:right">${escapeHtml(finding.status)}</td></tr>`;
+}
+
+function findingsList(findings: readonly Finding[]): string {
+	return `<table role="presentation" style="border-collapse:collapse;width:100%;table-layout:fixed;border-top:1px solid #d0d7de;margin:6px 0"><tbody>${findings
+		.map(findingRow)
+		.join('\n')}</tbody></table>`;
 }
 
 function repositoryDetails(repository: FleetRepository): string {
 	const parts: string[] = [];
 	if (repository.findings.length > 0) {
-		parts.push(`<h3 style="margin:18px 0 4px;font-size:15px">Findings</h3>${findingsTable(repository.findings)}`);
+		parts.push(`<h3 style="margin:18px 0 4px;font-size:15px">Findings</h3>${findingsList(repository.findings)}`);
 	}
 	if (repository.problems.length > 0) {
 		parts.push(
@@ -164,7 +233,8 @@ function repositoryDetails(repository: FleetRepository): string {
 				.join('')}</ul>`,
 		);
 	}
-	const status = `${statusText(repository.status)}${repository.reason === null ? '' : ` · ${escapeHtml(repository.reason)}`}`;
+	const reason = repository.reason === null || repository.status === 'unsupported' ? '' : ` · ${escapeHtml(repository.reason)}`;
+	const status = `${statusText(repository.status)}${reason}`;
 	return `<section id="${escapeHtml(repositoryAnchor(repository))}" style="${card}"><h2 style="margin:0 0 4px;font-size:17px">${escapeHtml(repository.name)}</h2>
 <p style="margin:0 0 4px;font-size:13px">${status} · <a href="${escapeHtml(repository.url)}" style="${linkStyle}">View on GitHub</a></p>
 ${parts.join('')}</section>`;
@@ -180,44 +250,13 @@ export function renderFleetReport(report: FleetReport): string {
 	const summary = summaryCounts(report)
 		.map(
 			({label, value}) =>
-				`<td style="padding:10px 14px;border:1px solid #d0d7de;border-radius:6px;text-align:center"><div style="font-size:20px;font-weight:600">${value}</div><div style="font-size:12px;color:#57606a">${escapeHtml(label)}</div></td>`,
+				`<span style="display:inline-block;margin:0 6px 6px 0;padding:3px 10px;border:1px solid #d0d7de;border-radius:12px;font-size:12px;white-space:nowrap"><span style="color:#57606a">${escapeHtml(label)}</span> <strong>${value}</strong></span>`,
 		)
 		.join('');
 	const attentionItems = attention(report)
-		.map((repository) => {
-			const reason =
-				repository.status === 'error'
-					? repository.reason
-					: repository.status === 'updates' || repository.status === 'review'
-						? statusLabels[repository.status]
-						: null;
-			const checks = repository.checks === 'failure' ? 'CI failing' : null;
-			const detail = [reason, checks].filter((item) => item !== null).join(' · ');
-			return `<li style="font-size:13px;margin:2px 0">${repositoryLink(repository)} — ${escapeHtml(detail)}</li>`;
-		})
+		.map((repository) => `<li style="font-size:13px;margin:2px 0">${repositoryLink(repository)} — ${attentionDetail(repository)}</li>`)
 		.join('');
-	const rows = report.repositories
-		.map((repository) => {
-			const deployment =
-				repository.deployment === null
-					? '—'
-					: `${escapeHtml(repository.deployment.environment)}: ${escapeHtml(repository.deployment.state)} (${shortDate(repository.deployment.createdAt)})`;
-			const cells: readonly (readonly [string, string])[] = [
-				[
-					`${repositoryLink(repository)}${repository.private ? ' <span style="color:#57606a;font-size:11px">private</span>' : ''}${repository.fork ? ' <span style="color:#57606a;font-size:11px">fork</span>' : ''}`,
-					tableCell,
-				],
-				[escapeHtml(repository.defaultBranch), tableCompact],
-				[shortDate(repository.pushedAt), tableCompact],
-				[releaseCell(repository), tableCompact],
-				[repository.checks, tableCompact],
-				[deployment, tableCompact],
-				[statusText(repository.status), tableCompact],
-				[`${repository.totals.outdated} outdated · ${repository.totals.eligible} eligible`, tableCompact],
-			];
-			return `<tr>${cells.map(([cell, style]) => `<td style="${style}">${cell}</td>`).join('')}</tr>`;
-		})
-		.join('\n');
+	const rows = report.repositories.map(repositoryRow).join('\n');
 	const details = report.repositories.map(repositoryDetails).join('\n');
 	return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -225,23 +264,19 @@ export function renderFleetReport(report: FleetReport): string {
 <body style="margin:0;padding:24px;background:#f6f8fa;color:#1f2328;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
 <main style="max-width:960px;margin:0 auto;background:#ffffff;border:1px solid #d0d7de;border-radius:8px;padding:24px">
 <h1 style="margin:0 0 4px;font-size:24px">Dependency maintenance digest</h1>
-<p style="margin:0 0 18px;color:#57606a;font-size:13px">${escapeHtml(report.owner)} · generated ${escapeHtml(report.generatedAt)}</p>
-<table role="presentation" style="border-collapse:separate;border-spacing:8px"><tr>${summary}</tr></table>
-<h2 style="margin:24px 0 6px;font-size:18px">Action required</h2>
+<p style="margin:0 0 14px;color:#57606a;font-size:13px">${escapeHtml(report.owner)} · generated ${escapeHtml(timestamp(report.generatedAt))}</p>
+<div style="margin:0 0 6px">${summary}</div>
+<h2 style="margin:24px 0 6px;font-size:18px">Needs attention</h2>
 ${attentionItems.length > 0 ? `<ul style="margin:0;padding-left:20px">${attentionItems}</ul>` : '<p style="margin:0;color:#1a7f37;font-size:13px">Nothing needs attention.</p>'}
 <h2 style="margin:24px 0 6px;font-size:18px">Repositories</h2>
-<table role="presentation" style="border-collapse:collapse;width:100%"><thead><tr>
-<th style="${tableHead}">Repository</th><th style="${tableHead}">Branch</th><th style="${tableHead}">Pushed</th>
-<th style="${tableHead}">Release</th><th style="${tableHead}">CI</th><th style="${tableHead}">Deployment</th>
-<th style="${tableHead}">Status</th><th style="${tableHead}">Dependencies</th>
-</tr></thead><tbody>${rows}</tbody></table>
+<table role="presentation" style="border-collapse:collapse;width:100%;table-layout:fixed;border-top:1px solid #d0d7de"><tbody>${rows}</tbody></table>
 ${details}
 </main></body></html>`;
 }
 
 /** Renders the plain-text alternative carried in the same email. */
 export function renderFleetText(report: FleetReport): string {
-	const lines = [`Dependency maintenance digest — ${report.owner} — ${report.generatedAt}`, ''];
+	const lines = [`Dependency maintenance digest — ${report.owner} — ${timestamp(report.generatedAt)}`, ''];
 	lines.push(
 		summaryCounts(report)
 			.map(({label, value}) => `${label}: ${value}`)
@@ -249,13 +284,10 @@ export function renderFleetText(report: FleetReport): string {
 		'',
 	);
 	const items = attention(report);
-	lines.push('Action required:');
+	lines.push('Needs attention:');
 	lines.push(
 		...(items.length > 0
-			? items.map(
-					(repository) =>
-						`- ${repository.name}: ${repository.reason ?? statusLabels[repository.status]}${repository.checks === 'failure' ? ' · CI failing' : ''}`,
-				)
+			? items.map((repository) => `- ${repository.name}: ${attentionNotes(repository).join(' · ') || statusLabels[repository.status]}`)
 			: ['- Nothing needs attention.']),
 		'',
 		'Repositories:',
