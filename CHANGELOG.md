@@ -4,8 +4,8 @@
 
 ### Bug Fixes
 
-* **report:** link repository names to local detail sections ([9d61c0f](https://github.com/doberkofler/dependency-maintainer/commit/9d61c0fe1af3c595da6c155bf2ff4c31d7df8f9b))
-* **scan:** honor pnpm minimum release age ([861df19](https://github.com/doberkofler/dependency-maintainer/commit/861df1973e4547aab868b6e1207e09625d7d4634))
+- **report:** link repository names to local detail sections ([9d61c0f](https://github.com/doberkofler/dependency-maintainer/commit/9d61c0fe1af3c595da6c155bf2ff4c31d7df8f9b))
+- **scan:** honor pnpm minimum release age ([861df19](https://github.com/doberkofler/dependency-maintainer/commit/861df1973e4547aab868b6e1207e09625d7d4634))
 
 ## 0.1.0 (2026-12-05)
 
