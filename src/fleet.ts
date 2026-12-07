@@ -51,6 +51,7 @@ export type FleetRun = {
 	readonly token: string;
 	readonly apiUrl: string;
 	readonly signal: AbortSignal;
+	readonly defaultMinimumReleaseAge?: number;
 };
 
 const emptyTotals: FleetTotals = {projects: 0, outdated: 0, eligible: 0, review: 0, unsupported: 0, problems: 0};
@@ -117,7 +118,10 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 			syncCheckout({repository, directory, token: options.token, signal: options.signal}),
 		]);
 		const inventory = await discover(checkout.directory, options.config.scan);
-		const report = await scan(inventory, undefined, options.config.scan, options.signal, {requireVerification: false});
+		const report = await scan(inventory, undefined, options.config.scan, options.signal, {
+			requireVerification: false,
+			...(options.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: options.defaultMinimumReleaseAge}),
+		});
 		const problems = [...inventory.problems, ...report.problems];
 		const summary = totals(inventory.projects.length, report.findings, problems.length);
 		const status: FleetStatus =

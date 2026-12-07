@@ -32,6 +32,8 @@ const HELP = `Usage: dependency-maintainer <command> [options]
   --json                       Write machine-readable output to stdout
   --html <path>                Write an HTML report (check or fleet check)
   --mail                       Email the fleet digest (fleet check only)
+  --default-minimum-release-age <minutes>
+                               Fallback when pnpm reports no minimum release age
   -h, --help                   Show this help
   -v, --version                Show the version
 
@@ -117,6 +119,21 @@ async function mailReport(config: FleetConfig, source: Environment, report: Flee
 	console.error(plain(`Digest mailed to ${config.mail.to.join(', ')}.`));
 }
 
+function releaseAgeOverride(value: string | undefined): number | undefined {
+	if (value === undefined) {
+		return undefined;
+	}
+	if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) {
+		throw new Error(`Invalid --default-minimum-release-age: ${value}. Expected a non-negative integer.`);
+	}
+	return Number(value);
+}
+
+function defaultReleaseAge(values: ReturnType<typeof parseCli>['values']): {readonly defaultMinimumReleaseAge?: number} {
+	const value = releaseAgeOverride(values['default-minimum-release-age']);
+	return value === undefined ? {} : {defaultMinimumReleaseAge: value};
+}
+
 async function fleetCommand(
 	subcommand: string | undefined,
 	values: ReturnType<typeof parseCli>['values'],
@@ -154,6 +171,7 @@ async function fleetCommand(
 		apiUrl: source.GITHUB_API_URL,
 		token: source.GITHUB_TOKEN,
 		signal,
+		...defaultReleaseAge(values),
 	});
 	const html = renderFleetReport(report);
 	if (values.html !== undefined) {
@@ -186,7 +204,7 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 		(values.apply ?? false) ||
 		(values.all ?? false) ||
 		values.project !== undefined ||
-		(id === 'inventory' && (values.html !== undefined || (values.mail ?? false)));
+		(id === 'inventory' && (values.html !== undefined || (values.mail ?? false) || values['default-minimum-release-age'] !== undefined));
 	if (
 		(command === 'fleet' && fleetInvalid) ||
 		extra.length > 0 ||
@@ -195,7 +213,7 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 		(command !== 'update' && (values.all ?? false)) ||
 		(command !== 'check' && command !== 'fleet' && values.html !== undefined) ||
 		(command !== 'fleet' && (values.mail ?? false)) ||
-		(command === 'discover' && values.project !== undefined) ||
+		(command === 'discover' && (values.project !== undefined || values['default-minimum-release-age'] !== undefined)) ||
 		((command === 'check' || command === 'discover') && id !== undefined) ||
 		(command === 'explain' && id === undefined) ||
 		(command === 'update' && (id === undefined) === !values.all)
@@ -217,7 +235,7 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 		return inventory.problems.length ? 2 : 0;
 	}
 	const project = values.project === undefined ? undefined : portablePath(root, resolve(root, values.project));
-	const report = await scan(inventory, project, config, signal);
+	const report = await scan(inventory, project, config, signal, defaultReleaseAge(values));
 	if (command === 'update') {
 		return updateCommand(root, inventory, report, id, values, signal);
 	}

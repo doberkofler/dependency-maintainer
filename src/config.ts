@@ -65,6 +65,7 @@ const cliOptions = {
 		mail: {type: 'boolean'},
 		all: {type: 'boolean'},
 		apply: {type: 'boolean'},
+		'default-minimum-release-age': {type: 'string'},
 		help: {type: 'boolean', short: 'h'},
 		version: {type: 'boolean', short: 'v'},
 	},

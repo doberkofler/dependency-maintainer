@@ -27,7 +27,7 @@ dependency-maintainer update --all --project apps/web --apply
 dependency-maintainer update '.:devDependencies:typescript' --apply
 ```
 
-The scan root defaults to the current directory; use `--root` to scan elsewhere. `--project` selects a manifest directory relative to that root, using `.` for the root itself. JSON includes stable finding IDs and separate scan problems. The HTML report opens directly in a browser. Schedule `check` in your CI system and retain the generated reports as artifacts.
+The scan root defaults to the current directory; use `--root` to scan elsewhere. `--project` selects a manifest directory relative to that root, using `.` for the root itself. JSON includes stable finding IDs and separate scan problems. The HTML report opens directly in a browser. Schedule `check` in your CI system and retain the generated reports as artifacts. `--default-minimum-release-age <minutes>` sets the pnpm release-age fallback for `check`, `explain`, `update`, and `fleet check`.
 
 ### Fleet digest
 
@@ -172,7 +172,7 @@ jobs:
 
 - Discovery finds standalone manifests and npm/pnpm workspaces. Manager evidence comes from `packageManager`, lockfiles, and workspace configuration. Hidden directories and common generated directories are skipped.
 - Checks compare direct dependencies against registry metadata using the project’s package manager and its registry configuration. Current versions come from npm lockfile v2/v3 (`package-lock.json` or `npm-shrinkwrap.json`) or pnpm lockfile v9. Shared workspace lockfiles are supported. Installed dependencies aren’t required to check.
-- pnpm projects also use the effective `minimumReleaseAge`, `minimumReleaseAgeExclude`, `minimumReleaseAgeIgnoreMissingTime`, and `referenceTime` settings. Releases pnpm would not install yet are neither reported nor recommended, so the digest matches `pnpm outdated`.
+- pnpm projects also use the effective `minimumReleaseAge`, `minimumReleaseAgeExclude`, `minimumReleaseAgeIgnoreMissingTime`, and `referenceTime` settings. Releases pnpm would not install yet are neither reported nor recommended, so the digest matches `pnpm outdated`. When pnpm reports no configured value, the scanner applies pnpm’s own default (one day for pnpm 11 and later, no delay for pnpm 10); pass `--default-minimum-release-age <minutes>` to use a different fallback. A value from pnpm always wins over the fallback.
 - Peer ranges, catalogs, local packages, aliases, and other non-SemVer declarations are listed as unsupported. Docker images and pinned downloads are outside this release.
 - Updates choose an exact stable release on the same compatibility line and can refresh a lockfile without changing a compatible range. Major upgrades, potentially breaking `0.x` upgrades, and unsupported range rewrites are left for review. Registry candidates can still fail package-manager policies during staging.
 - `--apply` requires a complete scan. It stages the checkout, resolves the exact targets, performs frozen installs with dependency lifecycle scripts disabled, and runs configured verification. Workspaces sharing a lockfile are installed as a group. Use apply on repositories and verification commands you trust.

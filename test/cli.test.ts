@@ -25,8 +25,20 @@ async function temporary(testContext: TestContext): Promise<string> {
 }
 
 async function run(root: string, ...args: string[]): Promise<{stdout: string; stderr: string; code: number}> {
+	return runWithEnvironment(root, {}, ...args);
+}
+
+async function runWithEnvironment(
+	root: string,
+	environment: Readonly<Record<string, string>>,
+	...args: string[]
+): Promise<{stdout: string; stderr: string; code: number}> {
 	try {
-		return {...(await exec(process.execPath, [cli, '--root', root, ...args], {timeout: 45_000})), code: 0};
+		const result = await exec(process.execPath, [cli, '--root', root, ...args], {
+			timeout: 45_000,
+			env: {...process.env, ...environment},
+		});
+		return {...result, code: 0};
 	} catch (error) {
 		return z.object({stdout: z.string(), stderr: z.string(), code: z.number()}).parse(error);
 	}
@@ -224,6 +236,53 @@ await test('pnpm hides updates that are still inside the minimum release age', a
 		.object({findings: z.array(z.object({latest: z.string(), target: z.string().optional()}))})
 		.parse(JSON.parse((await run(root, 'check', '--json')).stdout));
 	assert.equal(reverted.findings[0]?.target, '1.1.0');
+});
+
+await test('pnpm without a configured release age falls back to the CLI value', async (context) => {
+	const registry = await fixtureRegistry(context, ['1.0.0', '1.1.0', '1.2.0']);
+	const root = await temporary(context);
+	const home = await temporary(context);
+	await writeFile(join(root, '.npmrc'), `registry=${registry.url}\nstore-dir=.store\n`);
+	await writeFile(join(root, 'package.json'), JSON.stringify({name: 'example', private: true, dependencies: {[name]: '1.0.0'}}));
+	await writeFile(join(root, 'pnpm-workspace.yaml'), '');
+	await writeFile(join(root, 'dependency-maintainer.config.json'), JSON.stringify({verify: ['node', '-e', '']}));
+	await exec('pnpm', ['install', '--lockfile-only', '--ignore-scripts'], {cwd: root});
+	registry.publish({'1.1.0': OLD_RELEASE, '1.2.0': new Date().toISOString()});
+	const environment = {HOME: home, XDG_CONFIG_HOME: join(home, '.config')};
+	const findings = z.object({
+		findings: z.array(z.object({latest: z.string(), target: z.string().optional(), reason: z.string()})),
+		problems: z.array(z.unknown()),
+	});
+
+	const implicit = findings.parse(JSON.parse((await runWithEnvironment(root, environment, 'check', '--json')).stdout));
+	assert.equal(implicit.problems.length, 0);
+	assert.equal(implicit.findings[0]?.latest, '1.2.0');
+
+	const matured = findings.parse(
+		JSON.parse((await runWithEnvironment(root, environment, 'check', '--json', '--default-minimum-release-age', '1440')).stdout),
+	);
+	assert.equal(matured.problems.length, 0);
+	assert.equal(matured.findings[0]?.target, '1.1.0');
+	assert.match(matured.findings[0]?.reason ?? '', /1\.2\.0 is within the package manager minimum release age/);
+
+	const immediate = findings.parse(
+		JSON.parse((await runWithEnvironment(root, environment, 'check', '--json', '--default-minimum-release-age', '0')).stdout),
+	);
+	assert.equal(immediate.findings[0]?.target, '1.2.0');
+
+	await writeFile(join(root, 'pnpm-workspace.yaml'), 'minimumReleaseAge: 0\n');
+	const configured = findings.parse(
+		JSON.parse((await runWithEnvironment(root, environment, 'check', '--json', '--default-minimum-release-age', '1440')).stdout),
+	);
+	assert.equal(configured.findings[0]?.target, '1.2.0');
+
+	const invalid = await runWithEnvironment(root, environment, 'check', '--default-minimum-release-age', 'day');
+	assert.equal(invalid.code, 1);
+	assert.match(invalid.stderr, /Expected a non-negative integer/);
+
+	const rejected = await run(root, 'discover', '--default-minimum-release-age', '0');
+	assert.equal(rejected.code, 1);
+	assert.match(rejected.stderr, /Usage: dependency-maintainer/);
 });
 
 await test('incomplete checks write reports and refuse batch application', async (context) => {

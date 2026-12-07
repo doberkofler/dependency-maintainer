@@ -38,7 +38,7 @@ const metadataSchema = z.object({
 	time: z.record(z.string(), z.string()).optional(),
 });
 const registrySchema = z.union([metadataSchema, z.tuple([metadataSchema]).transform(([entry]) => entry)]);
-const releaseAgeSchema = z.number().int().nonnegative();
+const releaseAgeSchema = z.number().int().nonnegative().nullable();
 const releaseAgeExcludeSchema = z
 	.array(z.string())
 	.nullable()
@@ -71,8 +71,19 @@ async function readConfig(scope: Scope, key: string, signal: AbortSignal): Promi
 	return z.unknown().parse(JSON.parse(await runCommand(args, {cwd: scope.directory, signal})));
 }
 
-async function readPolicy(scope: Scope, signal: AbortSignal): Promise<Policy> {
-	const minimumReleaseAge = releaseAgeSchema.parse(await readConfig(scope, 'minimumReleaseAge', signal));
+async function pnpmReleaseAgeDefault(scope: Scope, signal: AbortSignal): Promise<number> {
+	const reported = await runCommand(['pnpm', '--version'], {cwd: scope.directory, signal});
+	const version = valid(reported.trim());
+	if (version === null) {
+		throw new Error(`Cannot determine the pnpm version: ${reported.trim()}`);
+	}
+	// pnpm 11 and later default minimumReleaseAge to one day; pnpm 10 defaults to zero.
+	return major(version) >= 11 ? 1440 : 0;
+}
+
+async function readPolicy(scope: Scope, signal: AbortSignal, fallback: number | undefined): Promise<Policy> {
+	const configured = releaseAgeSchema.parse(await readConfig(scope, 'minimumReleaseAge', signal));
+	const minimumReleaseAge = configured ?? fallback ?? (await pnpmReleaseAgeDefault(scope, signal));
 	if (minimumReleaseAge === 0) {
 		return noReleaseAgePolicy;
 	}
@@ -297,7 +308,11 @@ function taskQueue(
 	});
 }
 
-export type ScanOptions = {readonly requireVerification?: boolean};
+export type ScanOptions = {
+	readonly requireVerification?: boolean;
+	/** Applied when pnpm reports no configured minimum release age. */
+	readonly defaultMinimumReleaseAge?: number;
+};
 
 export async function scan(
 	inventory: Inventory,
@@ -327,7 +342,10 @@ export async function scan(
 				problems.push({project: scope.path, message: errorMessage(error)});
 			}
 			try {
-				policies.set(scope, scope.manager === 'pnpm' ? await readPolicy(scope, signal) : noReleaseAgePolicy);
+				policies.set(
+					scope,
+					scope.manager === 'pnpm' ? await readPolicy(scope, signal, scanOptions.defaultMinimumReleaseAge) : noReleaseAgePolicy,
+				);
 			} catch (error) {
 				problems.push({project: scope.path, message: errorMessage(error)});
 			}
