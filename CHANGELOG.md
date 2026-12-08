@@ -4,13 +4,13 @@
 
 ### Features
 
-* **report:** add --defer to postpone dependency updates ([a7b226b](https://github.com/doberkofler/dependency-maintainer/commit/a7b226b83df7eaf909c2615b79e9d17337527a84))
+- **report:** add --defer to postpone dependency updates ([a7b226b](https://github.com/doberkofler/dependency-maintainer/commit/a7b226b83df7eaf909c2615b79e9d17337527a84))
 
 ### Bug Fixes
 
-* format generated changelog ([d2a8e43](https://github.com/doberkofler/dependency-maintainer/commit/d2a8e43c08d50e501591f55ebfb85d52f100b0e3))
-* **report:** replace digest tables with stacked rows ([3586878](https://github.com/doberkofler/dependency-maintainer/commit/3586878c38fddfc4046b696b3aed43383be293cc))
-* **report:** report scan problems once and mark local links ([e5795ef](https://github.com/doberkofler/dependency-maintainer/commit/e5795ef9a30cb55d9d10f88055ae14d38dc8d5a3))
+- format generated changelog ([d2a8e43](https://github.com/doberkofler/dependency-maintainer/commit/d2a8e43c08d50e501591f55ebfb85d52f100b0e3))
+- **report:** replace digest tables with stacked rows ([3586878](https://github.com/doberkofler/dependency-maintainer/commit/3586878c38fddfc4046b696b3aed43383be293cc))
+- **report:** report scan problems once and mark local links ([e5795ef](https://github.com/doberkofler/dependency-maintainer/commit/e5795ef9a30cb55d9d10f88055ae14d38dc8d5a3))
 
 ## [0.1.2](https://github.com/doberkofler/dependency-maintainer/compare/v0.1.1...v0.1.2) (2026-12-07)
 

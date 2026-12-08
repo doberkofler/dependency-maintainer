@@ -20,6 +20,6 @@
 	},
 	"hooks": {
 		"before:init": "pnpm verify",
-		"after:bump": "pnpm exec oxfmt CHANGELOG.md"
+		"before:git:beforeRelease": "pnpm exec oxfmt CHANGELOG.md"
 	}
 }

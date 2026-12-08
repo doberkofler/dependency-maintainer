@@ -216,4 +216,4 @@ GITHUB_TOKEN=$(gh auth token) pnpm release           # version from commits
 GITHUB_TOKEN=$(gh auth token) pnpm release 0.1.0     # explicit version
 ```
 
-`release-it` runs `pnpm verify`, prepends `CHANGELOG.md`, updates the package version, commits `chore(release): <version>`, tags `v<version>`, pushes, and creates the GitHub release. npm publishing is disabled in `.release-it.json`.
+`release-it` runs `pnpm verify`, prepends and formats `CHANGELOG.md`, updates the package version, commits `chore(release): <version>`, tags `v<version>`, pushes, and creates the GitHub release. npm publishing is disabled in `.release-it.json`.
