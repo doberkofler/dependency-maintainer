@@ -5,7 +5,14 @@ import {join, resolve} from 'node:path';
 import {minimatch} from 'minimatch';
 import {z} from 'zod';
 
-import {configSchema, errorMessage, isMissing} from './config.js';
+import {commandSchema, configSchema, deferSchema, errorMessage, isMissing, type Config} from './config.js';
+
+const scanOverrideSchema = z.strictObject({
+	exclude: z.array(z.string().min(1)).optional(),
+	verify: commandSchema.optional(),
+	verifyByProject: z.record(z.string(), commandSchema).optional(),
+	defer: z.array(deferSchema).optional(),
+});
 
 const fleetSchema = z.strictObject({
 	owner: z.string().min(1),
@@ -16,6 +23,7 @@ const fleetSchema = z.strictObject({
 			forks: z.boolean().default(false),
 			archived: z.boolean().default(false),
 			disabled: z.boolean().default(false),
+			scanOverrides: z.record(z.string().min(1), scanOverrideSchema).default({}),
 		})
 		.prefault({}),
 	checkout: z.string().min(1).default('.dependency-maintainer/checkouts'),
@@ -48,6 +56,29 @@ export function selectedByFleetConfig(name: string, config: FleetConfig['reposit
 		config.include.some((pattern) => minimatch(name, pattern, {dot: true, nonegate: true, nocomment: true})) &&
 		!config.exclude.some((pattern) => minimatch(name, pattern, {dot: true, nonegate: true, nocomment: true}))
 	);
+}
+
+/**
+ * Merges the shared scan settings with a repository-specific override.
+ *
+ * List settings append the override values so a repository can only widen
+ * exclusions and deferrals. `verify` and `verifyByProject` let the override win.
+ *
+ * @param config - Fleet configuration.
+ * @param repository - Repository name from GitHub.
+ * @returns Effective scan configuration for that repository.
+ */
+export function scanConfigFor(config: FleetConfig, repository: string): Config {
+	const override = config.repositories.scanOverrides[repository];
+	if (override === undefined) {
+		return config.scan;
+	}
+	return {
+		exclude: [...config.scan.exclude, ...(override.exclude ?? [])],
+		verify: override.verify ?? config.scan.verify,
+		verifyByProject: {...config.scan.verifyByProject, ...(override.verifyByProject ?? {})},
+		defer: [...config.scan.defer, ...(override.defer ?? [])],
+	};
 }
 
 export async function readFleetConfig(root: string, explicitPath: string | undefined): Promise<FleetConfig> {

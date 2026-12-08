@@ -2,7 +2,7 @@ import {join} from 'node:path';
 
 import {syncCheckout} from './checkout.js';
 import {errorMessage} from './config.js';
-import {type FleetConfig, checkoutDirectory, selectedByFleetConfig} from './fleetConfig.js';
+import {type FleetConfig, checkoutDirectory, scanConfigFor, selectedByFleetConfig} from './fleetConfig.js';
 import {listRepositories, repositoryMetadata, type Repository, type RepositoryMetadata} from './github.js';
 import {discover, type Problem} from './project.js';
 import {scan, type Finding} from './scan.js';
@@ -15,6 +15,7 @@ export type FleetTotals = {
 	readonly eligible: number;
 	readonly review: number;
 	readonly deferred: number;
+	readonly linked: number;
 	readonly unsupported: number;
 	readonly problems: number;
 };
@@ -55,16 +56,17 @@ export type FleetRun = {
 	readonly defaultMinimumReleaseAge?: number;
 };
 
-const emptyTotals: FleetTotals = {projects: 0, outdated: 0, eligible: 0, review: 0, deferred: 0, unsupported: 0, problems: 0};
+const emptyTotals: FleetTotals = {projects: 0, outdated: 0, eligible: 0, review: 0, deferred: 0, linked: 0, unsupported: 0, problems: 0};
 
 function totals(projects: number, findings: readonly Finding[], problems: number): FleetTotals {
-	const outdated = findings.filter((finding) => finding.status !== 'unsupported').length;
+	const outdated = findings.filter((finding) => finding.status !== 'linked' && finding.status !== 'unsupported').length;
 	return {
 		projects,
 		outdated,
 		eligible: findings.filter((finding) => finding.status === 'update').length,
 		review: findings.filter((finding) => finding.status === 'manual').length,
 		deferred: findings.filter((finding) => finding.status === 'deferred').length,
+		linked: findings.filter((finding) => finding.status === 'linked').length,
 		unsupported: findings.filter((finding) => finding.status === 'unsupported').length,
 		problems,
 	};
@@ -108,6 +110,7 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 		return {...base(repository), status: 'skipped', reason, totals: emptyTotals, findings: [], problems: [], warnings: []};
 	}
 	const directory = join(checkoutDirectory(options.root, options.config.checkout), repository.name);
+	const scanConfig = scanConfigFor(options.config, repository.name);
 	try {
 		const [metadata, checkout] = await Promise.all([
 			repositoryMetadata({
@@ -119,12 +122,12 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 			}),
 			syncCheckout({repository, directory, token: options.token, signal: options.signal}),
 		]);
-		const inventory = await discover(checkout.directory, options.config.scan);
-		const report = await scan(inventory, undefined, options.config.scan, options.signal, {
+		const inventory = await discover(checkout.directory, scanConfig);
+		const report = await scan(inventory, undefined, scanConfig, options.signal, {
 			requireVerification: false,
 			...(options.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: options.defaultMinimumReleaseAge}),
 		});
-		const problems = [...inventory.problems, ...report.problems];
+		const problems = report.problems;
 		const summary = totals(inventory.projects.length, report.findings, problems.length);
 		const status: FleetStatus =
 			problems.length > 0

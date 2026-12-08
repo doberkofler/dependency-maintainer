@@ -5,8 +5,8 @@ import {parseArgs} from 'node:util';
 import {validRange} from 'semver';
 import {z} from 'zod';
 
-const commandSchema = z.tuple([z.string().min(1)]).rest(z.string());
-const deferSchema = z.strictObject({
+export const commandSchema = z.tuple([z.string().min(1)]).rest(z.string());
+export const deferSchema = z.strictObject({
 	package: z.string().min(1),
 	project: z.string().min(1).optional(),
 	to: z.string().refine((value) => validRange(value) !== null, 'Expected a semantic version or range'),

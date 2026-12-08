@@ -82,6 +82,7 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 - `verify` gives the default command as an argument array. `verifyByProject` overrides it by **lockfile owner**, so a workspace test runs once from the workspace root even when updating a single member.
 - A `defer` rule matches a package and target SemVer range; add `project` to restrict it to a relative manifest directory. An eligible lower target can still be selected. `--defer` adds the same rule for a single run, with the reason `Postponed by --defer.`
 - A repository whose only findings are deferred is reported as `Postponed`, stays visible in the digest details, and is left out of **Needs attention**.
+- A `workspace:`, `file:`, `link:`, or `portal:` declaration is reported as `linked`, since it points at a local package rather than a registry release. Links never require review.
 
 ### Fleet configuration
 
@@ -95,7 +96,12 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 		"exclude": ["archived-experiment"],
 		"forks": false,
 		"archived": false,
-		"disabled": false
+		"disabled": false,
+		"scanOverrides": {
+			"codeindex-mcp": {
+				"exclude": ["test/fixtures", "evaluation/fixtures"]
+			}
+		}
 	},
 	"checkout": ".dependency-maintainer/checkouts",
 	"concurrency": 2,
@@ -113,6 +119,7 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 
 - `owner` is a user or organization account. The authenticated token must be able to read every repository that should appear; use a fine-grained token with contents, checks, and deployments read access, or a GitHub App installation token.
 - `repositories.include` and `exclude` match repository names. Forks, archived, and disabled repositories are listed but skipped unless enabled here.
+- `repositories.scanOverrides` maps a repository name to scan settings that apply only to that repository. `exclude` and `defer` entries append to `scan`; `verify` and `verifyByProject` replace it. Use it to ignore fixture trees that the repository itself does not treat as projects.
 - `checkout` holds shallow clones. Every run fetches the default branch and discards untracked files, so the directory must be dedicated to this tool. Keep it out of version control, for example by adding `.dependency-maintainer/` to `.gitignore`.
 - `scan` is used only for reporting; fleet mode never applies updates. Verification is not required to mark an upgrade as eligible.
 - `mail.from` falls back to `SMTP_FROM`. Only recipients configured here receive the digest.
@@ -183,7 +190,7 @@ jobs:
 - Discovery finds standalone manifests and npm/pnpm workspaces. Manager evidence comes from `packageManager`, lockfiles, and workspace configuration. Hidden directories and common generated directories are skipped.
 - Checks compare direct dependencies against registry metadata using the project’s package manager and its registry configuration. Current versions come from npm lockfile v2/v3 (`package-lock.json` or `npm-shrinkwrap.json`) or pnpm lockfile v9. Shared workspace lockfiles are supported. Installed dependencies aren’t required to check.
 - pnpm projects also use the effective `minimumReleaseAge`, `minimumReleaseAgeExclude`, `minimumReleaseAgeIgnoreMissingTime`, and `referenceTime` settings. Releases pnpm would not install yet are neither reported nor recommended, so the digest matches `pnpm outdated`. When pnpm reports no configured value, the scanner applies pnpm’s own default (one day for pnpm 11 and later, no delay for pnpm 10); pass `--default-minimum-release-age <minutes>` to use a different fallback. A value from pnpm always wins over the fallback.
-- Peer ranges, catalogs, local packages, aliases, and other non-SemVer declarations are listed as unsupported. Docker images and pinned downloads are outside this release.
+- Peer ranges, catalogs, local packages, aliases, and other non-SemVer declarations are listed as unsupported. Local links using `workspace:`, `file:`, `link:`, or `portal:` are listed as `linked` and do not require review. Docker images and pinned downloads are outside this release.
 - Updates choose an exact stable release on the same compatibility line and can refresh a lockfile without changing a compatible range. Major upgrades, potentially breaking `0.x` upgrades, and unsupported range rewrites are left for review. Registry candidates can still fail package-manager policies during staging.
 - `--apply` requires a complete scan. It stages the checkout, resolves the exact targets, performs frozen installs with dependency lifecycle scripts disabled, and runs configured verification. Workspaces sharing a lockfile are installed as a group. Use apply on repositories and verification commands you trust.
 - The temporary copy excludes symlinks, hidden directories, and generated directories such as `node_modules`. Verification that needs those inputs must recreate them or use a manual update workflow.

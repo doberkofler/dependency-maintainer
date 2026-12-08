@@ -102,7 +102,7 @@ async function registryServer(context: TestContext): Promise<{url: string; publi
 	};
 }
 
-async function sourceCheckout(context: TestContext, registry: string): Promise<string> {
+async function sourceCheckout(context: TestContext, registry: string, brokenManifest: boolean): Promise<string> {
 	const root = await temporary(context);
 	await writeFile(
 		join(root, 'package.json'),
@@ -110,6 +110,10 @@ async function sourceCheckout(context: TestContext, registry: string): Promise<s
 	);
 	await writeFile(join(root, '.npmrc'), `registry=${registry}\ncache=${join(root, '.cache')}\n`);
 	await writeFile(join(root, '.gitignore'), '.cache/\n');
+	if (brokenManifest) {
+		await mkdir(join(root, 'test', 'fixtures', 'broken'), {recursive: true});
+		await writeFile(join(root, 'test', 'fixtures', 'broken', 'package.json'), '{"private":true}');
+	}
 	await exec('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], {cwd: root, env: {...process.env}});
 	await exec('git', ['init', '-b', 'main'], {cwd: root});
 	await exec('git', ['add', '.'], {cwd: root});
@@ -236,10 +240,16 @@ async function smtpServer(): Promise<Mailbox> {
 	return {port: address.port, messages, server};
 }
 
-async function fleetFixture(context: TestContext, mail?: {port: number}): Promise<{root: string; env: Record<string, string>}> {
+type FleetOptions = {
+	readonly mail?: {readonly port: number};
+	readonly brokenManifest?: boolean;
+	readonly scanOverrides?: Readonly<Record<string, {readonly exclude: readonly string[]}>>;
+};
+
+async function fleetFixture(context: TestContext, options: FleetOptions = {}): Promise<{root: string; env: Record<string, string>}> {
 	const root = await temporary(context);
 	const registry = await registryServer(context);
-	const source = await sourceCheckout(context, registry.url);
+	const source = await sourceCheckout(context, registry.url, options.brokenManifest ?? false);
 	registry.publish();
 	const api = await githubServer(context, `file://${source}`);
 	const config = {
@@ -247,7 +257,8 @@ async function fleetFixture(context: TestContext, mail?: {port: number}): Promis
 		concurrency: 1,
 		checkout: join(root, 'checkouts'),
 		scan: {},
-		...(mail === undefined
+		...(options.scanOverrides === undefined ? {} : {repositories: {scanOverrides: options.scanOverrides}}),
+		...(options.mail === undefined
 			? {}
 			: {
 					mail: {
@@ -263,7 +274,7 @@ async function fleetFixture(context: TestContext, mail?: {port: number}): Promis
 		env: {
 			GITHUB_TOKEN: 'test-token',
 			GITHUB_API_URL: api,
-			...(mail === undefined ? {} : {SMTP_HOST: '127.0.0.1', SMTP_PORT: String(mail.port), SMTP_SECURE: 'false'}),
+			...(options.mail === undefined ? {} : {SMTP_HOST: '127.0.0.1', SMTP_PORT: String(options.mail.port), SMTP_SECURE: 'false'}),
 		},
 	};
 }
@@ -310,7 +321,7 @@ await test('fleet check inventories GitHub repositories, scans clones, and rende
 await test('fleet check emails the HTML digest over SMTP', async (context) => {
 	const mailbox = await smtpServer();
 	context.after(() => close(mailbox.server));
-	const {root, env} = await fleetFixture(context, {port: mailbox.port});
+	const {root, env} = await fleetFixture(context, {mail: {port: mailbox.port}});
 	const checked = await run(root, env, 'fleet', 'check', '--json', '--mail');
 	assert.equal(checked.code, 0, checked.stderr || checked.stdout);
 	assert.equal(mailbox.messages.length, 1);
@@ -339,6 +350,24 @@ await test('fleet check postpones deferred dependencies without demanding attent
 	const html = await readFile(htmlPath, 'utf8');
 	assert.match(html, /Postponed/);
 	assert.match(html, /Nothing needs attention\./);
+});
+
+await test('fleet applies repository scan overrides and reports each problem once', async (context) => {
+	const {root, env} = await fleetFixture(context, {
+		brokenManifest: true,
+		scanOverrides: {'sample-repo': {exclude: ['test/fixtures']}},
+	});
+	const checked = await run(root, env, 'fleet', 'check', '--json');
+	assert.equal(checked.code, 2, checked.stderr || checked.stdout);
+	const report = fleetReport.parse(JSON.parse(checked.stdout));
+	const sample = report.repositories.find(({name}) => name === 'sample-repo');
+	const privateRepository = report.repositories.find(({name}) => name === 'private-repo');
+	assert(sample);
+	assert(privateRepository);
+	assert.equal(sample.status, 'updates');
+	assert.deepEqual(sample.problems, []);
+	assert.equal(privateRepository.status, 'error');
+	assert.deepEqual(privateRepository.problems, [{project: 'test/fixtures/broken', message: 'No npm or pnpm manager evidence.'}]);
 });
 
 await test('fleet inventory reports private, archived, and fork state without cloning', async (context) => {

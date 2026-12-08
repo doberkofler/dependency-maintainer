@@ -45,7 +45,7 @@ export function showInventory(inventory: Inventory, json: boolean): void {
 }
 
 function totals(report: Report): string {
-	const outdated = report.findings.filter(({status}) => status !== 'unsupported').length;
+	const outdated = report.findings.filter(({status}) => status !== 'linked' && status !== 'unsupported').length;
 	const eligible = report.findings.filter(({status}) => status === 'update').length;
 	return `${report.projects.length} project(s), ${outdated} outdated, ${eligible} eligible, ${report.problems.length} problem(s).`;
 }

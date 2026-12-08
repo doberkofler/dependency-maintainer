@@ -182,6 +182,37 @@ await test('--defer postpones matching updates for a single run', async (context
 	assert.match(invalid.stderr, /Invalid --defer value/);
 });
 
+await test('workspace links are reported without requiring review', async (context) => {
+	const registry = await fixtureRegistry(context);
+	const root = await temporary(context);
+	await writeFile(join(root, '.npmrc'), `registry=${registry.url}\nstore-dir=.store\n`);
+	await writeFile(join(root, 'package.json'), JSON.stringify({name: 'example-root', private: true}));
+	await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n');
+	await mkdir(join(root, 'packages', 'lib'), {recursive: true});
+	await writeFile(join(root, 'packages', 'lib', 'package.json'), JSON.stringify({name: 'lib', version: '1.0.0'}));
+	await mkdir(join(root, 'packages', 'app'), {recursive: true});
+	await writeFile(
+		join(root, 'packages', 'app', 'package.json'),
+		JSON.stringify({name: 'app', dependencies: {lib: 'workspace:*', [name]: '1.0.0'}}),
+	);
+	await writeFile(join(root, 'dependency-maintainer.config.json'), JSON.stringify({verify: ['node', '-e', '']}));
+	await exec('pnpm', ['install', '--lockfile-only', '--ignore-scripts'], {cwd: root});
+	registry.publish();
+	const report = z
+		.object({
+			findings: z.array(z.object({package: z.string(), status: z.string(), current: z.string().optional(), reason: z.string()})),
+			problems: z.array(z.unknown()),
+		})
+		.parse(JSON.parse((await run(root, 'check', '--json')).stdout));
+	assert.equal(report.problems.length, 0);
+	const linked = report.findings.find(({package: dependency}) => dependency === 'lib');
+	assert.equal(linked?.status, 'linked');
+	assert.equal(linked?.current, undefined);
+	assert.match(linked?.reason ?? '', /Local package link/);
+	const update = report.findings.find(({package: dependency}) => dependency === name);
+	assert.equal(update?.status, 'update');
+});
+
 await test('pnpm applies a selected workspace member update and verifies from the lockfile owner', async (context) => {
 	const registry = await fixtureRegistry(context);
 	const root = await temporary(context);

@@ -14,7 +14,7 @@ type Declaration = {
 	readonly package: string;
 	readonly declared: string;
 };
-type State = 'update' | 'manual' | 'deferred' | 'unsupported';
+type State = 'update' | 'manual' | 'deferred' | 'linked' | 'unsupported';
 export type Finding = Declaration & {
 	readonly status: State;
 	readonly reason: string;
@@ -138,12 +138,19 @@ function declarations(project: Project): Declaration[] {
 	);
 }
 
-function unsupported(declaration: Declaration): string | undefined {
+type Rejection = {readonly status: 'linked' | 'unsupported'; readonly reason: string};
+
+const localLink = /^(file|link|portal|workspace):/;
+
+function rejection(declaration: Declaration): Rejection | undefined {
 	if (declaration.section === 'peerDependencies') {
-		return 'Peer dependency compatibility ranges require manual review.';
+		return {status: 'unsupported', reason: 'Peer dependency compatibility ranges require manual review.'};
+	}
+	if (localLink.test(declaration.declared)) {
+		return {status: 'linked', reason: 'Local package link; not compared against the registry.'};
 	}
 	if (!packageName.test(declaration.package) || validRange(declaration.declared) === null) {
-		return 'Only registry packages with SemVer declarations are compared.';
+		return {status: 'unsupported', reason: 'Only registry packages with SemVer declarations are compared.'};
 	}
 	return undefined;
 }
@@ -271,9 +278,9 @@ function taskQueue(
 		const member = portablePath(project.scope.directory, project.directory);
 		return declarations(project).map((declaration) => async () => {
 			try {
-				const reason = unsupported(declaration);
-				if (reason) {
-					report.findings.push({...declaration, status: 'unsupported', reason});
+				const rejected = rejection(declaration);
+				if (rejected) {
+					report.findings.push({...declaration, ...rejected});
 					return;
 				}
 				if (!lock || !policy) {
@@ -332,7 +339,7 @@ export async function scan(
 	const locks = new Map<Scope, Lock>();
 	const policies = new Map<Scope, Policy>();
 	const scopes = new Set(
-		projects.filter((project) => declarations(project).some((item) => unsupported(item) === undefined)).map(({scope}) => scope),
+		projects.filter((project) => declarations(project).some((item) => rejection(item) === undefined)).map(({scope}) => scope),
 	);
 	await Promise.all(
 		[...scopes].map(async (scope) => {
