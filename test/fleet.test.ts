@@ -322,6 +322,25 @@ await test('fleet check emails the HTML digest over SMTP', async (context) => {
 	assert.match(message, /Dependency maintenance digest/);
 });
 
+await test('fleet check postpones deferred dependencies without demanding attention', async (context) => {
+	const {root, env} = await fleetFixture(context);
+	const htmlPath = join(root, 'reports', 'deferred.html');
+	const checked = await run(root, env, 'fleet', 'check', '--json', '--html', htmlPath, '--defer', packageName);
+	assert.equal(checked.code, 0, checked.stderr || checked.stdout);
+	const report = fleetReport.parse(JSON.parse(checked.stdout));
+	assert.deepEqual(
+		report.repositories.map(({name, status}) => ({name, status})),
+		[
+			{name: 'archived-repo', status: 'skipped'},
+			{name: 'private-repo', status: 'deferred'},
+			{name: 'sample-repo', status: 'deferred'},
+		],
+	);
+	const html = await readFile(htmlPath, 'utf8');
+	assert.match(html, /Postponed/);
+	assert.match(html, /Nothing needs attention\./);
+});
+
 await test('fleet inventory reports private, archived, and fork state without cloning', async (context) => {
 	const {root, env} = await fleetFixture(context);
 	const listed = await run(root, env, 'fleet', 'inventory', '--json');

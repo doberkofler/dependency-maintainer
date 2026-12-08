@@ -6,7 +6,7 @@ import {resolve} from 'node:path';
 import {z} from 'zod';
 
 import {apply} from './apply.js';
-import {errorMessage, parseCli, readConfig} from './config.js';
+import {errorMessage, parseCli, parseDefer, readConfig, type Config, type DeferRule} from './config.js';
 import {environment, type Environment} from './environment.js';
 import {fleetProblems, runFleet, type FleetReport} from './fleet.js';
 import {readFleetConfig, type FleetConfig} from './fleetConfig.js';
@@ -34,6 +34,7 @@ const HELP = `Usage: dependency-maintainer <command> [options]
   --mail                       Email the fleet digest (fleet check only)
   --default-minimum-release-age <minutes>
                                Fallback when pnpm reports no minimum release age
+  --defer <package[@range]>    Postpone matching updates (repeatable, e.g. typescript@7)
   -h, --help                   Show this help
   -v, --version                Show the version
 
@@ -134,6 +135,14 @@ function defaultReleaseAge(values: ReturnType<typeof parseCli>['values']): {read
 	return value === undefined ? {} : {defaultMinimumReleaseAge: value};
 }
 
+function deferRules(values: ReturnType<typeof parseCli>['values']): readonly DeferRule[] {
+	return (values.defer ?? []).map(parseDefer);
+}
+
+function withDefer(config: Config, rules: readonly DeferRule[]): Config {
+	return rules.length === 0 ? config : {...config, defer: [...config.defer, ...rules]};
+}
+
 async function fleetCommand(
 	subcommand: string | undefined,
 	values: ReturnType<typeof parseCli>['values'],
@@ -141,6 +150,8 @@ async function fleetCommand(
 	signal: AbortSignal,
 ): Promise<number> {
 	const config = await readFleetConfig(root, values.config);
+	const defer = deferRules(values);
+	const effective = defer.length === 0 ? config : {...config, scan: {...config.scan, defer: [...config.scan.defer, ...defer]}};
 	const source = environment();
 	if (source.GITHUB_TOKEN === undefined) {
 		throw new Error('GITHUB_TOKEN is required to inventory repositories, including private ones.');
@@ -167,7 +178,7 @@ async function fleetCommand(
 	}
 	const report = await runFleet({
 		root,
-		config,
+		config: effective,
 		apiUrl: source.GITHUB_API_URL,
 		token: source.GITHUB_TOKEN,
 		signal,
@@ -204,7 +215,11 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 		(values.apply ?? false) ||
 		(values.all ?? false) ||
 		values.project !== undefined ||
-		(id === 'inventory' && (values.html !== undefined || (values.mail ?? false) || values['default-minimum-release-age'] !== undefined));
+		(id === 'inventory' &&
+			(values.html !== undefined ||
+				(values.mail ?? false) ||
+				values['default-minimum-release-age'] !== undefined ||
+				(values.defer ?? []).length > 0));
 	if (
 		(command === 'fleet' && fleetInvalid) ||
 		extra.length > 0 ||
@@ -214,6 +229,7 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 		(command !== 'check' && command !== 'fleet' && values.html !== undefined) ||
 		(command !== 'fleet' && (values.mail ?? false)) ||
 		(command === 'discover' && (values.project !== undefined || values['default-minimum-release-age'] !== undefined)) ||
+		(command === 'discover' && (values.defer ?? []).length > 0) ||
 		((command === 'check' || command === 'discover') && id !== undefined) ||
 		(command === 'explain' && id === undefined) ||
 		(command === 'update' && (id === undefined) === !values.all)
@@ -227,7 +243,7 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 	if (command === 'fleet') {
 		return fleetCommand(id, values, root, signal);
 	}
-	const config = await readConfig(root, values.config);
+	const config = withDefer(await readConfig(root, values.config), deferRules(values));
 	const inventory = await discover(root, config);
 	signal.throwIfAborted();
 	if (command === 'discover') {

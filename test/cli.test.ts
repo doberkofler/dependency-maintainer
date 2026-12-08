@@ -160,6 +160,28 @@ await test('npm finds a safe in-range alternative, leaves files untouched on fai
 	assert.equal(await readFile(manifest, 'utf8'), manifestText);
 });
 
+await test('--defer postpones matching updates for a single run', async (context) => {
+	const registry = await fixtureRegistry(context);
+	const root = await temporary(context);
+	await writeFile(join(root, '.npmrc'), `registry=${registry.url}\ncache=${join(root, '.cache')}\n`);
+	await writeFile(join(root, 'package.json'), JSON.stringify({private: true, dependencies: {[name]: '^1.0.0'}}));
+	await writeFile(join(root, 'dependency-maintainer.config.json'), JSON.stringify({verify: ['node', '-e', '']}));
+	await exec('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], {cwd: root});
+	registry.publish();
+	const findings = z.object({findings: z.array(z.object({status: z.string(), target: z.string().optional(), reason: z.string()}))});
+	const deferred = findings.parse(JSON.parse((await run(root, 'check', '--json', '--defer', `${name}@2`)).stdout));
+	assert.equal(deferred.findings[0]?.status, 'update');
+	assert.equal(deferred.findings[0]?.target, '1.1.0');
+	assert.match(deferred.findings[0]?.reason ?? '', /Postponed by --defer/);
+	const postponed = findings.parse(JSON.parse((await run(root, 'check', '--json', '--defer', name)).stdout));
+	assert.equal(postponed.findings[0]?.status, 'deferred');
+	assert.equal(postponed.findings[0]?.target, undefined);
+	assert.equal(postponed.findings[0]?.reason, 'Postponed by --defer.');
+	const invalid = await run(root, 'check', '--defer', `${name}@`);
+	assert.equal(invalid.code, 1);
+	assert.match(invalid.stderr, /Invalid --defer value/);
+});
+
 await test('pnpm applies a selected workspace member update and verifies from the lockfile owner', async (context) => {
 	const registry = await fixtureRegistry(context);
 	const root = await temporary(context);

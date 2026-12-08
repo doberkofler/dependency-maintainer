@@ -6,23 +6,46 @@ import {validRange} from 'semver';
 import {z} from 'zod';
 
 const commandSchema = z.tuple([z.string().min(1)]).rest(z.string());
+const deferSchema = z.strictObject({
+	package: z.string().min(1),
+	project: z.string().min(1).optional(),
+	to: z.string().refine((value) => validRange(value) !== null, 'Expected a semantic version or range'),
+	reason: z.string().min(1),
+});
 export const configSchema = z.strictObject({
 	exclude: z.array(z.string().min(1)).default([]),
 	verify: commandSchema.optional(),
 	verifyByProject: z.record(z.string(), commandSchema).default({}),
-	defer: z
-		.array(
-			z.strictObject({
-				package: z.string().min(1),
-				project: z.string().min(1).optional(),
-				to: z.string().refine((value) => validRange(value) !== null, 'Expected a semantic version or range'),
-				reason: z.string().min(1),
-			}),
-		)
-		.default([]),
+	defer: z.array(deferSchema).default([]),
 });
 
 export type Config = z.output<typeof configSchema>;
+export type DeferRule = z.output<typeof deferSchema>;
+
+const cliDeferReason = 'Postponed by --defer.';
+
+/**
+ * Parses a `--defer` selector into a defer rule.
+ *
+ * Accepts `name`, `name@range`, and scoped names such as `@scope/name@range`.
+ * A selector without a range postpones every update of that package.
+ *
+ * @param selector - Command-line selector.
+ * @returns The matching defer rule with a default reason.
+ * @throws When the range is empty or not a valid SemVer range.
+ */
+export function parseDefer(selector: string): DeferRule {
+	const separator = selector.lastIndexOf('@');
+	const name = separator > 0 ? selector.slice(0, separator) : selector;
+	const to = separator > 0 ? selector.slice(separator + 1) : '*';
+	if (to.length === 0) {
+		throw new Error(`Invalid --defer value: ${selector}. Expected <package> or <package@range>.`);
+	}
+	if (validRange(to) === null) {
+		throw new Error(`Invalid --defer value: ${selector}. "${to}" is not a semantic version range.`);
+	}
+	return {package: name, to, reason: cliDeferReason};
+}
 
 export function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -66,6 +89,7 @@ const cliOptions = {
 		all: {type: 'boolean'},
 		apply: {type: 'boolean'},
 		'default-minimum-release-age': {type: 'string'},
+		defer: {type: 'string', multiple: true},
 		help: {type: 'boolean', short: 'h'},
 		version: {type: 'boolean', short: 'v'},
 	},

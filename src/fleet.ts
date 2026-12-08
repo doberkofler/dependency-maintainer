@@ -7,13 +7,14 @@ import {listRepositories, repositoryMetadata, type Repository, type RepositoryMe
 import {discover, type Problem} from './project.js';
 import {scan, type Finding} from './scan.js';
 
-export type FleetStatus = 'updates' | 'review' | 'clean' | 'unsupported' | 'skipped' | 'error';
+export type FleetStatus = 'updates' | 'review' | 'deferred' | 'clean' | 'unsupported' | 'skipped' | 'error';
 
 export type FleetTotals = {
 	readonly projects: number;
 	readonly outdated: number;
 	readonly eligible: number;
 	readonly review: number;
+	readonly deferred: number;
 	readonly unsupported: number;
 	readonly problems: number;
 };
@@ -54,7 +55,7 @@ export type FleetRun = {
 	readonly defaultMinimumReleaseAge?: number;
 };
 
-const emptyTotals: FleetTotals = {projects: 0, outdated: 0, eligible: 0, review: 0, unsupported: 0, problems: 0};
+const emptyTotals: FleetTotals = {projects: 0, outdated: 0, eligible: 0, review: 0, deferred: 0, unsupported: 0, problems: 0};
 
 function totals(projects: number, findings: readonly Finding[], problems: number): FleetTotals {
 	const outdated = findings.filter((finding) => finding.status !== 'unsupported').length;
@@ -62,7 +63,8 @@ function totals(projects: number, findings: readonly Finding[], problems: number
 		projects,
 		outdated,
 		eligible: findings.filter((finding) => finding.status === 'update').length,
-		review: findings.filter((finding) => finding.status === 'manual' || finding.status === 'deferred').length,
+		review: findings.filter((finding) => finding.status === 'manual').length,
+		deferred: findings.filter((finding) => finding.status === 'deferred').length,
 		unsupported: findings.filter((finding) => finding.status === 'unsupported').length,
 		problems,
 	};
@@ -131,9 +133,11 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 					? 'unsupported'
 					: summary.eligible > 0
 						? 'updates'
-						: summary.outdated > 0 || summary.unsupported > 0
+						: summary.review > 0 || summary.unsupported > 0
 							? 'review'
-							: 'clean';
+							: summary.deferred > 0
+								? 'deferred'
+								: 'clean';
 		return {
 			...base(repository),
 			commit: checkout.commit,

@@ -29,6 +29,15 @@ dependency-maintainer update '.:devDependencies:typescript' --apply
 
 The scan root defaults to the current directory; use `--root` to scan elsewhere. `--project` selects a manifest directory relative to that root, using `.` for the root itself. JSON includes stable finding IDs and separate scan problems. The HTML report opens directly in a browser. Schedule `check` in your CI system and retain the generated reports as artifacts. `--default-minimum-release-age <minutes>` sets the pnpm release-age fallback for `check`, `explain`, `update`, and `fleet check`.
 
+`--defer <package[@range]>` postpones matching updates for one run and can be repeated. A bare name postpones every update of that package; `typescript@7` postpones the 7.x line while an eligible older release can still be selected. Use `check --json` or `explain <id>` to confirm the result:
+
+```sh
+dependency-maintainer check --defer 'typescript@7'
+dependency-maintainer fleet check --mail --defer 'typescript@7' --defer 'eslint'
+```
+
+To keep the decision across runs, put the same rule in the configuration with a reason.
+
 ### Fleet digest
 
 ```sh
@@ -71,7 +80,8 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 
 - `exclude` matches relative directory globs; a matching directory and its descendants are skipped during discovery.
 - `verify` gives the default command as an argument array. `verifyByProject` overrides it by **lockfile owner**, so a workspace test runs once from the workspace root even when updating a single member.
-- A `defer` rule matches a package and target SemVer range; add `project` to restrict it to a relative manifest directory. An eligible lower target can still be selected.
+- A `defer` rule matches a package and target SemVer range; add `project` to restrict it to a relative manifest directory. An eligible lower target can still be selected. `--defer` adds the same rule for a single run, with the reason `Postponed by --defer.`
+- A repository whose only findings are deferred is reported as `Postponed`, stays visible in the digest details, and is left out of **Needs attention**.
 
 ### Fleet configuration
 

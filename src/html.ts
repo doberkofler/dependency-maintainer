@@ -55,6 +55,7 @@ table{border-collapse:collapse}th,td{text-align:left;padding:.45rem;vertical-ali
 const statusLabels: Record<FleetStatus, string> = {
 	updates: 'Updates available',
 	review: 'Needs review',
+	deferred: 'Postponed',
 	clean: 'Up to date',
 	unsupported: 'No npm/pnpm project',
 	skipped: 'Skipped',
@@ -64,6 +65,7 @@ const statusLabels: Record<FleetStatus, string> = {
 const statusColors: Record<FleetStatus, string> = {
 	updates: '#9a6700',
 	review: '#9a6700',
+	deferred: '#57606a',
 	clean: '#1a7f37',
 	unsupported: '#57606a',
 	skipped: '#57606a',
@@ -74,7 +76,7 @@ const card = 'border:1px solid #d0d7de;border-radius:6px;padding:14px 16px;margi
 const linkStyle = 'color:#0969da';
 const separator = 'border-bottom:1px solid #d0d7de';
 const metaLine = 'margin-top:2px;color:#57606a;font-size:12px';
-const attentionRank: Record<FleetStatus, number> = {error: 0, updates: 1, review: 2, clean: 3, unsupported: 4, skipped: 5};
+const attentionRank: Record<FleetStatus, number> = {error: 0, updates: 1, review: 2, deferred: 3, clean: 4, unsupported: 5, skipped: 6};
 
 const sectionLabels: Record<Section, string> = {
 	dependencies: 'Prod',
@@ -114,6 +116,7 @@ function summaryCounts(report: FleetReport): readonly {label: string; value: num
 		{label: 'Need attention', value: count('error')},
 		{label: 'Updates available', value: count('updates')},
 		{label: 'Need review', value: count('review')},
+		{label: 'Postponed', value: count('deferred')},
 		{label: 'Up to date', value: count('clean')},
 		{label: 'No npm/pnpm project', value: count('unsupported')},
 		{label: 'Skipped', value: count('skipped')},
