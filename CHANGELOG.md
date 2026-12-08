@@ -4,7 +4,7 @@
 
 ### Bug Fixes
 
-* **scan:** fall back when pnpm reports no release age ([0fb3f86](https://github.com/doberkofler/dependency-maintainer/commit/0fb3f86817bd6e76bdf3acc4f8e5d10a406833e0))
+- **scan:** fall back when pnpm reports no release age ([0fb3f86](https://github.com/doberkofler/dependency-maintainer/commit/0fb3f86817bd6e76bdf3acc4f8e5d10a406833e0))
 
 ## [0.1.1](https://github.com/doberkofler/dependency-maintainer/compare/v0.1.0...v0.1.1) (2026-12-07)
 
