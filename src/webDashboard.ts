@@ -98,7 +98,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .metric { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 14px 16px 15px; background: var(--surface); }
 .metric-label { color: var(--muted); font-size: .69rem; font-weight: 650; line-height: 1.3; letter-spacing: .055em; text-transform: uppercase; }
 .metric-count { color: var(--ink); font-size: 1.55rem; font-weight: 750; line-height: 1.1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
-.toolbar { position: sticky; top: 12px; z-index: 10; margin: 0 0 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+.toolbar-slot { display: grid; min-height: 50px; margin: 0 0 12px; }
+.toolbar { grid-area: 1 / 1; position: relative; z-index: 10; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+body.has-selection { padding-bottom: 96px; }
+body.has-selection .toolbar { position: fixed; left: 50%; bottom: 14px; width: min(1320px, calc(100vw - 24px)); transform: translateX(-50%); z-index: 20; box-shadow: 0 14px 40px rgba(0, 0, 0, .28), var(--shadow); }
 .selection-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .selection-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .selection-summary label, .toggle-label { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); font-size: .82rem; cursor: pointer; }
@@ -106,7 +109,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 #selection-count { display: inline-flex; align-items: center; min-height: 24px; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: .75rem; font-weight: 550; white-space: nowrap; }
 .selection-actions { margin-left: auto; }
 .action-divider { width: 1px; height: 24px; margin: 0 2px; background: var(--line); }
-.selection-hint { margin: 9px 0 0; padding-top: 9px; border-top: 1px solid var(--line); color: var(--muted); font-size: .78rem; line-height: 1.4; }
+.selection-details { position: relative; min-width: 0; color: var(--muted); font-size: .77rem; }
+.selection-details summary { cursor: pointer; color: var(--warn); font-weight: 650; list-style: none; white-space: nowrap; }
+.selection-details summary::-webkit-details-marker { display: none; }
+.selection-details summary::after { content: ' ▾'; }
+.selection-details[open] summary::after { content: ' ▴'; }
+.selection-hint { position: absolute; bottom: calc(100% + 12px); left: 0; z-index: 22; width: min(540px, calc(100vw - 36px)); margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink-2); box-shadow: var(--shadow); font-size: .78rem; line-height: 1.45; }
 .selection-hint:empty { display: none; }
 .filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-sm); }
 .search-field { position: relative; flex: 1 1 320px; min-width: 220px; }
@@ -161,10 +169,12 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .exclude-rules { margin-top: 8px; color: var(--muted); font-size: .77rem; }
 .repositories-section { margin-top: 2px; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; margin: 0 0 10px; }
-.repo-table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
-.repo-table { width: 100%; border-collapse: collapse; font-size: .8rem; }
+.repo-table-scroll { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+.repo-table { width: 100%; min-width: 940px; border-collapse: separate; border-spacing: 0; font-size: .8rem; }
 .repo-table th, .repo-table td { padding: 10px 12px; text-align: left; vertical-align: middle; border-top: 1px solid var(--line); white-space: nowrap; }
-.repo-table thead th { background: var(--surface-2); color: var(--muted); font-size: .67rem; font-weight: 650; letter-spacing: .055em; text-transform: uppercase; }
+.repo-table thead th { position: sticky; top: 0; z-index: 6; background: var(--surface-2); color: var(--muted); font-size: .67rem; font-weight: 650; letter-spacing: .055em; text-transform: uppercase; box-shadow: inset 0 -1px 0 var(--line); }
+.repo-table thead th:first-child { border-radius: 11px 0 0 0; }
+.repo-table thead th:last-child { border-radius: 0 11px 0 0; }
 .repo-table tbody tr:first-child th, .repo-table tbody tr:first-child td { border-top: 0; }
 .repository-row { cursor: pointer; transition: background .12s; }
 .repository-row:hover, .repository-row:focus-within { background: var(--surface-2); }
@@ -272,6 +282,10 @@ body.drawer-open { overflow: hidden; }
 .drawer-header h2 { font-size: 1.25rem; }
 .drawer-header button { padding: 5px 10px; color: var(--muted); font-size: 1.05rem; line-height: 1; box-shadow: none; }
 .drawer-body { flex: 1; overflow-y: auto; padding: 18px 22px 28px; }
+@media (max-width: 1080px) {
+	.repo-table-scroll { overflow-x: auto; }
+	.repo-table thead th { position: static; box-shadow: none; }
+}
 @media (max-width: 1050px) {
 	.overview { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
@@ -280,7 +294,11 @@ body.drawer-open { overflow: hidden; }
 	.topbar { align-items: flex-start; }
 	.top-actions { width: 100%; }
 	.top-actions button { flex: 1; }
-	.toolbar { position: static; }
+	body.has-selection { padding-bottom: 156px; }
+	.toolbar-slot { min-height: 0; }
+	.toolbar { padding: 10px; }
+	body.has-selection .toolbar { bottom: 8px; width: calc(100vw - 16px); padding: 9px 10px; }
+	.selection-details { order: 4; max-width: 100%; }
 	.selection-actions { width: 100%; margin-left: 0; }
 	.action-divider { display: none; }
 	.filters { align-items: stretch; }
@@ -337,6 +355,8 @@ const clientScript = `<script>
 	const selectAll = document.querySelector('#select-all-updates');
 	const selectCompatible = document.querySelector('#select-cli-compatible');
 	const selectionCount = document.querySelector('#selection-count');
+	const selectionDetails = document.querySelector('#selection-details');
+	const selectionSummary = document.querySelector('#selection-summary');
 	const selectionHint = document.querySelector('#selection-hint');
 	const updateSelected = document.querySelector('#update-selected');
 	const updateAll = document.querySelector('#update-all');
@@ -1182,7 +1202,7 @@ const clientScript = `<script>
 			copyPrompt.disabled = list.length === 0;
 		}
 		const payload = selectedPayloads();
-		const blockedReason = dashboardCliBlockReason(payload);
+		const blockedReason = payload.length ? dashboardCliBlockReason(payload) : '';
 		if (selectCompatible) {
 			selectCompatible.disabled = updateSelections().length === 0;
 		}
@@ -1214,14 +1234,30 @@ const clientScript = `<script>
 			button.disabled =
 				!repoPayload.length || (button.dataset.action === 'copy-repo-cli' && dashboardCliBlockReason(repoPayload) !== '');
 		});
+		if (document.body && document.body.classList) {
+			document.body.classList.toggle('has-selection', list.length > 0);
+		}
+		const hints = [];
+		const warningParts = [];
+		const requiringReview = list.filter((item) => item.status !== 'update').length;
+		if (requiringReview > 0) {
+			warningParts.push(requiringReview + (requiringReview === 1 ? ' requires review' : ' require review'));
+			hints.push('Manual-review and blocked selections are included in AI prompts but are not applied by Update selected.');
+		}
+		if (blockedReason) {
+			warningParts.push('CLI commands unavailable');
+			hints.push(blockedReason);
+		}
+		if (selectionDetails) {
+			selectionDetails.hidden = warningParts.length === 0;
+			if (warningParts.length === 0) {
+				selectionDetails.open = false;
+			}
+		}
+		if (selectionSummary) {
+			selectionSummary.textContent = warningParts.join(' · ');
+		}
 		if (selectionHint) {
-			const hints = [];
-			if (blockedReason) {
-				hints.push(blockedReason);
-			}
-			if (list.some((item) => item.status !== 'update')) {
-				hints.push('Manual-review and blocked selections are included in AI prompts but are not applied by Update selected.');
-			}
 			selectionHint.textContent = list.length ? hints.join(' ') : '';
 		}
 	}
@@ -1735,12 +1771,17 @@ export function renderWebDashboard(token: string): string {
 	<span class="metric"><span class="metric-label">Scan errors</span><strong id="metric-errors" class="metric-count">0</strong></span>
 	<span class="metric"><span class="metric-label">Active operations</span><strong id="metric-active" class="metric-count">0</strong></span>
 </section>
+<div class="toolbar-slot">
 <section class="toolbar" aria-label="Update selection">
 	<div class="selection-row">
 		<div class="selection-summary">
 			<label><input type="checkbox" id="select-all-updates" disabled> Select all</label>
 			<span id="selection-count" role="status" aria-live="polite">0 selected</span>
 		</div>
+		<details id="selection-details" class="selection-details" hidden>
+			<summary id="selection-summary"></summary>
+			<p id="selection-hint" class="selection-hint" role="status" aria-live="polite"></p>
+		</details>
 		<div class="selection-actions">
 			<button type="button" id="select-cli-compatible" disabled>Select CLI-compatible updates</button>
 			<button type="button" id="update-selected" class="primary" disabled>Update selected</button>
@@ -1749,8 +1790,8 @@ export function renderWebDashboard(token: string): string {
 			<button type="button" id="copy-cli-commands" disabled>Copy CLI commands</button>
 		</div>
 	</div>
-	<p id="selection-hint" class="selection-hint" role="status" aria-live="polite"></p>
 </section>
+</div>
 <section class="filters" aria-label="Repository filters">
 	<label class="search-field">
 		<svg class="search-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>

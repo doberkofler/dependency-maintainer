@@ -70,10 +70,10 @@ node dist/cli.js fleet serve --root ../fleet-config --port 8080 --owner doberkof
 
 The server binds only to `127.0.0.1`, prints its URL, and starts scanning every selected repository immediately. Results arrive incrementally while the page is open through server-sent events. The dashboard supports:
 
-- A compact repository table showing status, update, review, problem, branch, CI, and working-copy columns. Opening a repository shows its full details in a slide-over pane.
+- A compact repository table showing status, update, review, problem, branch, CI, and working-copy columns with a sticky header. Repositories are ordered by actionable priority—updates ready to apply, manual review, scan errors, pending scans, postponed, clean, unsupported, then skipped. Opening a repository shows its full details in a slide-over pane.
 - Refreshing all repositories or one repository.
-- Updating all eligible dependencies, one repository, a repository selection, or an individual dependency.
-- Selecting updates at fleet, repository, and dependency level, including manual-review items for AI prompts, selecting only CLI-compatible updates, and copying consolidated or repository-scoped prompts and commands.
+- Updating all eligible dependencies, one repository, a repository selection, or an individual dependency, with progress and failures shown directly in the open repository pane.
+- Selecting updates at fleet, repository, and dependency level, including manual-review items for AI prompts, selecting only CLI-compatible updates, and copying consolidated or repository-scoped prompts and commands. Selection actions move to a compact bottom bar while active, with warnings available on demand.
 - A persistent top progress panel showing completed repositories, active scans, elapsed time, ETA, and cancellation. Completed repositories become available immediately during a fleet refresh.
 - Clear disabled-update reasons, including missing verification, in-progress operations, read-only checkouts, scan problems, and review-only findings.
 - Confirmation with targets and the verification command before updates start, live progress, operation history, logs, and retrying failed or cancelled operations.

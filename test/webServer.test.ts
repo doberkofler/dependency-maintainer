@@ -902,6 +902,11 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	assert.match(html, /id="repository-drawer"/);
 	assert.match(html, /id="drawer-title"/);
 	assert.match(html, /id="drawer-body"/);
+	assert.match(html, /id="selection-details"/);
+	assert.match(html, /<summary id="selection-summary"><\/summary>/);
+	assert.match(html, /\.repo-table thead th \{ position: sticky; top: 0;/);
+	assert.match(html, /body\.has-selection \.toolbar \{ position: fixed;/);
+	assert.doesNotMatch(html, /\.toolbar \{ position: sticky;/);
 	const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
 	assert.doesNotThrow(() => new Script(script));
 
@@ -1139,6 +1144,10 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	repositoryInputs['querySelectorAll'] = (selector: string) => (selector === '.repo-select' ? [rowSelect] : []);
 	drawerInputs['querySelectorAll'] = (selector: string) =>
 		selector === '.repo-select' ? [drawerSelect] : selector === '.update-select' ? [updateSelect, manualSelect] : [];
+	const selectionDetails = elements.get('#selection-details');
+	const selectionSummary = elements.get('#selection-summary');
+	const selectionHint = elements.get('#selection-hint');
+	assert(selectionDetails && selectionSummary && selectionHint);
 	dashboardTest.openRepository(dashboardRepo);
 	dashboardTest.selectRepository(dashboardRepo, true);
 	assert.equal(updateSelect.checked, true);
@@ -1146,10 +1155,15 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	assert.equal(rowSelect.checked, true);
 	assert.equal(drawerSelect.checked, true);
 	assert.equal(rowSelect.indeterminate, false);
+	assert.equal(selectionDetails['hidden'], false);
+	assert.equal(selectionSummary['textContent'], '1 requires review · CLI commands unavailable');
+	assert.match(String(selectionHint['textContent']), /Manual-review and blocked selections/);
+	assert.match(String(selectionHint['textContent']), /Update action/);
 	dashboardTest.selectRepository(dashboardRepo, false);
 	assert.equal(updateSelect.checked, false);
 	assert.equal(manualSelect.checked, false);
 	assert.equal(rowSelect.checked, false);
+	assert.equal(selectionDetails['hidden'], true);
 	dashboardTest.selectDependency(dashboardRepo, '.:dependencies:ready-package', true);
 	assert.equal(updateSelect.checked, true);
 	assert.equal(manualSelect.checked, false);
