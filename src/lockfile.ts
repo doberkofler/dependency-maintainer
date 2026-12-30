@@ -2,7 +2,7 @@ import {readFile} from 'node:fs/promises';
 import {join, posix} from 'node:path';
 
 import {valid} from 'semver';
-import {parse} from 'yaml';
+import {parseAllDocuments} from 'yaml';
 import {z} from 'zod';
 
 import {errorMessage} from './config.js';
@@ -55,8 +55,20 @@ function npmReader(text: string): Lock {
 	};
 }
 
+function pnpmLockfile(text: string): unknown {
+	const documents = parseAllDocuments(text);
+	for (const document of documents) {
+		const [error] = document.errors;
+		if (error) {
+			throw error;
+		}
+	}
+	// pnpm 11+ can write a leading boot document before the project lockfile.
+	return documents.at(-1)?.toJS();
+}
+
 function pnpmReader(text: string): Lock {
-	const {importers} = pnpmLock.parse(parse(text));
+	const {importers} = pnpmLock.parse(pnpmLockfile(text));
 	return (member, section, name) => {
 		const dependency = pnpmGroup.parse(importers[member]?.[section] ?? {})[name];
 		if (!dependency || typeof dependency !== 'object') {

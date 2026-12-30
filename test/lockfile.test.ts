@@ -58,6 +58,42 @@ test('pnpm reads peer-qualified versions and preserves local links', () => {
 	expect(lock('missing', 'devDependencies', 'lib')).toBeUndefined();
 });
 
+test('pnpm reads the final document of a multi-document lockfile', () => {
+	const lock = parseLock(
+		{...NPM, manager: 'pnpm', lockfile: 'pnpm-lock.yaml'},
+		[
+			'---',
+			"lockfileVersion: '9.0'",
+			'importers:',
+			'  .:',
+			'    dependencies:',
+			'      root:',
+			'        specifier: ^1',
+			'        version: 9.9.9',
+			'---',
+			"lockfileVersion: '9.0'",
+			'importers:',
+			'  .:',
+			'    dependencies:',
+			'      root:',
+			'        specifier: ^1',
+			'        version: 1.2.3',
+			'  packages/app:',
+			'    devDependencies:',
+			'      app:',
+			'        specifier: ^2',
+			'        version: 2.3.4',
+		].join('\n'),
+	);
+	expect(lock('.', 'dependencies', 'root')).toEqual({specifier: '^1', version: '1.2.3'});
+	expect(lock('packages/app', 'devDependencies', 'app')).toEqual({specifier: '^2', version: '2.3.4'});
+});
+
+test('pnpm rejects malformed documents in a multi-document lockfile', () => {
+	const text = ['---', 'importers: [', '---', "lockfileVersion: '9.0'", 'importers: {}'].join('\n');
+	expect(() => parseLock({...NPM, manager: 'pnpm', lockfile: 'pnpm-lock.yaml'}, text)).toThrow('Flow sequence');
+});
+
 test('a malformed lockfile retains the source error and identifies the file', async (context) => {
 	const root = await temporary(context);
 	await writeFile(join(root, NPM.lockfile), '{');
