@@ -303,13 +303,17 @@ test('fleet check writes report.html in the working directory and preserves it w
 	await assert.rejects(readFile(join(root, 'report.html')), {code: 'ENOENT'});
 
 	await writeFile(path, 'keep this report');
-	for (const option of ['--no-html', '--json']) {
-		const result = await run(cwd, env, 'fleet', 'check', '--root', root, option);
-		assert.equal(result.code, 0, result.stderr);
-		assert.match(result.stdout, /other-org/);
-		assert.doesNotMatch(result.stderr, /HTML report:/);
-		assert.equal(await readFile(path, 'utf8'), 'keep this report');
-	}
+	const noHtml = await run(cwd, env, 'fleet', 'check', '--root', root, '--no-html');
+	assert.equal(noHtml.code, 0, noHtml.stderr);
+	assert.match(noHtml.stdout, /Scan completed in .*Total repositories/s);
+	assert.doesNotMatch(noHtml.stdout, /other-org/);
+	assert.doesNotMatch(noHtml.stderr, /HTML report:/);
+	assert.equal(await readFile(path, 'utf8'), 'keep this report');
+	const json = await run(cwd, env, 'fleet', 'check', '--root', root, '--json');
+	assert.equal(json.code, 0, json.stderr);
+	assert.match(json.stdout, /other-org/);
+	assert.doesNotMatch(json.stderr, /HTML report:|Scan completed/);
+	assert.equal(await readFile(path, 'utf8'), 'keep this report');
 });
 
 test('--no-html is exclusive to fleet check and conflicts with --html', async (context) => {
@@ -372,17 +376,36 @@ test('report links encode the file URL and keep the readable path in plain logs'
 	}
 });
 
-test('interactive fleet checks show live stages, active counts, and a final summary without changing JSON', async (context) => {
+test('interactive fleet checks show live stages without changing JSON or listing repositories', async (context) => {
 	const {root, env} = await fleetFixture(context, {withConfig: false});
 	const checked = await run(root, {...env, ...(await terminalEnv(root))}, 'fleet', 'check', '--json');
 	assert.equal(checked.code, 0, checked.stderr);
 	assert.equal(fleetReport.parse(JSON.parse(checked.stdout)).repositories.length, 3);
-	assert.match(checked.stderr, /Authenticating with GitHub.*Discovering repositories.*Found 3 repositories.*2 active, 1 skipped/s);
+	assert.doesNotMatch(checked.stderr, /Authenticating|Discovering|Found 3 repositories/);
 	assert.match(checked.stderr, /0\/2.*private-repo.*Refreshing checkout/s);
 	assert.match(checked.stderr, /sample-repo.*Checking dependencies/s);
 	assert.match(checked.stderr, /2\/2.*100%/);
-	assert.match(checked.stderr, /Scan completed in .*2 updates available.*1 skipped/s);
-	assert.doesNotMatch(checked.stderr, /archived-repo|test-token/);
+	assert.doesNotMatch(checked.stderr, /archived-repo|test-token|Scan completed/);
+});
+
+test('fleet check prints only grouped errors and aligned totals while keeping full details in HTML', async (context) => {
+	const {root, env} = await fleetFixture(context, {brokenManifest: true, scanOverrides: {'sample-repo': {exclude: ['test/fixtures']}}});
+	const checked = await run(root, {...env, ...(await terminalEnv(root))}, 'fleet', 'check');
+	assert.equal(checked.code, 2, checked.stderr || checked.stdout);
+	assert.match(checked.stdout, /Scan incomplete after .*Errors \(1 repository\).*1  No npm or pnpm manager evidence.*Summary/s);
+	assert.match(checked.stdout, /Total repositories\s+3/);
+	assert.match(checked.stdout, /Scan errors\s+1/);
+	assert.match(checked.stdout, /Outdated dependencies\s+2/);
+	assert.match(checked.stdout, /Eligible updates\s+2/);
+	assert.doesNotMatch(checked.stdout, /private-repo|sample-repo|archived-repo|test\/fixtures/);
+	const html = await readFile(join(root, 'report.html'), 'utf8');
+	assert.match(html, /private-repo/);
+	assert.match(html, /test\/fixtures\/broken/);
+	assert.match(html, /No npm or pnpm manager evidence/);
+	const detailed = await run(root, env, 'fleet', 'check', '--no-html');
+	assert.equal(detailed.code, 2, detailed.stderr || detailed.stdout);
+	assert.match(detailed.stdout, /Errors \(1 repository\)\s+private-repo\s+test\/fixtures\/broken: No npm or pnpm manager evidence\./s);
+	assert.match(detailed.stdout, /Summary/);
 });
 
 test('fleet progress stays out of CI and redirected output', async (context) => {
@@ -392,7 +415,8 @@ test('fleet progress stays out of CI and redirected output', async (context) => 
 		const result = await run(root, source, 'fleet', 'check', '--owner', 'other-org', '--no-html');
 		assert.equal(result.code, 0, result.stderr);
 		assert.equal(result.stderr, '');
-		assert.match(result.stdout, /0 active/);
+		assert.match(result.stdout, /Scan completed in .*Total repositories\s+0/s);
+		assert.doesNotMatch(result.stdout, /other-org/);
 	}
 });
 
@@ -554,7 +578,6 @@ test('fleet applies repository scan overrides and reports each problem once', as
 	});
 	const checked = await run(root, {...env, ...(await terminalEnv(root)), NO_COLOR: '1'}, 'fleet', 'check', '--json');
 	assert.equal(checked.code, 2, checked.stderr || checked.stdout);
-	assert.match(checked.stderr, /Scan incomplete after .*1 with scan errors/s);
 	assert.ok(!checked.stderr.includes('\x1b[33m'));
 	assert.ok(!checked.stderr.includes('\x1b[36m'));
 	const report = fleetReport.parse(JSON.parse(checked.stdout));

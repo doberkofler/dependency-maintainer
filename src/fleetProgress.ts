@@ -1,22 +1,13 @@
 import {styleText} from 'node:util';
 
 import {supportsTerminalControls, useTerminalColor} from './environment.js';
-import {type FleetEvent, type FleetReport, type FleetStatus} from './fleet.js';
+import {type FleetEvent} from './fleet.js';
+import {formatElapsed} from './fleetSummary.js';
 import {terminalLabel} from './terminal.js';
-
-const LABELS = {
-	updates: 'updates available',
-	review: 'for review',
-	deferred: 'postponed',
-	clean: 'up to date',
-	unsupported: 'unsupported',
-	error: 'with scan errors',
-	skipped: 'skipped',
-} satisfies Record<FleetStatus, string>;
 
 /** Owns the live stderr rows for one interactive fleet check. Always stop it before printing results. */
 export class FleetProgress {
-	private readonly start = performance.now();
+	private readonly start: number;
 	private readonly live = supportsTerminalControls();
 	private readonly color = useTerminalColor();
 	private readonly running = new Map<string, string>();
@@ -25,13 +16,14 @@ export class FleetProgress {
 	private total = 0;
 	private completed = 0;
 
+	public constructor(start: number) {
+		this.start = start;
+	}
+
 	public readonly update = (event: FleetEvent): void => {
 		if (event.type === 'inventory') {
-			const {total, active, owner} = event;
-			const noun = total === 1 ? 'repository' : 'repositories';
-			console.error(`Found ${total} ${noun} for ${terminalLabel(owner)} (${active} active, ${total - active} skipped).`);
-			this.total = active;
-			if (active > 0 && this.live) {
+			this.total = event.active;
+			if (event.active > 0 && this.live) {
 				this.timer = setInterval(() => this.draw(), 1000);
 			}
 			return;
@@ -56,26 +48,8 @@ export class FleetProgress {
 		}
 	}
 
-	public summary(report: FleetReport): void {
-		const counts = new Map<string, number>();
-		for (const {status} of report.repositories) {
-			counts.set(status, (counts.get(status) ?? 0) + 1);
-		}
-		const incomplete = counts.has('error');
-		const line = `${incomplete ? 'Scan incomplete after' : 'Scan completed in'} ${this.elapsed()}`;
-		console.error(this.color ? styleText(incomplete ? 'yellow' : 'green', line, {stream: process.stderr}) : line);
-		const details = Object.entries(LABELS).flatMap(([status, label]) => {
-			const count = counts.get(status);
-			return count === undefined ? [] : [`${count} ${label}`];
-		});
-		if (details.length > 0) {
-			console.error(`Repositories: ${details.join(' · ')}`);
-		}
-	}
-
 	private elapsed(): string {
-		const seconds = Math.floor((performance.now() - this.start) / 1000);
-		return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+		return formatElapsed(performance.now() - this.start);
 	}
 
 	private erase(): string {

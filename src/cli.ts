@@ -11,6 +11,7 @@ import {environment, githubToken, isInteractive, type Environment} from './envir
 import {fleetProblems, runFleet, type FleetReport} from './fleet.js';
 import {readFleetConfig, type FleetConfig} from './fleetConfig.js';
 import {FleetProgress} from './fleetProgress.js';
+import {renderFleetSummary} from './fleetSummary.js';
 import {listRepositories} from './github.js';
 import {renderFleetReport, renderFleetText} from './html.js';
 import {sendMail} from './mail.js';
@@ -84,19 +85,6 @@ async function updateCommand(
 	return canApply ? (options.apply && id !== undefined && !updates.length ? 1 : 0) : 2;
 }
 
-function fleetText(report: FleetReport): string {
-	const active = report.repositories.filter((repository) => repository.status !== 'skipped');
-	const skipped = report.repositories.length - active.length;
-	return [
-		`${active.length} active repository(ies) of ${report.repositories.length} for ${report.owner}, generated ${report.generatedAt}.`,
-		...active.map(
-			(repository) =>
-				`${repository.name}  ${repository.status}${repository.reason === null ? '' : ` · ${repository.reason}`} · ${repository.totals.outdated} outdated, ${repository.totals.eligible} eligible`,
-		),
-		...(skipped > 0 ? [`${skipped} repository(ies) skipped by configuration.`] : []),
-	].join('\n');
-}
-
 async function mailReport(config: FleetConfig, source: Environment, report: FleetReport, html: string): Promise<void> {
 	if (config.mail === undefined) {
 		throw new Error('Fleet mail is not configured. Add a "mail" section to the fleet configuration.');
@@ -165,14 +153,8 @@ async function fleetCommand(
 	const defer = deferRules(values);
 	const effective = defer.length === 0 ? config : {...config, scan: {...config.scan, defer: [...config.scan.defer, ...defer]}};
 	const source = environment();
-	const progress = isInteractive() ? new FleetProgress() : undefined;
-	if (progress) {
-		console.error('Authenticating with GitHub…');
-	}
+	const startedAt = performance.now();
 	const token = await githubToken(source, signal);
-	if (progress) {
-		console.error('Discovering repositories…');
-	}
 	if (subcommand === 'inventory') {
 		const {owner, repositories} = await listRepositories({
 			owner: config.owner,
@@ -193,6 +175,7 @@ async function fleetCommand(
 		);
 		return 0;
 	}
+	const progress = isInteractive() ? new FleetProgress(startedAt) : undefined;
 	let report: FleetReport;
 	try {
 		report = await runFleet({
@@ -209,8 +192,9 @@ async function fleetCommand(
 	}
 	const html = renderFleetReport(report);
 	const saved = htmlPath === undefined ? undefined : await writeHtml(htmlPath, html);
-	print(report, values.json ?? false, () => fleetText(report));
-	progress?.summary(report);
+	print(report, values.json ?? false, () =>
+		renderFleetSummary(report, {elapsedMilliseconds: performance.now() - startedAt, detailed: values['no-html'] ?? false}),
+	);
 	if (saved !== undefined) {
 		await announceReport(saved, values.open ?? false, signal);
 	}
