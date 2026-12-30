@@ -1059,7 +1059,8 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 			'selectDependency: function(repo, id, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "update-select"; }}; input.dataset = {repository: repo.name, id: id}; handleRepositoryChange({target: input}); }, ' +
 			'orderRepositories: function(repos, jobs) { state = {repositories: repos, jobs: jobs || []}; statusFilter.value = "all"; sortSelect.value = "attention"; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
 			'setShowLinked: function(value) { showLinkedInput.checked = value; }, ' +
-			'renderProgress: function(job) { state = {repositories: [], jobs: [job]}; renderOperationProgress(); return operationProgressEl.innerHTML; } ' +
+			'renderProgress: function(job) { state = {repositories: [], jobs: [job]}; renderOperationProgress(); return operationProgressEl.innerHTML; }, ' +
+			'renderJobs: function(jobs) { state = {repositories: [], jobs: jobs}; renderJobs(); return jobsEl.innerHTML; } ' +
 			'};',
 	);
 	class FakeInput {}
@@ -1084,6 +1085,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 				orderRepositories: (repos: readonly unknown[], jobs?: readonly unknown[]) => string[];
 				setShowLinked: (value: boolean) => void;
 				renderProgress: (job: unknown) => string;
+				renderJobs: (jobs: readonly unknown[]) => string;
 			};
 		}
 	).dashboardTest;
@@ -1362,4 +1364,19 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	});
 	assert.match(estimatingHtml, /0 \/ 54 repositories · 0%/);
 	assert.match(estimatingHtml, /ETA <span class="eta"[^>]*data-completed="0" data-total="54">calculating…<\/span>/);
+	const finishedJob = {
+		...progressJob,
+		id: 'job-2',
+		label: 'Completed refresh',
+		status: 'succeeded',
+		finishedAt: new Date().toISOString(),
+		progress: {completed: 2, total: 2, current: null, active: []},
+		message: 'Refreshed 2 repository(ies).',
+	};
+	const activeOnlyJobsHtml = dashboardTest.renderJobs([progressJob]);
+	assert.doesNotMatch(activeOnlyJobsHtml, /Initial refresh/);
+	assert.match(activeOnlyJobsHtml, /Active operations are shown above\./);
+	const mixedJobsHtml = dashboardTest.renderJobs([progressJob, finishedJob]);
+	assert.doesNotMatch(mixedJobsHtml, /Initial refresh/);
+	assert.match(mixedJobsHtml, /Completed refresh/);
 });

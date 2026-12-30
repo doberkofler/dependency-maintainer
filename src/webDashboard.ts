@@ -1199,11 +1199,12 @@ const clientScript = `<script>
 	}
 
 	function renderJobs() {
-		if (!state.jobs.length) {
-			jobsEl.innerHTML = '<p class="muted">No operations yet.</p>';
+		const finished = state.jobs.filter((job) => job.status !== 'queued' && job.status !== 'running');
+		if (!finished.length) {
+			jobsEl.innerHTML = '<p class="muted">' + (state.jobs.length ? 'Active operations are shown above.' : 'No operations yet.') + '</p>';
 			return;
 		}
-		jobsEl.innerHTML = state.jobs.map(renderJob).join('');
+		jobsEl.innerHTML = finished.map(renderJob).join('');
 	}
 
 	function syncSelection() {
@@ -1430,7 +1431,7 @@ const clientScript = `<script>
 			onConfirm: async () => {
 				const result = await api('/api/update', {method: 'POST', body: {selection: valid.map((item) => ({repository: item.repository, id: item.id, target: item.target}))}});
 				acceptQueuedJob(result);
-				setNotice('Update queued. Progress appears under Operations.', 'ok');
+				setNotice('Update queued. Progress appears in the active operations banner.', 'ok');
 			},
 		});
 	}
@@ -1905,7 +1906,7 @@ export function renderWebDashboard(token: string): string {
 	<div id="repositories" aria-label="Repositories"><p class="muted">Loading repositories…</p></div>
 </section>
 <section class="jobs-section" aria-labelledby="operations-title">
-	<h2 id="operations-title">Operations</h2>
+	<h2 id="operations-title">Operation history</h2>
 	<div id="jobs"><p class="muted">No operations yet.</p></div>
 </section>
 </main>
