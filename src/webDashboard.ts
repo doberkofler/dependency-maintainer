@@ -751,6 +751,15 @@ const clientScript = `<script>
 		return (minutes > 0 ? minutes + 'm ' : '') + seconds + 's';
 	}
 
+	function formatEta(elapsed, completed, total) {
+		if (completed <= 0 || total <= 0) {
+			return 'calculating…';
+		}
+		const remaining = Math.max(0, total - completed);
+		const remainingMilliseconds = Math.ceil((Math.max(0, elapsed) * remaining) / completed / 1000) * 1000;
+		return formatElapsed(remainingMilliseconds);
+	}
+
 	function renderOperationProgress() {
 		const active = activeJobs();
 		if (active.length === 0) {
@@ -766,10 +775,12 @@ const clientScript = `<script>
 			const percent = Math.min(100, Math.round((completed / total) * 100));
 			const activeNames = job.progress.active || [];
 			const started = Date.parse(job.startedAt || job.createdAt) || now;
+			const elapsed = now - started;
 			return '<div class="operation-row">'
 				+ '<div class="operation-head"><strong>' + esc(job.label) + '</strong><span class="status status-' + esc(job.status) + '">' + esc(jobStatusLabels[job.status]) + '</span>'
 				+ '<span class="muted">' + completed + ' / ' + total + ' repositories · ' + percent + '%</span>'
-				+ '<span class="muted">Elapsed <span class="elapsed" data-started="' + started + '">' + esc(formatElapsed(now - started)) + '</span></span>'
+				+ '<span class="muted">Elapsed <span class="elapsed" data-started="' + started + '">' + esc(formatElapsed(elapsed)) + '</span></span>'
+				+ '<span class="muted">ETA <span class="eta" data-started="' + started + '" data-completed="' + completed + '" data-total="' + total + '">' + esc(formatEta(elapsed, completed, total)) + '</span></span>'
 				+ '<button type="button" class="danger" data-action="cancel-job" data-job="' + esc(job.id) + '">Cancel</button></div>'
 				+ '<progress max="' + total + '" value="' + Math.min(completed, total) + '" aria-label="' + esc(job.label) + ' progress"></progress>'
 				+ '<p>' + (activeNames.length ? 'Currently scanning: ' + esc(activeNames.join(', ')) : esc(job.message || jobStatusLabels[job.status])) + '</p>'
@@ -1275,6 +1286,10 @@ const clientScript = `<script>
 		const now = Date.now();
 		for (const element of document.querySelectorAll('.elapsed[data-started]')) {
 			element.textContent = formatElapsed(now - Number(element.dataset.started));
+		}
+		for (const element of document.querySelectorAll('.eta[data-started]')) {
+			const elapsed = now - Number(element.dataset.started);
+			element.textContent = formatEta(elapsed, Number(element.dataset.completed), Number(element.dataset.total));
 		}
 	}, 1000);
 

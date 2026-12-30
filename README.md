@@ -73,7 +73,7 @@ The server binds only to `127.0.0.1`, prints its URL, and starts scanning every 
 - Refreshing all repositories or one repository.
 - Updating all eligible dependencies, one repository, a repository selection, or an individual dependency.
 - Selecting updates at fleet, repository, and dependency level, including manual-review items for AI prompts, selecting only CLI-compatible updates, and copying consolidated or repository-scoped prompts and commands.
-- A persistent top progress panel showing completed repositories, active scans, elapsed time, and cancellation. Completed repositories become available immediately during a fleet refresh.
+- A persistent top progress panel showing completed repositories, active scans, elapsed time, ETA, and cancellation. Completed repositories become available immediately during a fleet refresh.
 - Clear disabled-update reasons, including missing verification, in-progress operations, read-only checkouts, scan problems, and review-only findings.
 - Confirmation with targets and the verification command before updates start, live progress, operation history, logs, and retrying failed or cancelled operations.
 - Viewing uncommitted manifest and lockfile changes relative to `HEAD` for an existing working copy.

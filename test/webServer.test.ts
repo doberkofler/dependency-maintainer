@@ -1057,23 +1057,33 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	assert.doesNotMatch(multiProjectHtml, /class="project-select"/);
 	assert.doesNotMatch(multiProjectHtml, /Update project/);
 	assert.match(multiProjectHtml, /Update repository/);
-	const progressHtml = dashboardTest.renderProgress({
+	const startedAt = new Date(Date.now() - 12_000).toISOString();
+	const progressJob = {
 		id: 'job-1',
 		kind: 'refresh',
 		label: 'Initial refresh',
 		status: 'running',
 		repositoryNames: ['alpha', 'beta'],
 		findingIds: [],
-		createdAt: '2026-12-30T08:00:00.000Z',
-		startedAt: '2026-12-30T08:00:00.000Z',
+		createdAt: startedAt,
+		startedAt,
 		finishedAt: null,
 		progress: {completed: 1, total: 2, current: 'beta', active: ['beta']},
 		message: 'Refreshing beta...',
 		logs: [],
 		result: null,
-	});
+	};
+	const progressHtml = dashboardTest.renderProgress(progressJob);
 	assert.match(progressHtml, /Initial refresh/);
 	assert.match(progressHtml, /1 \/ 2 repositories · 50%/);
+	assert.match(progressHtml, /Elapsed <span class="elapsed"[^>]*>12s<\/span>/);
+	assert.match(progressHtml, /ETA <span class="eta"[^>]*data-completed="1" data-total="2">12s<\/span>/);
 	assert.match(progressHtml, /Currently scanning: beta/);
 	assert.match(progressHtml, /data-action="cancel-job"/);
+	const estimatingHtml = dashboardTest.renderProgress({
+		...progressJob,
+		progress: {completed: 0, total: 54, current: 'alpha', active: ['alpha']},
+	});
+	assert.match(estimatingHtml, /0 \/ 54 repositories · 0%/);
+	assert.match(estimatingHtml, /ETA <span class="eta"[^>]*data-completed="0" data-total="54">calculating…<\/span>/);
 });
