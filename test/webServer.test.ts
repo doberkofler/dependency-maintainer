@@ -355,7 +355,8 @@ test('live server serves the shell, protects API requests, and reports increment
 	assert.match(html, /id="refresh-all"/);
 	assert.match(html, /id="update-all"/);
 	assert.match(html, /id="repo-status"/);
-	assert.match(html, /id="repo-sort"/);
+	assert.doesNotMatch(html, /id="repo-sort"/);
+	assert.doesNotMatch(html, />Sort</);
 	assert.match(html, /id="operation-progress"/);
 	assert.match(html, /id="show-linked"/);
 	assert.match(html, /class="repo-select"/);
@@ -1057,7 +1058,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 			'openRepository: function(repo) { state = {repositories: [repo], jobs: []}; openRepositoryDetails(repo.name); }, ' +
 			'selectRepository: function(repo, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "repo-select"; }}; input.dataset = {repository: repo.name}; handleRepositoryChange({target: input}); }, ' +
 			'selectDependency: function(repo, id, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "update-select"; }}; input.dataset = {repository: repo.name, id: id}; handleRepositoryChange({target: input}); }, ' +
-			'orderRepositories: function(repos, jobs) { state = {repositories: repos, jobs: jobs || []}; statusFilter.value = "all"; sortSelect.value = "attention"; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
+			'orderRepositories: function(repos, jobs) { state = {repositories: repos, jobs: jobs || []}; statusFilter.value = "all"; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
 			'setShowLinked: function(value) { showLinkedInput.checked = value; }, ' +
 			'renderProgress: function(job) { state = {repositories: [], jobs: [job]}; renderOperationProgress(); return operationProgressEl.innerHTML; }, ' +
 			'renderJobs: function(jobs) { state = {repositories: [], jobs: jobs}; renderJobs(); return jobsEl.innerHTML; }, ' +

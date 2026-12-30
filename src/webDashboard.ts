@@ -128,8 +128,10 @@ body.has-selection .toolbar { position: fixed; left: 50%; bottom: 14px; width: m
 .search-icon { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
 .search-field input { width: 100%; height: 36px; padding: 0 12px 0 35px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: .82rem; }
 .search-field input::placeholder { color: var(--muted); opacity: .8; }
-.filter-field { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: .67rem; font-weight: 650; letter-spacing: .055em; text-transform: uppercase; }
-.filter-field select { height: 36px; min-width: 150px; padding: 0 30px 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: .81rem; font-weight: 400; letter-spacing: normal; text-transform: none; cursor: pointer; }
+.filter-field { position: relative; display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: .67rem; font-weight: 650; letter-spacing: .055em; text-transform: uppercase; }
+.filter-field::after { content: ''; position: absolute; right: 13px; bottom: 14px; width: 6px; height: 6px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); pointer-events: none; }
+.filter-field select { height: 36px; min-width: 170px; padding: 0 34px 0 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: .82rem; font-weight: 400; line-height: 1.2; letter-spacing: normal; text-transform: none; cursor: pointer; appearance: none; -webkit-appearance: none; }
+.filter-field select:hover { border-color: var(--accent); }
 .toggle-label { align-self: flex-end; height: 36px; padding: 0 6px; white-space: nowrap; }
 .notice { margin: 0; font-size: .82rem; }
 .notice:empty { display: none; }
@@ -361,7 +363,6 @@ const clientScript = `<script>
 	const modalCancel = document.querySelector('#modal-cancel');
 	const searchInput = document.querySelector('#repo-search');
 	const statusFilter = document.querySelector('#repo-status');
-	const sortSelect = document.querySelector('#repo-sort');
 	const selectAll = document.querySelector('#select-all-updates');
 	const selectCompatible = document.querySelector('#select-cli-compatible');
 	const selectionCount = document.querySelector('#selection-count');
@@ -731,7 +732,6 @@ const clientScript = `<script>
 		}
 		const query = (searchInput.value || '').trim().toLowerCase();
 		const filter = statusFilter.value;
-		const sort = sortSelect.value;
 		const visible = state.repositories.filter((repo) => {
 			const report = repo.report;
 			const status = report ? report.status : 'pending';
@@ -759,18 +759,6 @@ const clientScript = `<script>
 		visible.sort((left, right) => {
 			const leftStatus = left.report ? left.report.status : 'pending';
 			const rightStatus = right.report ? right.report.status : 'pending';
-			if (sort === 'name') {
-				return left.name.localeCompare(right.name);
-			}
-			if (sort === 'updates') {
-				return ((right.report ? right.report.totals.eligible : 0) - (left.report ? left.report.totals.eligible : 0)) || left.name.localeCompare(right.name);
-			}
-			if (sort === 'recent') {
-				return String(right.scannedAt || '').localeCompare(String(left.scannedAt || '')) || left.name.localeCompare(right.name);
-			}
-			if (sort === 'problems') {
-				return ((right.report ? right.report.problems.length : 0) - (left.report ? left.report.problems.length : 0)) || left.name.localeCompare(right.name);
-			}
 			const difference = (statusRank[leftStatus] ?? 8) - (statusRank[rightStatus] ?? 8);
 			return difference || left.name.localeCompare(right.name);
 		});
@@ -1633,7 +1621,6 @@ const clientScript = `<script>
 	searchInput.addEventListener('input', renderRepositories);
 	showLinkedInput.addEventListener('change', renderRepositories);
 	statusFilter.addEventListener('change', renderRepositories);
-	sortSelect.addEventListener('change', renderRepositories);
 	modalCancel.addEventListener('click', closeModal);
 	modalConfirm.addEventListener('click', () => {
 		void confirmModal();
@@ -1890,13 +1877,6 @@ export function renderWebDashboard(token: string): string {
 		<option value="clean">Up to date</option>
 		<option value="unsupported">No npm/pnpm project</option>
 		<option value="skipped">Skipped</option>
-	</select></label>
-	<label class="filter-field"><span>Sort</span><select id="repo-sort">
-		<option value="attention">Requiring attention first</option>
-		<option value="name">Name</option>
-		<option value="updates">Most updates</option>
-		<option value="recent">Recently scanned</option>
-		<option value="problems">Most problems</option>
 	</select></label>
 	<label class="toggle-label"><input type="checkbox" id="show-linked"> <span>Show linked dependencies</span></label>
 </section>
