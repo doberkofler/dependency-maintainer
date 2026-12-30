@@ -1,4 +1,4 @@
-import {dashboardCommands, dashboardPrompt} from './dashboard.js';
+import {dashboardCliBlockReason, dashboardCommands, dashboardPrompt} from './dashboard.js';
 
 function escapeHtml(text: string): string {
 	return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
@@ -111,6 +111,7 @@ const clientScript = `<script>
 	const token = document.querySelector('meta[name="dashboard-token"]').content;
 	const dashboardPrompt = ${dashboardPrompt.toString()};
 	const dashboardCommands = ${dashboardCommands.toString()};
+	const dashboardCliBlockReason = ${dashboardCliBlockReason.toString()};
 	const statusLabels = {updates: 'Updates available', review: 'Needs review', deferred: 'Postponed', clean: 'Up to date', unsupported: 'No npm/pnpm project', skipped: 'Skipped', error: 'Needs attention'};
 	const statusRank = {error: 0, updates: 1, review: 2, deferred: 3, clean: 4, unsupported: 5, skipped: 6};
 	const sectionLabels = {dependencies: 'Prod', devDependencies: 'Dev', optionalDependencies: 'Optional', peerDependencies: 'Peer'};
@@ -129,6 +130,7 @@ const clientScript = `<script>
 	const statusFilter = document.querySelector('#repo-status');
 	const sortSelect = document.querySelector('#repo-sort');
 	const selectAll = document.querySelector('#select-all-updates');
+	const selectCompatible = document.querySelector('#select-cli-compatible');
 	const selectionCount = document.querySelector('#selection-count');
 	const selectionHint = document.querySelector('#selection-hint');
 	const updateSelected = document.querySelector('#update-selected');
@@ -241,10 +243,15 @@ const clientScript = `<script>
 		if (finding.target) {
 			versions.push('target ' + finding.target);
 		}
+		const defaultBranch = repo.report ? repo.report.defaultBranch : '';
 		return {
 			repository: repo.name,
 			repositoryUrl: repo.url,
 			localPath: repo.localPath,
+			...(repo.localKind ? {localKind: repo.localKind} : {}),
+			localReady: repo.localReady,
+			...(repo.url ? {cloneUrl: (repo.url.endsWith('/') ? repo.url.slice(0, -1) : repo.url) + '.git'} : {}),
+			...(defaultBranch ? {branch: defaultBranch} : {}),
 			project: finding.project,
 			manager: project ? project.manager : null,
 			workspace: project ? project.workspace : null,
@@ -423,7 +430,8 @@ const clientScript = `<script>
 				details.push(project.lockfile ? (project.workspace === '.' ? project.lockfile : project.workspace + '/' + project.lockfile) : 'no lockfile');
 			}
 			const rows = findings.length ? findings.map((finding) => renderFinding(repo, finding)).join('') : '<tr><td colspan="4" class="muted">No outdated dependencies.</td></tr>';
-			return '<section class="project"><header class="project-header"><div><h4>' + esc(path) + '</h4><span class="muted">' + esc((project ? project.manager : 'unknown') + ' · ' + details.join(' · ')) + '</span></div></header>'
+			const heading = path === '.' ? 'Root project' : path;
+			return '<section class="project"><header class="project-header"><div><h4>' + esc(heading) + '</h4><span class="muted">' + esc((project ? project.manager : 'unknown') + ' · ' + details.join(' · ')) + '</span></div></header>'
 				+ '<div class="table-scroll"><table class="outdated"><thead><tr><th class="select-cell"><span class="visually-hidden">Select</span></th><th>Package</th><th>Versions</th><th>Action</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
 		}).join('');
 	}
@@ -455,6 +463,25 @@ const clientScript = `<script>
 		return '<details class="technical"><summary>Repository metadata</summary><dl>' + rows.join('') + '</dl></details>';
 	}
 
+	function workingCopyLabel(repo) {
+		if (!repo.localPath) {
+			return '<span class="muted">No working copy available</span>';
+		}
+		const code = '<code>' + esc(repo.localPath) + '</code>';
+		if (repo.localKind === 'managed') {
+			return repo.localReady
+				? '<span class="muted">Managed working copy: ' + code + '</span>'
+				: '<span class="muted">Managed working copy (created on update): ' + code + '</span>';
+		}
+		if (repo.localKind === 'discovered') {
+			return '<span class="muted">Discovered working copy: ' + code + '</span>';
+		}
+		if (repo.localKind === 'configured' && !repo.localReady) {
+			return '<span class="muted">Configured working copy missing: ' + code + '</span>';
+		}
+		return '<span class="muted">Local path: ' + code + '</span>';
+	}
+
 	function renderRepository(repo) {
 		const report = repo.report;
 		const status = report ? report.status : 'pending';
@@ -462,12 +489,14 @@ const clientScript = `<script>
 		const defaultOpen = status !== 'skipped' && (attention || status === 'pending');
 		const isOpen = openRepos.has(repo.name) ? openRepos.get(repo.name) : defaultOpen;
 		const eligible = updateSelections(repo);
+		const repoPayload = selectedPayloads().filter((item) => item.repository === repo.name);
+		const repoCliBlocked = dashboardCliBlockReason(repoPayload) !== '';
 		const canRefresh = report ? report.status !== 'skipped' : true;
 		const canUpdateRepo = repo.writable && !repo.busy && report && report.problems.length === 0 && eligible.length > 0;
-		const canInspect = repo.localPath !== null && report !== null && report.projects.length > 0 && !repo.busy;
+		const canInspect = repo.localPath !== null && repo.localReady && report !== null && report.projects.length > 0 && !repo.busy;
 		const meta = [
 			report ? esc(report.defaultBranch) : '',
-			...(repo.localPath ? ['<span class="muted">Local path: <code>' + esc(repo.localPath) + '</code></span>'] : ['<span class="muted">No local mapping (read-only)</span>']),
+			workingCopyLabel(repo),
 			...(repo.private ? ['private'] : []),
 			...(repo.archived ? ['archived'] : []),
 			...(repo.fork ? ['fork'] : []),
@@ -486,11 +515,16 @@ const clientScript = `<script>
 			+ '<span class="repo-meta muted">' + meta.join(' · ') + '</span></summary>'
 			+ '<div class="repo-body">'
 			+ '<div class="repo-toolbar"><div class="repo-links">' + (repo.url ? '<a href="' + esc(repo.url) + '" rel="noreferrer">View on GitHub</a>' : '')
-			+ (repo.writable ? '<span class="muted">Local updates enabled</span>' : '<span class="muted">Read-only</span>')
+			+ (repo.writable
+				? '<span class="muted">' + (repo.localReady ? 'Local updates enabled' : 'Working copy will be created on update') + '</span>'
+				: '<span class="muted">Read-only</span>')
 			+ (repo.scannedAt ? '<span class="muted">Scanned ' + esc(formatTime(repo.scannedAt)) + '</span>' : '')
 			+ '</div><div class="repo-toolbar"><button type="button" data-action="refresh" data-repository="' + esc(repo.name) + '"' + (!canRefresh || repo.busy ? ' disabled' : '') + '>Refresh</button>'
 			+ '<button type="button" class="primary" data-action="update-repo" data-repository="' + esc(repo.name) + '"' + (!canUpdateRepo ? ' disabled' : '') + '>Update repository</button>'
-			+ '<button type="button" data-action="changes" data-repository="' + esc(repo.name) + '"' + (!canInspect ? ' disabled' : '') + '>View changes</button></div></div>'
+			+ '<button type="button" data-action="changes" data-repository="' + esc(repo.name) + '"' + (!canInspect ? ' disabled' : '') + '>View changes</button>'
+			+ '<button type="button" data-action="copy-repo-ai" data-repository="' + esc(repo.name) + '"' + (repoPayload.length ? '' : ' disabled') + '>Copy AI prompt</button>'
+			+ '<button type="button" data-action="copy-repo-cli" data-repository="' + esc(repo.name) + '"' + (repoPayload.length && !repoCliBlocked ? '' : ' disabled') + '>Copy CLI commands</button>'
+			+ '</div></div>'
 			+ renderDeferRules(repo)
 			+ renderProjects(repo)
 			+ problems + warnings + renderMetadata(repo)
@@ -563,17 +597,20 @@ const clientScript = `<script>
 			copyPrompt.disabled = list.length === 0;
 		}
 		const payload = selectedPayloads();
+		const blockedReason = dashboardCliBlockReason(payload);
+		if (selectCompatible) {
+			selectCompatible.disabled = updateSelections().length === 0;
+		}
 		if (copyCommands) {
-			copyCommands.disabled = !payload.length || dashboardCommands(payload) === null;
+			copyCommands.disabled = !payload.length || blockedReason !== '';
+		}
+		for (const button of repositoriesEl.querySelectorAll('[data-action="copy-repo-ai"], [data-action="copy-repo-cli"]')) {
+			const repoPayload = payload.filter((item) => item.repository === button.dataset.repository);
+			button.disabled =
+				!repoPayload.length || (button.dataset.action === 'copy-repo-cli' && dashboardCliBlockReason(repoPayload) !== '');
 		}
 		if (selectionHint) {
-			if (!list.length) {
-				selectionHint.textContent = 'Select updates to generate an AI prompt, copy CLI commands, or update several dependencies.';
-			} else if (copyCommands && copyCommands.disabled) {
-				selectionHint.textContent = 'CLI copy is unavailable: select only compatible updates from repositories with a configured localPaths entry. Copy an AI prompt instead.';
-			} else {
-				selectionHint.textContent = '';
-			}
+			selectionHint.textContent = list.length ? blockedReason : 'Select updates to generate an AI prompt, copy CLI commands, or update several dependencies.';
 		}
 	}
 
@@ -815,6 +852,14 @@ const clientScript = `<script>
 			void copyText(command);
 		}
 	});
+	selectCompatible.addEventListener('click', () => {
+		selected = new Map();
+		for (const item of updateSelections()) {
+			selected.set(selectionKey(item.repository, item.id, item.target), {...item, status: 'update'});
+		}
+		renderRepositories();
+		syncSelection();
+	});
 	selectAll.addEventListener('change', () => {
 		const eligible = updateSelections();
 		if (selectAll.checked) {
@@ -891,6 +936,16 @@ const clientScript = `<script>
 			openPostpone(repoName, findingFor(repoName, target.dataset.id));
 		} else if (action === 'changes' && repoName) {
 			void showChanges(repoName);
+		} else if ((action === 'copy-repo-ai' || action === 'copy-repo-cli') && repoName) {
+			const repoPayload = selectedPayloads().filter((item) => item.repository === repoName);
+			if (action === 'copy-repo-ai') {
+				void copyText(dashboardPrompt(repoPayload));
+			} else {
+				const command = dashboardCommands(repoPayload);
+				if (command) {
+					void copyText(command);
+				}
+			}
 		} else if (action === 'remove-defer' && repoName && target.dataset.index !== undefined) {
 			const repo = repoByName(repoName);
 			const rule = repo && repo.deferRules.find((item) => String(item.index) === target.dataset.index);
@@ -997,6 +1052,7 @@ export function renderWebDashboard(token: string): string {
 	<label><input type="checkbox" id="select-all-updates" disabled> Select all</label>
 	<p id="selection-count" role="status" aria-live="polite">0 selected</p>
 	<div class="selection-actions">
+		<button type="button" id="select-cli-compatible" disabled>Select CLI-compatible updates</button>
 		<button type="button" id="update-selected" class="primary" disabled>Update selected</button>
 		<button type="button" id="copy-ai-prompt" disabled>Copy AI prompt</button>
 		<button type="button" id="copy-cli-commands" disabled>Copy CLI commands</button>

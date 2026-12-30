@@ -3,11 +3,16 @@ import {basename} from 'node:path';
 import {type FleetProject, type FleetReport, type FleetRepository, type FleetStatus} from './fleet.js';
 import {type Section} from './project.js';
 import {type Finding, type Report} from './scan.js';
+import {type WorkingCopyKind} from './workingCopy.js';
 
 export type DashboardSelection = {
 	readonly repository: string;
 	readonly repositoryUrl: string;
 	readonly localPath: string | null;
+	readonly localKind?: WorkingCopyKind;
+	readonly localReady?: boolean;
+	readonly cloneUrl?: string;
+	readonly branch?: string;
 	readonly project: string;
 	readonly manager: string | null;
 	readonly workspace: string | null;
@@ -96,10 +101,15 @@ function selectionPayload(
 	finding: Finding & {readonly status: 'update' | 'manual'},
 	line: string,
 ): DashboardSelection {
+	const cloneUrl = repository.cloneUrl ?? (repository.url === '' ? undefined : `${repository.url.replace(/\/$/u, '')}.git`);
 	return {
 		repository: repository.name,
 		repositoryUrl: repository.url,
 		localPath: repository.localPath,
+		...(repository.localKind === undefined ? {} : {localKind: repository.localKind}),
+		localReady: repository.localReady ?? repository.localPath !== null,
+		...(cloneUrl === undefined ? {} : {cloneUrl}),
+		...(repository.defaultBranch === '' ? {} : {branch: repository.defaultBranch}),
 		project: finding.project,
 		manager: project?.manager ?? null,
 		workspace: project?.workspace ?? null,
@@ -126,11 +136,26 @@ function selectionPayload(
  * implementation without duplicating prompt formatting.
  */
 export function dashboardPrompt(selected: readonly DashboardSelection[]): string {
-	const repositories = new Map<string, {url: string; localPath: string | null; projects: Map<string, DashboardSelection[]>}>();
+	const repositories = new Map<
+		string,
+		{
+			url: string;
+			localPath: string | null;
+			localKind: WorkingCopyKind | undefined;
+			localReady: boolean | undefined;
+			projects: Map<string, DashboardSelection[]>;
+		}
+	>();
 	for (const item of selected) {
 		let repository = repositories.get(item.repository);
 		if (!repository) {
-			repository = {url: item.repositoryUrl, localPath: item.localPath, projects: new Map()};
+			repository = {
+				url: item.repositoryUrl,
+				localPath: item.localPath,
+				localKind: item.localKind,
+				localReady: item.localReady,
+				projects: new Map(),
+			};
 			repositories.set(item.repository, repository);
 		}
 		const project = repository.projects.get(item.project) ?? [];
@@ -149,6 +174,9 @@ export function dashboardPrompt(selected: readonly DashboardSelection[]): string
 			lines.push('Working directory: not configured; locate the local checkout before editing and do not modify the scan cache.');
 		} else {
 			lines.push(`Working directory: ${repository.localPath}`);
+			if (repository.localKind === 'managed' && repository.localReady === false) {
+				lines.push('Working copy: managed by dependency-maintainer; clone the repository into that directory if it does not exist.');
+			}
 		}
 		for (const [path, items] of repository.projects) {
 			const first = items[0];
@@ -183,31 +211,74 @@ export function dashboardCommands(selected: readonly DashboardSelection[]): stri
 	if (selected.length === 0) {
 		return null;
 	}
-	const groups = new Map<string, Set<string>>();
+	type CommandGroup = {
+		readonly ids: Set<string>;
+		readonly prepare: {readonly path: string; readonly cloneUrl: string; readonly branch: string | undefined} | null;
+	};
+	const groups = new Map<string, CommandGroup>();
 	for (const item of selected) {
 		if (!item.cliEligible || item.localPath === null || item.status !== 'update') {
 			return null;
 		}
-		const ids = groups.get(item.localPath) ?? new Set<string>();
-		ids.add(item.id);
-		groups.set(item.localPath, ids);
+		const existing = groups.get(item.localPath);
+		const prepare =
+			item.localKind === 'managed' && item.localReady === false
+				? {path: item.localPath, cloneUrl: item.cloneUrl ?? `${item.repositoryUrl.replace(/\/$/u, '')}.git`, branch: item.branch}
+				: null;
+		if (existing === undefined) {
+			groups.set(item.localPath, {ids: new Set([item.id]), prepare});
+		} else {
+			existing.ids.add(item.id);
+		}
 	}
+	const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 	const lines: string[] = [];
-	for (const [path, ids] of groups) {
-		const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
-		lines.push(['dependency-maintainer', 'update', '--root', quote(path), ...[...ids].map(quote), '--apply'].join(' '));
+	for (const [path, group] of groups) {
+		const update = ['dependency-maintainer', 'update', '--root', quote(path), ...[...group.ids].map(quote), '--apply'].join(' ');
+		if (group.prepare === null) {
+			lines.push(update);
+			continue;
+		}
+		const separator = Math.max(group.prepare.path.lastIndexOf('/'), group.prepare.path.lastIndexOf('\\'));
+		const parent = separator <= 0 ? group.prepare.path.slice(0, separator + 1) || '.' : group.prepare.path.slice(0, separator);
+		const branch = group.prepare.branch ? ` --branch ${quote(group.prepare.branch)}` : '';
+		const clone = `git clone --single-branch${branch} ${quote(group.prepare.cloneUrl)} ${quote(group.prepare.path)}`;
+		lines.push(`mkdir -p ${quote(parent)} && (test -d ${quote(`${group.prepare.path}/.git`)} || ${clone}) && ${update}`);
 	}
 	return lines.join('\n');
+}
+
+/**
+ * Explains why the selected findings cannot be copied as CLI commands.
+ *
+ * Kept self-contained for reuse by the self-contained browser dashboard.
+ */
+export function dashboardCliBlockReason(selected: readonly DashboardSelection[]): string {
+	if (selected.length === 0) {
+		return 'Select updates to generate an AI prompt or CLI commands.';
+	}
+	const manual = [...new Set(selected.filter((item) => item.status !== 'update' || !item.cliEligible).map((item) => item.package))];
+	if (manual.length > 0) {
+		return `CLI copy is unavailable while these updates require manual review: ${manual.join(', ')}. Copy an AI prompt instead, or select only updates with the Update action.`;
+	}
+	const missing = [...new Set(selected.filter((item) => item.localPath === null).map((item) => item.repository))];
+	if (missing.length > 0) {
+		return `CLI copy is unavailable because these repositories have no working copy: ${missing.join(', ')}.`;
+	}
+	return '';
 }
 
 const browserScript = `<script>
 {
 	const dashboardPrompt = ${dashboardPrompt.toString()};
 	const dashboardCommands = ${dashboardCommands.toString()};
+	const dashboardCliBlockReason = ${dashboardCliBlockReason.toString()};
 	const selects = [...document.querySelectorAll('.update-select')];
 	const repositorySelects = [...document.querySelectorAll('.repository-select')];
 	const projectSelects = [...document.querySelectorAll('.project-select')];
+	const repoCopyButtons = [...document.querySelectorAll('[data-copy-repository]')];
 	const selectAll = document.querySelector('#select-all-updates');
+	const selectCompatible = document.querySelector('#select-cli-compatible');
 	const count = document.querySelector('#selection-count');
 	const hint = document.querySelector('#selection-hint');
 	const copyPrompt = document.querySelector('#copy-ai-prompt');
@@ -240,21 +311,26 @@ const browserScript = `<script>
 			count.textContent = active.length + ' of ' + selects.length + ' selected';
 		}
 		const payload = selected();
-		const cliBlocked = payload.some((item) => !item.cliEligible);
+		const blockedReason = dashboardCliBlockReason(payload);
+		if (selectCompatible) {
+			selectCompatible.disabled = !selects.some((input) => {
+				const item = JSON.parse(input.dataset.payload);
+				return item.status === 'update' && item.cliEligible && item.localPath !== null;
+			});
+		}
 		if (copyPrompt) {
 			copyPrompt.disabled = !payload.length;
 		}
 		if (copyCommands) {
-			copyCommands.disabled = !payload.length || cliBlocked;
+			copyCommands.disabled = !payload.length || blockedReason !== '';
+		}
+		for (const button of repoCopyButtons) {
+			const repositoryPayload = payload.filter((item) => item.repository === button.dataset.repository);
+			const repositoryBlocked = dashboardCliBlockReason(repositoryPayload);
+			button.disabled = !repositoryPayload.length || (button.dataset.copyKind === 'cli' && repositoryBlocked !== '');
 		}
 		if (hint) {
-			if (!payload.length) {
-				hint.textContent = 'Select updates to generate an AI prompt or CLI commands.';
-			} else if (cliBlocked) {
-				hint.textContent = 'CLI copy is unavailable: select only compatible updates from repositories with a configured localPaths entry. Copy an AI prompt instead.';
-			} else {
-				hint.textContent = '';
-			}
+			hint.textContent = blockedReason;
 		}
 	}
 
@@ -294,7 +370,7 @@ const browserScript = `<script>
 		if (!button || button.disabled) {
 			return;
 		}
-		const text = textFor(selected());
+		const text = textFor();
 		if (!text) {
 			return;
 		}
@@ -318,6 +394,13 @@ const browserScript = `<script>
 		}
 		syncSelection();
 	});
+	selectCompatible?.addEventListener('click', () => {
+		for (const input of selects) {
+			const item = JSON.parse(input.dataset.payload);
+			input.checked = item.status === 'update' && item.cliEligible && item.localPath !== null;
+		}
+		syncSelection();
+	});
 	for (const select of repositorySelects) {
 		select.addEventListener('change', () => {
 			for (const input of select.closest('.repository').querySelectorAll('.update-select')) {
@@ -337,8 +420,14 @@ const browserScript = `<script>
 	for (const input of selects) {
 		input.addEventListener('change', syncSelection);
 	}
-	copyPrompt?.addEventListener('click', () => copySelection(copyPrompt, dashboardPrompt));
-	copyCommands?.addEventListener('click', () => copySelection(copyCommands, dashboardCommands));
+	copyPrompt?.addEventListener('click', () => copySelection(copyPrompt, () => dashboardPrompt(selected())));
+	copyCommands?.addEventListener('click', () => copySelection(copyCommands, () => dashboardCommands(selected())));
+	for (const button of repoCopyButtons) {
+		button.addEventListener('click', () => {
+			const repositoryPayload = selected().filter((item) => item.repository === button.dataset.repository);
+			copySelection(button, () => (button.dataset.copyKind === 'ai' ? dashboardPrompt(repositoryPayload) : dashboardCommands(repositoryPayload)));
+		});
+	}
 	onlyProblems?.addEventListener('change', applyFilters);
 	search?.addEventListener('input', applyFilters);
 	applyFilters();
@@ -425,7 +514,12 @@ function findingRow(finding: Finding, payload: DashboardSelection | undefined): 
 	</tr>`;
 }
 
-function projectFindings(repository: FleetRepository, project: FleetProject | undefined, findings: readonly Finding[]): string {
+function projectFindings(
+	repository: FleetRepository,
+	project: FleetProject | undefined,
+	findings: readonly Finding[],
+	showProjectSelect: boolean,
+): string {
 	const selectableCount = findings.filter(isSelectable).length;
 	const rows = findings.map((finding) => {
 		if (!isSelectable(finding)) {
@@ -441,10 +535,11 @@ function projectFindings(repository: FleetRepository, project: FleetProject | un
 	]
 		.filter((value): value is string => value !== null)
 		.join(' · ');
+	const heading = path === '.' ? 'Root project' : path;
 	return `<section class="project">
-		<header class="project-header"><div><h4>${escapeHtml(path)}</h4><span class="muted">${escapeHtml(manager)} · ${escapeHtml(details)}</span></div>${
-			selectableCount > 0
-				? `<label class="project-select-label"><input type="checkbox" class="project-select" aria-label="Select updates in ${escapeHtml(path)}"> Select project updates</label>`
+		<header class="project-header"><div><h4>${escapeHtml(heading)}</h4><span class="muted">${escapeHtml(manager)} · ${escapeHtml(details)}</span></div>${
+			selectableCount > 0 && showProjectSelect
+				? `<label class="project-select-label"><input type="checkbox" class="project-select" aria-label="Select updates in ${escapeHtml(heading)}"> Select project updates</label>`
 				: ''
 		}</header>
 		<div class="table-scroll"><table class="outdated"><thead><tr><th class="select-cell"><span class="visually-hidden">Select</span></th><th>Package</th><th>Versions</th><th>Action</th></tr></thead><tbody>${rows.join('\n')}</tbody></table></div>
@@ -469,6 +564,25 @@ function repositoryWarnings(repository: FleetRepository): string {
 		.join('')}</ul></details>`;
 }
 
+function workingCopySummary(repository: FleetRepository): string {
+	if (repository.localPath === null) {
+		return '<span class="muted">No working copy available</span>';
+	}
+	const code = `<code>${escapeHtml(repository.localPath)}</code>`;
+	if (repository.localKind === 'managed') {
+		return repository.localReady === false
+			? `<span class="muted">Managed working copy (created on first update): ${code}</span>`
+			: `<span class="muted">Managed working copy: ${code}</span>`;
+	}
+	if (repository.localKind === 'discovered') {
+		return `<span class="muted">Discovered working copy: ${code}</span>`;
+	}
+	if (repository.localKind === 'configured' && repository.localReady === false) {
+		return `<span class="muted">Configured working copy missing: ${code}</span>`;
+	}
+	return `<span class="muted">Local path: ${code}</span>`;
+}
+
 function repositoryCard(repository: FleetRepository): string {
 	const groups = new Map<string, Finding[]>();
 	for (const finding of repository.findings) {
@@ -476,11 +590,13 @@ function repositoryCard(repository: FleetRepository): string {
 		group.push(finding);
 		groups.set(finding.project, group);
 	}
+	const selectableProjects = [...groups.values()].filter((findings) => findings.some(isSelectable)).length;
 	const projects = [...groups].map(([path, findings]) =>
 		projectFindings(
 			repository,
 			repository.projects.find((project) => project.path === path),
 			findings,
+			selectableProjects > 1,
 		),
 	);
 	const selectable = repository.findings.filter(isSelectable).length;
@@ -516,13 +632,9 @@ function repositoryCard(repository: FleetRepository): string {
 				...(repository.fork ? ['fork'] : []),
 			];
 	const body = [
-		`<div class="repo-links">${local ? '' : `<a href="${escapeHtml(repository.url)}">View on GitHub</a>`}${
-			repository.localPath === null
-				? '<span class="muted">Local working copy not configured</span>'
-				: `<span class="muted">Local path: <code>${escapeHtml(repository.localPath)}</code></span>`
-		}</div>`,
+		`<div class="repo-links">${local ? '' : `<a href="${escapeHtml(repository.url)}">View on GitHub</a>`}${workingCopySummary(repository)}</div>`,
 		selectable > 0
-			? `<label class="repository-select-label"><input type="checkbox" class="repository-select" aria-label="Select updates in ${escapeHtml(repository.name)}"> Select repository updates</label>`
+			? `<div class="repo-actions"><label class="repository-select-label"><input type="checkbox" class="repository-select" aria-label="Select updates in ${escapeHtml(repository.name)}"> Select repository updates</label><button type="button" class="repo-copy" data-label="Copy AI prompt" data-copy-repository="${escapeHtml(repository.name)}" data-copy-kind="ai" disabled>Copy AI prompt</button><button type="button" class="repo-copy" data-label="Copy CLI commands" data-copy-repository="${escapeHtml(repository.name)}" data-copy-kind="cli" disabled>Copy CLI commands</button></div>`
 			: '',
 		projects.join('\n'),
 		repositoryProblems(repository),
@@ -563,6 +675,11 @@ h4 { margin: 0; font-size: .95rem; }
 .selection-copy:hover:not(:disabled) { filter: brightness(.92); }
 .selection-copy:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .selection-copy:disabled { opacity: .5; cursor: not-allowed; }
+.selection-option { padding: 7px 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; font-size: .84rem; cursor: pointer; }
+.selection-option:disabled { opacity: .5; cursor: not-allowed; }
+.repo-copy { padding: 4px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--ink); font: inherit; font-size: .78rem; cursor: pointer; }
+.repo-copy:hover:not(:disabled) { filter: brightness(.95); }
+.repo-copy:disabled { opacity: .5; cursor: not-allowed; }
 .selection-hint { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .8rem; }
 .selection-hint:empty { display: none; }
 .toolbar-filters { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding-top: 8px; border-top: 1px solid var(--line); }
@@ -586,7 +703,9 @@ h4 { margin: 0; font-size: .95rem; }
 .repo-links { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: .84rem; }
 a { color: var(--accent); }
 code { padding: 1px 4px; border-radius: 4px; background: var(--code); font-size: .82em; overflow-wrap: anywhere; }
+.repo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 2px; }
 .repository-select-label, .project-select-label { display: inline-flex; align-items: center; gap: 6px; margin: 10px 0 2px; font-size: .82rem; cursor: pointer; }
+.repo-actions .repository-select-label { margin: 0; }
 .project { margin-top: 12px; }
 .project-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
 .project-select-label { margin: 0; }
@@ -639,6 +758,8 @@ export function renderLocalDashboard(report: Report, root: string): string {
 		name: basename(root) || root,
 		url: '',
 		localPath: root,
+		localKind: 'configured',
+		localReady: true,
 		private: false,
 		archived: false,
 		fork: false,
@@ -691,6 +812,7 @@ export function renderLocalDashboard(report: Report, root: string): string {
 	<label class="selection-all"><input type="checkbox" id="select-all-updates" disabled> Select all</label>
 	<p id="selection-count" role="status" aria-live="polite">0 selected</p>
 	<div class="selection-actions">
+		<button type="button" id="select-cli-compatible" class="selection-option" disabled>Select CLI-compatible updates</button>
 		<button type="button" id="copy-ai-prompt" class="selection-copy" data-label="Copy AI prompt" disabled>Copy AI prompt</button>
 		<button type="button" id="copy-cli-commands" class="selection-copy" data-label="Copy CLI commands" disabled>Copy CLI commands</button>
 	</div>
@@ -735,6 +857,7 @@ export function renderFleetDashboard(report: FleetReport): string {
 	<label class="selection-all"><input type="checkbox" id="select-all-updates" disabled> Select all</label>
 	<p id="selection-count" role="status" aria-live="polite">0 selected</p>
 	<div class="selection-actions">
+		<button type="button" id="select-cli-compatible" class="selection-option" disabled>Select CLI-compatible updates</button>
 		<button type="button" id="copy-ai-prompt" class="selection-copy" data-label="Copy AI prompt" disabled>Copy AI prompt</button>
 		<button type="button" id="copy-cli-commands" class="selection-copy" data-label="Copy CLI commands" disabled>Copy CLI commands</button>
 	</div>

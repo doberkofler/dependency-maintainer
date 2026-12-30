@@ -3,7 +3,14 @@ import {Script} from 'node:vm';
 
 import {test} from 'vitest';
 
-import {dashboardCommands, dashboardPrompt, renderFleetDashboard, renderLocalDashboard, type DashboardSelection} from '../src/dashboard.js';
+import {
+	dashboardCliBlockReason,
+	dashboardCommands,
+	dashboardPrompt,
+	renderFleetDashboard,
+	renderLocalDashboard,
+	type DashboardSelection,
+} from '../src/dashboard.js';
 import {type FleetReport, type FleetRepository} from '../src/fleet.js';
 import {type Finding, type Report} from '../src/scan.js';
 
@@ -146,6 +153,40 @@ test('dashboardCommands rejects manual, unmapped, ineligible, and empty selectio
 	assert.equal(dashboardCommands([selection({cliEligible: false})]), null);
 });
 
+test('dashboardCommands prepares a pending managed working copy before updating', () => {
+	const managedPath = '/work/fleet/.dependency-maintainer/workspaces/owner/sample-repo';
+	assert.equal(
+		dashboardCommands([
+			selection({
+				localPath: managedPath,
+				localKind: 'managed',
+				localReady: false,
+				cloneUrl: 'https://github.com/owner/sample-repo.git',
+				branch: 'main',
+			}),
+		]),
+		[
+			`mkdir -p '/work/fleet/.dependency-maintainer/workspaces/owner' && (test -d '${managedPath}/.git' || git clone --single-branch --branch 'main' 'https://github.com/owner/sample-repo.git' '${managedPath}') && dependency-maintainer update --root '${managedPath}' '.:devDependencies:alpha' --apply`,
+		].join('\n'),
+	);
+});
+
+test('dashboardCliBlockReason names manual-review packages and missing working copies', () => {
+	assert.match(dashboardCliBlockReason([]), /Select updates/);
+	assert.equal(
+		dashboardCliBlockReason([
+			selection(),
+			selection({package: 'oxfmt', status: 'manual', cliEligible: false}),
+			selection({package: 'knip', status: 'manual', cliEligible: false}),
+		]),
+		'CLI copy is unavailable while these updates require manual review: oxfmt, knip. Copy an AI prompt instead, or select only updates with the Update action.',
+	);
+	assert.match(
+		dashboardCliBlockReason([selection({repository: 'missing-repo', localPath: null, cliEligible: true})]),
+		/no working copy: missing-repo/,
+	);
+});
+
 test('renderFleetDashboard summarises dependency states and renders interactive controls', () => {
 	const report: FleetReport = {
 		version: 1,
@@ -194,8 +235,10 @@ test('renderFleetDashboard summarises dependency states and renders interactive 
 	assert.match(html, /id="repo-broken-repo" class="repository" data-attention="true"/);
 	assert.match(html, /Local path: <code>\/work\/sample-repo<\/code>/);
 	assert.match(html, /class="repository-select"/);
-	assert.match(html, /class="project-select"/);
-	assert.match(html, /<h4>\.<\/h4>/);
+	assert.doesNotMatch(html, /class="project-select"/);
+	assert.match(html, /data-copy-repository="sample-repo" data-copy-kind="ai"/);
+	assert.match(html, /data-copy-repository="sample-repo" data-copy-kind="cli"/);
+	assert.match(html, /<h4>Root project<\/h4>/);
 	assert.match(html, /npm · workspace root \. · package-lock\.json/);
 	assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
 	assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
@@ -231,6 +274,44 @@ test('renderFleetDashboard handles an empty repository list', () => {
 	const html = renderFleetDashboard({version: 1, generatedAt: '2026-12-30T08:37:21.221Z', owner: 'fleet-owner', repositories: []});
 	assert.match(html, /No repositories were found\./);
 	assert.match(html, /Compatible updates<\/span><strong class="metric-count">0<\/strong>/);
+});
+
+test('renderFleetDashboard shows project selection only for multi-project repositories and labels managed working copies', () => {
+	const report: FleetReport = {
+		version: 1,
+		generatedAt: '2026-12-30T08:37:21.221Z',
+		owner: 'fleet-owner',
+		repositories: [
+			repository({
+				name: 'mono-repo',
+				status: 'updates',
+				localPath: '/work/fleet/.dependency-maintainer/workspaces/owner/mono-repo',
+				localKind: 'managed',
+				localReady: false,
+				totals: {projects: 2, outdated: 2, eligible: 2, review: 0, deferred: 0, linked: 0, unsupported: 0, problems: 0},
+				projects: [
+					{path: '.', manager: 'pnpm', workspace: '.', lockfile: 'pnpm-lock.yaml', verify: null},
+					{path: 'apps/web', manager: 'pnpm', workspace: '.', lockfile: 'pnpm-lock.yaml', verify: null},
+				],
+				findings: [
+					finding({id: '.:dependencies:root-package', package: 'root-package', status: 'update', target: '1.1.0'}),
+					finding({
+						id: 'apps/web:dependencies:web-package',
+						package: 'web-package',
+						project: 'apps/web',
+						status: 'update',
+						target: '1.1.0',
+					}),
+				],
+			}),
+		],
+	};
+	const html = renderFleetDashboard(report);
+	assert.equal([...html.matchAll(/class="project-select"/g)].length, 2);
+	assert.match(html, /<h4>Root project<\/h4>/);
+	assert.match(html, /<h4>apps\/web<\/h4>/);
+	assert.match(html, /Managed working copy \(created on first update\)/);
+	assert.match(html, /id="select-cli-compatible"/);
 });
 
 test('renderLocalDashboard reuses selection controls for a single checkout', () => {

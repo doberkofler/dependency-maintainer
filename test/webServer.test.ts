@@ -16,6 +16,7 @@ import {type RepositoryChanges} from '../src/repositoryChanges.js';
 import {type RepositoryUpdateOptions, type RepositoryUpdateResult} from '../src/repositoryUpdate.js';
 import {isUpdate, type Update} from '../src/scan.js';
 import {startDashboardServer, type DashboardServer} from '../src/webServer.js';
+import {resolveWorkingCopy} from '../src/workingCopy.js';
 import {temporary} from './temporary.js';
 
 function repository(name: string, overrides: Partial<Repository> = {}): Repository {
@@ -226,6 +227,17 @@ async function fixture(
 				}
 				return Promise.resolve(entry);
 			},
+			ensureWorkingCopy: async (copyOptions) => {
+				const workingCopy = await resolveWorkingCopy(copyOptions.root, copyOptions.config, copyOptions.repository, copyOptions.signal);
+				if (workingCopy.ready) {
+					return workingCopy;
+				}
+				if (workingCopy.kind === 'managed') {
+					await mkdir(workingCopy.path, {recursive: true});
+					return {...workingCopy, ready: true};
+				}
+				throw new Error(`Local working copy is unavailable: ${workingCopy.path}.`);
+			},
 			updateRepository: async (updateOptions) => {
 				updateCalls.push(updateOptions);
 				if (updateOptions.selections.length === 0) {
@@ -340,12 +352,16 @@ test('live server serves the shell, protects API requests, and reports increment
 		[
 			{name: 'alpha', writable: true, status: 'updates'},
 			{name: 'beta', writable: true, status: 'updates'},
-			{name: 'gamma', writable: false, status: 'updates'},
+			{name: 'gamma', writable: true, status: 'updates'},
 			{name: 'skip', writable: false, status: 'skipped'},
 			{name: 'missing', writable: false, status: 'error'},
 			{name: 'problem', writable: true, status: 'error'},
 		],
 	);
+	const gamma = current.repositories.find(({name}) => name === 'gamma');
+	assert.equal(gamma?.localKind, 'managed');
+	assert.equal(gamma?.localReady, false);
+	assert.match(gamma?.localPath ?? '', /\.dependency-maintainer[/\\]workspaces[/\\]owner[/\\]gamma$/u);
 	assert.equal(current.jobs.length, 1);
 	assert.equal(current.jobs[0]?.label, 'Initial refresh');
 	assert.equal(current.jobs[0]?.status, 'succeeded');
@@ -548,7 +564,6 @@ test('update validates selections against current state and reports per-reposito
 			status: 400,
 			pattern: /Duplicate selection/,
 		},
-		{body: {selection: [{repository: 'gamma', id: '.:dependencies:pkg-g', target: '1.1.0'}]}, status: 409, pattern: /read-only/},
 		{body: {selection: [{repository: 'missing', id: '.:dependencies:x', target: '1.1.0'}]}, status: 409, pattern: /unavailable/},
 		{
 			body: {selection: [{repository: 'problem', id: '.:dependencies:pkg-problem', target: '1.1.0'}]},
@@ -587,6 +602,17 @@ test('update validates selections against current state and reports per-reposito
 	assert.equal(updatedState.repositories.find(({name}) => name === 'alpha')?.report?.findings.length, 0);
 	assert.equal(fixtureValue.updateCalls[0]?.config.verify?.[0], 'npm');
 	assert.deepEqual(fixtureValue.updateCalls[0]?.selections, [{id: selected.id, target: selected.target}]);
+
+	const managed = await http(fixtureValue.base, '/api/update', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {selection: [{repository: 'gamma', id: '.:dependencies:pkg-g', target: '1.1.0'}]},
+	});
+	assert.equal(managed.status, 202);
+	await fixtureValue.server.whenIdle();
+	const managedState = await state(fixtureValue.base, fixtureValue.token);
+	assert.equal(managedState.jobs.find((job) => job.id === jobFrom(managed).id)?.status, 'succeeded');
+	assert.match(fixtureValue.updateCalls[1]?.root ?? '', /\.dependency-maintainer[/\\]workspaces[/\\]owner[/\\]gamma$/u);
 
 	fixtureValue.updateOverrides.set('beta', () => {
 		throw new Error('Verification rejected the update.');
@@ -781,6 +807,9 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	assert.match(html, /<meta name="dashboard-token" content="abc&lt;&amp;&quot;">/);
 	assert.match(html, /Copy AI prompt/);
 	assert.match(html, /Update selected/);
+	assert.match(html, /Select CLI-compatible updates/);
+	assert.match(html, /data-action="copy-repo-ai"/);
+	assert.match(html, /data-action="copy-repo-cli"/);
 	const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
 	assert.doesNotThrow(() => new Script(script));
 });

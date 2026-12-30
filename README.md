@@ -47,9 +47,9 @@ node dist/cli.js fleet inventory
 node dist/cli.js fleet check
 ```
 
-Open `report.html` in a browser. It is an interactive dashboard with repository and dependency counts, search, and a filter for repositories requiring attention. Expand a repository to select individual updates, project updates, or all updates, then copy a consolidated AI prompt or update commands for the selected compatible findings. CLI commands are generated only for compatible updates in repositories mapped with `localPaths`. Email delivery keeps the compact inline-styled digest.
+Open `report.html` in a browser. It is an interactive dashboard with repository and dependency counts, search, and a filter for repositories requiring attention. Expand a repository to select individual updates, project updates, or all updates, then copy a consolidated AI prompt or update commands for the selected compatible findings. Repository-level copy buttons act on the current selection within that repository. CLI commands are generated for compatible updates with an `Update` action; manual-review findings require an AI prompt instead. A single-project repository hides the redundant project checkbox. Email delivery keeps the compact inline-styled digest.
 
-Each `fleet check` replaces `report.html` in the current working directory, even when `--root` points elsewhere. Keep the report private if it contains private repository details. The first run creates a dedicated cache in `.dependency-maintainer/checkouts` under the scan root. The cache is refreshed and reset for every scan; use `localPaths` to direct copied commands at your real working copies.
+Each `fleet check` replaces `report.html` in the current working directory, even when `--root` points elsewhere. Keep the report private if it contains private repository details. The first run creates a dedicated scan cache in `.dependency-maintainer/checkouts` under the scan root. The cache is refreshed and reset for every scan; never use it for manual edits. Working copies are resolved from `localPaths`, then from a sibling directory with a matching Git remote, and otherwise default to a managed copy under `.dependency-maintainer/workspaces/<owner>/<repository>`. Copied commands create a pending managed copy with `git clone` before updating.
 
 Use `--no-html` for terminal output only. `--json` and `--mail` also skip the default file. Add `--html <path>` to either option to save a local copy. For example, `fleet check --json --html reports/digest.html` writes JSON to stdout and saves the HTML report at the specified path.
 
@@ -72,13 +72,13 @@ The server binds only to `127.0.0.1`, prints its URL, and starts scanning every 
 
 - Refreshing all repositories or one repository.
 - Updating all eligible dependencies, one repository, a project selection, or an individual dependency.
-- Selecting updates across repositories and keeping the existing AI prompt and CLI command copy actions.
+- Selecting updates across repositories or selecting only CLI-compatible updates, copying a consolidated prompt or commands, and copying repository-scoped prompts or commands from each repository toolbar.
 - Confirmation and preview of targets before updates start, live progress, cancellation, operation history, logs, and retrying failed or cancelled operations.
-- Viewing uncommitted manifest and lockfile changes relative to `HEAD` for a mapped repository.
+- Viewing uncommitted manifest and lockfile changes relative to `HEAD` for an existing working copy.
 - Persisting defer rules in `dependency-maintainer.fleet.json` and removing repository-specific rules.
 - Filtering by repository status and text, and sorting by attention, name, update count, recent scan, or problem count.
 
-Updates apply only to repositories configured with `localPaths`. Those repositories are scanned directly from their local working directories without pulling, resetting, or discarding local changes. Unmapped repositories stay visible and usable for prompts and reports but are read-only in the dashboard; a missing mapped checkout is reported and disabled. Refreshing a repository scans its current working directory again.
+Working copies are resolved in this order: an explicit `localPaths` entry, a sibling directory whose Git remote matches the repository, or a managed checkout under `.dependency-maintainer/workspaces/<owner>/<repository>`. Existing local working copies are used without pulling, resetting, or discarding local changes. A missing managed checkout is created on demand when an update starts; existing managed checkouts are reused and never cleaned automatically. Configured checkouts that are missing are reported and disabled. Refreshing a repository scans its current working directory again after a managed copy exists, or the scan cache before then. The dashboard shows whether a working copy was configured, discovered, or managed.
 
 Each update rescans the local repository, rejects stale selections, stages and verifies changes with the existing safety checks, applies only verified manifests and lockfiles, and refreshes the repository afterward. Repositories succeed or fail independently. Changes remain uncommitted for review; the dashboard never commits, pushes, or opens pull requests. Operation history is kept for the current server session, and Ctrl+C stops running work and shuts the server down.
 
@@ -160,7 +160,7 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 - `repositories.include` and `exclude` match repository names. Forks, archived, and disabled repositories are listed but skipped unless enabled here.
 - `repositories.scanOverrides` maps a repository name to scan settings that apply only to that repository. `exclude` and `defer` entries append to `scan`; `verify` and `verifyByProject` replace it. Use it to ignore fixture trees that the repository itself does not treat as projects.
 - `checkout` holds shallow clones. Every run fetches the default branch and discards untracked files, so the directory must be dedicated to this tool. Keep it out of version control, for example by adding `.dependency-maintainer/` to `.gitignore`.
-- `localPaths` optionally maps repository names to local working copies, resolved relative to the scan root. The static dashboard includes the path in AI prompts and uses it as `--root` for copied update commands. `fleet serve` scans and updates these mapped working copies. Configure verification in the local repository or in `scan.verify` so those selected updates can be applied.
+- `localPaths` optionally maps repository names to local working copies, resolved relative to the scan root. Explicit mappings take precedence over automatic sibling discovery. The static dashboard includes the resolved path in AI prompts and uses it as `--root` for copied update commands. `fleet serve` scans and updates the resolved working copies, creating a managed copy under `.dependency-maintainer/workspaces/<owner>/<repository>` only when an update needs one. Configure verification in the local repository or in `scan.verify` so those selected updates can be applied.
 - `scan` configures reporting and verification. `fleet check` never applies updates; only `fleet serve` applies verified updates to mapped local checkouts. Verification is not required to mark an upgrade as eligible in reports.
 - `mail.from` falls back to `SMTP_FROM`. Only recipients configured here receive the digest.
 

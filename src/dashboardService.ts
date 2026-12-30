@@ -1,12 +1,12 @@
 import {randomUUID} from 'node:crypto';
-import {stat} from 'node:fs/promises';
 
 import {type Config, deferSchema, errorMessage} from './config.js';
-import {addFleetDeferRule, type FleetConfig, localRepositoryPath, removeFleetDeferRule, scanConfigFor} from './fleetConfig.js';
+import {addFleetDeferRule, type FleetConfig, removeFleetDeferRule, scanConfigFor} from './fleetConfig.js';
 import {fleetRepositorySkipReason, type FleetRepository, scanFleetRepository, skippedFleetRepository} from './fleet.js';
 import {listRepositories, type Repository} from './github.js';
 import {repositoryChanges, type RepositoryChanges} from './repositoryChanges.js';
 import {updateRepository, type RepositoryUpdateResult} from './repositoryUpdate.js';
+import {ensureWorkingCopy, resolveWorkingCopy, type WorkingCopy, type WorkingCopyKind} from './workingCopy.js';
 
 export type DashboardJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 export type DashboardJobKind = 'refresh' | 'update';
@@ -29,6 +29,8 @@ export type DashboardRepository = {
 	readonly name: string;
 	readonly url: string;
 	readonly localPath: string | null;
+	readonly localKind: WorkingCopyKind | null;
+	readonly localReady: boolean;
 	readonly private: boolean;
 	readonly archived: boolean;
 	readonly fork: boolean;
@@ -73,6 +75,7 @@ export type DashboardState = {
 export type DashboardDependencies = {
 	readonly listRepositories: typeof listRepositories;
 	readonly scanRepository: typeof scanFleetRepository;
+	readonly ensureWorkingCopy: typeof ensureWorkingCopy;
 	readonly updateRepository: typeof updateRepository;
 	readonly changes: typeof repositoryChanges;
 };
@@ -137,7 +140,7 @@ type RepositoryState = {
 	readonly repository: Repository;
 	report: FleetRepository | null;
 	scannedAt: string | null;
-	localReady: boolean;
+	workingCopy: WorkingCopy | null;
 };
 
 export class DashboardError extends Error {
@@ -152,20 +155,10 @@ export class DashboardError extends Error {
 const defaults: DashboardDependencies = {
 	listRepositories,
 	scanRepository: scanFleetRepository,
+	ensureWorkingCopy,
 	updateRepository,
 	changes: repositoryChanges,
 };
-
-async function directoryExists(path: string | null): Promise<boolean> {
-	if (path === null) {
-		return false;
-	}
-	try {
-		return (await stat(path)).isDirectory();
-	} catch {
-		return false;
-	}
-}
 
 const HISTORY_LIMIT = 100;
 
@@ -201,7 +194,7 @@ export class DashboardService {
 		this.persistedConfig = options.config;
 		this.ownerName = listed.owner;
 		for (const repository of listed.repositories) {
-			this.repositories.set(repository.name, {repository, report: null, scannedAt: null, localReady: false});
+			this.repositories.set(repository.name, {repository, report: null, scannedAt: null, workingCopy: null});
 		}
 	}
 
@@ -226,7 +219,7 @@ export class DashboardService {
 			if (reason === null) {
 				active.push(name);
 			} else {
-				state.report = skippedFleetRepository(service.root, service.persistedConfig, state.repository, reason);
+				state.report = skippedFleetRepository(state.repository, reason, state.workingCopy);
 				state.scannedAt = new Date().toISOString();
 			}
 		}
@@ -250,8 +243,7 @@ export class DashboardService {
 	private async prepareRepositories(): Promise<void> {
 		await Promise.all(
 			[...this.repositories.values()].map(async (state) => {
-				const localPath = localRepositoryPath(this.root, this.persistedConfig, state.repository.name);
-				state.localReady = await directoryExists(localPath);
+				state.workingCopy = await resolveWorkingCopy(this.root, this.persistedConfig, state.repository, this.lifetime.signal);
 			}),
 		);
 	}
@@ -309,7 +301,7 @@ export class DashboardService {
 
 	private snapshotRepository(state: RepositoryState): DashboardRepository {
 		const name = state.repository.name;
-		const localPath = localRepositoryPath(this.root, this.persistedConfig, name);
+		const workingCopy = state.workingCopy;
 		const override = this.persistedConfig.repositories.scanOverrides[name];
 		const deferRules = (override?.defer ?? []).map((rule, index) => ({
 			index,
@@ -322,11 +314,13 @@ export class DashboardService {
 		return {
 			name,
 			url: state.repository.url,
-			localPath,
+			localPath: workingCopy?.path ?? null,
+			localKind: workingCopy?.kind ?? null,
+			localReady: workingCopy?.ready ?? false,
 			private: state.repository.private,
 			archived: state.repository.archived,
 			fork: state.repository.fork,
-			writable: !skipped && localPath !== null && state.localReady,
+			writable: !skipped && workingCopy !== null && (workingCopy.ready || workingCopy.kind === 'managed'),
 			busy: this.isBusy(name),
 			scannedAt: state.scannedAt,
 			report: state.report,
@@ -475,8 +469,7 @@ export class DashboardService {
 
 	private async scanOne(name: string, signal: AbortSignal): Promise<FleetRepository> {
 		const state = this.requireRepository(name);
-		const localPath = localRepositoryPath(this.root, this.persistedConfig, name);
-		state.localReady = await directoryExists(localPath);
+		state.workingCopy = await resolveWorkingCopy(this.root, this.persistedConfig, state.repository, signal);
 		const report = await this.dependencies.scanRepository(state.repository, {
 			root: this.root,
 			config: this.effectiveConfig(),
@@ -484,12 +477,12 @@ export class DashboardService {
 			apiUrl: this.apiUrl,
 			signal,
 			useLocalPaths: true,
-			requireVerification: localPath !== null,
+			requireVerification: state.workingCopy.kind !== null,
 			...(this.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: this.defaultMinimumReleaseAge}),
 		});
 		state.report = report;
 		state.scannedAt = new Date().toISOString();
-		state.localReady = await directoryExists(localPath);
+		state.workingCopy = await resolveWorkingCopy(this.root, this.persistedConfig, state.repository, signal);
 		return report;
 	}
 
@@ -560,12 +553,12 @@ export class DashboardService {
 			if (state.report.status === 'skipped') {
 				throw new DashboardError(`${selection.repository} is skipped by the fleet configuration.`, 409);
 			}
-			const localPath = localRepositoryPath(this.root, this.persistedConfig, selection.repository);
-			if (localPath === null) {
-				throw new DashboardError(`${selection.repository} has no mapped local checkout and is read-only.`, 409);
+			const workingCopy = state.workingCopy;
+			if (workingCopy === null) {
+				throw new DashboardError(`${selection.repository} has no local working copy and is read-only.`, 409);
 			}
-			if (!state.localReady) {
-				throw new DashboardError(`Configured local checkout is unavailable: ${localPath}.`, 409);
+			if (!workingCopy.ready && workingCopy.kind !== 'managed') {
+				throw new DashboardError(`Local working copy is unavailable: ${workingCopy.path}.`, 409);
 			}
 			if (state.report.problems.length > 0) {
 				throw new DashboardError(`${selection.repository} has scan problems. Resolve them and refresh before updating.`, 409);
@@ -653,47 +646,49 @@ export class DashboardService {
 			record.current = name;
 			record.message = `Updating ${name}...`;
 			this.emit();
-			const localPath = localRepositoryPath(this.root, this.persistedConfig, name);
-			if (localPath === null) {
-				const message = `${name} has no mapped local checkout.`;
-				result.failures.push({repository: name, message});
-				record.logs.push(`! ${name}: ${message}`);
-			} else {
+			const state = this.requireRepository(name);
+			try {
+				const workingCopy = await this.dependencies.ensureWorkingCopy({
+					root: this.root,
+					config: this.persistedConfig,
+					repository: state.repository,
+					token: this.token,
+					signal,
+				});
+				state.workingCopy = workingCopy;
+				const updated: RepositoryUpdateResult = await this.dependencies.updateRepository({
+					root: workingCopy.path,
+					config: this.configFor(name),
+					selections: selections.map(({id, target}) => ({id, target})),
+					signal,
+					...(this.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: this.defaultMinimumReleaseAge}),
+				});
+				result.updated += updated.updates.length;
+				for (const path of updated.changed) {
+					result.changedFiles.push({repository: name, path});
+				}
+				record.logs.push(
+					`${name}: updated ${updated.updates.map((item) => `${item.package} ${item.current ?? '?'} -> ${item.target}`).join(', ')}`,
+				);
+				if (updated.changed.length > 0) {
+					record.logs.push(`${name}: changed ${updated.changed.join(', ')}`);
+				}
 				try {
-					const updated: RepositoryUpdateResult = await this.dependencies.updateRepository({
-						root: localPath,
-						config: this.configFor(name),
-						selections: selections.map(({id, target}) => ({id, target})),
-						signal,
-						...(this.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: this.defaultMinimumReleaseAge}),
-					});
-					result.updated += updated.updates.length;
-					for (const path of updated.changed) {
-						result.changedFiles.push({repository: name, path});
-					}
-					record.logs.push(
-						`${name}: updated ${updated.updates.map((item) => `${item.package} ${item.current ?? '?'} -> ${item.target}`).join(', ')}`,
-					);
-					if (updated.changed.length > 0) {
-						record.logs.push(`${name}: changed ${updated.changed.join(', ')}`);
-					}
-					try {
-						const report = await this.scanOne(name, signal);
-						if (report.status === 'error') {
-							record.logs.push(`! ${name}: updated, but refresh reported ${report.reason ?? 'a scan problem'}`);
-						}
-					} catch (error) {
-						signal.throwIfAborted();
-						record.logs.push(`! ${name}: updated, but automatic refresh failed: ${errorMessage(error)}`);
+					const report = await this.scanOne(name, signal);
+					if (report.status === 'error') {
+						record.logs.push(`! ${name}: updated, but refresh reported ${report.reason ?? 'a scan problem'}`);
 					}
 				} catch (error) {
-					if (signal.aborted) {
-						throw error;
-					}
-					const message = errorMessage(error);
-					result.failures.push({repository: name, message});
-					record.logs.push(`! ${name}: ${message}`);
+					signal.throwIfAborted();
+					record.logs.push(`! ${name}: updated, but automatic refresh failed: ${errorMessage(error)}`);
 				}
+			} catch (error) {
+				if (signal.aborted) {
+					throw error;
+				}
+				const message = errorMessage(error);
+				result.failures.push({repository: name, message});
+				record.logs.push(`! ${name}: ${message}`);
 			}
 			completed++;
 			record.completed = completed;
@@ -823,18 +818,23 @@ export class DashboardService {
 	/** Reads uncommitted manifest and lockfile changes for a mapped local checkout. */
 	async changes(repository: string): Promise<RepositoryChanges> {
 		const state = this.requireRepository(repository);
-		const localPath = localRepositoryPath(this.root, this.persistedConfig, repository);
-		if (localPath === null) {
-			throw new DashboardError(`${repository} has no mapped local checkout and is read-only.`, 409);
+		const workingCopy = state.workingCopy;
+		if (workingCopy === null) {
+			throw new DashboardError(`${repository} has no local working copy and is read-only.`, 409);
 		}
-		if (!state.localReady) {
-			throw new DashboardError(`Configured local checkout is unavailable: ${localPath}.`, 409);
+		if (!workingCopy.ready) {
+			throw new DashboardError(
+				workingCopy.kind === 'managed'
+					? `Managed working copy has not been created yet: ${workingCopy.path}. Start an update or refresh first.`
+					: `Configured local checkout is unavailable: ${workingCopy.path}.`,
+				409,
+			);
 		}
 		if (state.report === null) {
 			throw new DashboardError(`${repository} has not been scanned yet.`, 409);
 		}
 		try {
-			return await this.dependencies.changes(localPath, state.report, this.lifetime.signal);
+			return await this.dependencies.changes(workingCopy.path, state.report, this.lifetime.signal);
 		} catch (error) {
 			throw new DashboardError(errorMessage(error), 400);
 		}

@@ -4,10 +4,11 @@ import {join} from 'node:path';
 import {syncCheckout} from './checkout.js';
 import {runCommand} from './command.js';
 import {errorMessage} from './config.js';
-import {type FleetConfig, checkoutDirectory, localRepositoryPath, scanConfigFor, selectedByFleetConfig} from './fleetConfig.js';
+import {type FleetConfig, checkoutDirectory, scanConfigFor, selectedByFleetConfig} from './fleetConfig.js';
 import {listRepositories, repositoryMetadata, type Repository, type RepositoryMetadata} from './github.js';
 import {discover, type Manager, type Problem} from './project.js';
 import {scan, type Finding} from './scan.js';
+import {resolveWorkingCopy, type WorkingCopy, type WorkingCopyKind} from './workingCopy.js';
 
 export type FleetStatus = 'updates' | 'review' | 'deferred' | 'clean' | 'unsupported' | 'skipped' | 'error';
 
@@ -34,6 +35,9 @@ export type FleetRepository = {
 	readonly name: string;
 	readonly url: string;
 	readonly localPath: string | null;
+	readonly localKind?: WorkingCopyKind;
+	readonly localReady?: boolean;
+	readonly cloneUrl?: string;
 	readonly private: boolean;
 	readonly archived: boolean;
 	readonly fork: boolean;
@@ -95,12 +99,14 @@ function totals(projects: number, findings: readonly Finding[], problems: number
 
 function base(
 	repository: Repository,
-	localPath: string | null,
+	workingCopy: WorkingCopy | null,
 ): Omit<FleetRepository, 'status' | 'reason' | 'totals' | 'projects' | 'findings' | 'problems' | 'warnings'> {
 	return {
 		name: repository.name,
 		url: repository.url,
-		localPath,
+		localPath: workingCopy?.path ?? null,
+		...(workingCopy === null ? {} : {localKind: workingCopy.kind, localReady: workingCopy.ready}),
+		cloneUrl: repository.cloneUrl,
 		private: repository.private,
 		archived: repository.archived,
 		fork: repository.fork,
@@ -140,10 +146,14 @@ async function readLocalCheckout(
 async function inspect(repository: Repository, options: FleetRun): Promise<FleetRepository> {
 	options.onProgress?.({type: 'checkout', name: repository.name});
 	const directory = join(checkoutDirectory(options.root, options.config.checkout), repository.name);
-	const localPath = localRepositoryPath(options.root, options.config, repository.name);
 	const scanConfig = scanConfigFor(options.config, repository.name);
+	let workingCopy: WorkingCopy | null = null;
 	try {
-		const useLocal = (options.useLocalPaths ?? false) && localPath !== null;
+		workingCopy = await resolveWorkingCopy(options.root, options.config, repository, options.signal);
+		if (options.useLocalPaths && workingCopy.kind === 'configured' && !workingCopy.ready) {
+			throw new Error(`Configured local checkout does not exist: ${workingCopy.path}`);
+		}
+		const useLocal = (options.useLocalPaths ?? false) && workingCopy.ready;
 		const [metadata, checkout] = await Promise.all([
 			repositoryMetadata({
 				apiUrl: options.apiUrl,
@@ -153,7 +163,7 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 				branch: repository.defaultBranch,
 			}),
 			useLocal
-				? readLocalCheckout(localPath, options.signal)
+				? readLocalCheckout(workingCopy.path, options.signal)
 				: syncCheckout({repository, directory, token: options.token, signal: options.signal}),
 		]);
 		options.onProgress?.({type: 'scan', name: repository.name});
@@ -177,7 +187,7 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 								? 'deferred'
 								: 'clean';
 		return {
-			...base(repository, localPath),
+			...base(repository, workingCopy),
 			commit: checkout.commit,
 			...metadata.metadata,
 			status,
@@ -203,7 +213,7 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 		options.signal.throwIfAborted();
 		const message = errorMessage(error);
 		return {
-			...base(repository, localPath),
+			...base(repository, workingCopy),
 			status: 'error',
 			reason: message,
 			totals: {...emptyTotals, problems: 1},
@@ -238,9 +248,9 @@ export function fleetRepositorySkipReason(repository: Repository, config: FleetC
 }
 
 /** Builds the report entry for a repository that the fleet configuration skips. */
-export function skippedFleetRepository(root: string, config: FleetConfig, repository: Repository, reason: string): FleetRepository {
+export function skippedFleetRepository(repository: Repository, reason: string, workingCopy: WorkingCopy | null): FleetRepository {
 	return {
-		...base(repository, localRepositoryPath(root, config, repository.name)),
+		...base(repository, workingCopy),
 		status: 'skipped',
 		reason,
 		totals: emptyTotals,
@@ -278,7 +288,9 @@ export async function runFleet(options: FleetRun): Promise<FleetReport> {
 		if (reason === null) {
 			active.push(repository);
 		} else {
-			skipped.push(skippedFleetRepository(options.root, options.config, repository, reason));
+			skipped.push(
+				skippedFleetRepository(repository, reason, await resolveWorkingCopy(options.root, options.config, repository, options.signal)),
+			);
 		}
 	}
 	options.onProgress?.({type: 'inventory', owner, total: repositories.length, active: active.length});
