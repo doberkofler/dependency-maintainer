@@ -260,6 +260,29 @@ test('renderLocalDashboard reuses selection controls for a single checkout', () 
 	assert.doesNotThrow(() => new Script(parser));
 });
 
+test('renderLocalDashboard shows blocked findings for review without offering an automatic update', () => {
+	const report: Report = {
+		version: 1,
+		projects: [{path: '.', manager: 'npm', workspace: '.', lockfile: 'package-lock.json', verify: ['npm', 'run', 'verify']}],
+		findings: [
+			finding({
+				id: '.:devDependencies:typescript',
+				package: 'typescript',
+				status: 'blocked',
+				target: '7.0.0',
+				reason: 'Blocked by typedoc@0.28.0 requires typescript <7.',
+				peerBlockers: [{package: 'typedoc', version: '0.28.0', range: '<7', source: 'installed'}],
+			}),
+		],
+		problems: [],
+	};
+	const html = renderLocalDashboard(report, '/work/sample-repo');
+	assert.match(html, /Manual review<\/span><strong class="metric-count">1<\/strong>/);
+	assert.match(html, /action-blocked">Blocked</);
+	assert.match(html, /Blocked by typedoc@0\.28\.0 requires typescript &lt;7\./);
+	assert.doesNotMatch(html, /class="update-select"/);
+});
+
 test('renderFleetDashboard renders repository metadata, warnings, and non-attention states', () => {
 	const report: FleetReport = {
 		version: 1,

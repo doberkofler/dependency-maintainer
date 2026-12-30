@@ -85,7 +85,7 @@ function totals(projects: number, findings: readonly Finding[], problems: number
 		projects,
 		outdated,
 		eligible: findings.filter((finding) => finding.status === 'update').length,
-		review: findings.filter((finding) => finding.status === 'manual').length,
+		review: findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked').length,
 		deferred: findings.filter((finding) => finding.status === 'deferred').length,
 		linked: findings.filter((finding) => finding.status === 'linked').length,
 		unsupported: findings.filter((finding) => finding.status === 'unsupported').length,

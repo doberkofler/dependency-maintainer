@@ -14,7 +14,14 @@ type Declaration = {
 	readonly package: string;
 	readonly declared: string;
 };
-type State = 'update' | 'manual' | 'deferred' | 'linked' | 'unsupported';
+type State = 'update' | 'manual' | 'blocked' | 'deferred' | 'linked' | 'unsupported';
+export type PeerBlocker = {
+	readonly package: string;
+	readonly version: string;
+	readonly range: string;
+	readonly source: 'installed' | 'candidate';
+	readonly resolution?: string;
+};
 export type Finding = Declaration & {
 	readonly status: State;
 	readonly reason: string;
@@ -22,6 +29,7 @@ export type Finding = Declaration & {
 	readonly latest?: string;
 	readonly target?: string;
 	readonly replacement?: string;
+	readonly peerBlockers?: readonly PeerBlocker[];
 };
 export type Update = Finding & {readonly status: 'update'; readonly target: string; readonly replacement: string};
 export type Report = {
@@ -44,6 +52,14 @@ const metadataSchema = z.object({
 	time: z.record(z.string(), z.string()).optional(),
 });
 const registrySchema = z.union([metadataSchema, z.tuple([metadataSchema]).transform(([entry]) => entry)]);
+const peerMapSchema = z.record(z.string(), z.string());
+const peerSchema = z.union([
+	peerMapSchema,
+	z.array(z.unknown()).transform((entries) => {
+		const [first] = entries;
+		return first !== undefined && typeof first === 'object' && first !== null ? peerMapSchema.parse(first) : {};
+	}),
+]);
 const releaseAgeSchema = z.number().int().nonnegative().nullable();
 const releaseAgeExcludeSchema = z
 	.array(z.string())
@@ -193,7 +209,105 @@ async function lookup(scope: Scope, name: string, policy: Policy, signal: AbortS
 	return registrySchema.parse(JSON.parse(text));
 }
 
+async function readPeerDependencies(
+	scope: Scope,
+	name: string,
+	version: string,
+	signal: AbortSignal,
+): Promise<Readonly<Record<string, string>>> {
+	const args: [string, ...string[]] = [scope.manager, 'view', `${name}@${version}`, 'peerDependencies', '--json'];
+	if (scope.manager === 'npm') {
+		args.push('--fetch-retries=0');
+	} else if (!scope.workspace) {
+		args.push('--ignore-workspace');
+	}
+	const text = (await runCommand(args, {cwd: scope.directory, signal})).trim();
+	return text.length === 0 ? {} : peerSchema.parse(JSON.parse(text));
+}
+
 type DecideOptions = {readonly requireVerification: boolean};
+type Availability = {
+	readonly latest: string;
+	readonly latestDeferred: string | undefined;
+	readonly versions: readonly string[];
+};
+type Installed = {
+	readonly declaration: Declaration;
+	readonly project: Project;
+	readonly current: string;
+	readonly metadata: Metadata;
+	readonly availability: Availability | undefined;
+};
+
+function deferReason(config: Config, project: Project, declaration: Declaration, version: string): string | undefined {
+	return config.defer.find(
+		(rule) =>
+			rule.package === declaration.package &&
+			(rule.project === undefined || rule.project === project.path) &&
+			satisfies(version, rule.to, {includePrerelease: true}),
+	)?.reason;
+}
+
+function availability(
+	declaration: Declaration,
+	current: string,
+	metadata: Metadata,
+	project: Project,
+	config: Config,
+	policy: Policy,
+): Availability | undefined {
+	const latest = valid(metadata['dist-tags'].latest);
+	if (!latest) {
+		throw new Error('Registry latest tag is not a SemVer release.');
+	}
+	if (!gt(latest, current)) {
+		return undefined;
+	}
+	const versions = [latest, ...metadata.versions]
+		.flatMap((version) => valid(version) ?? [])
+		.filter((version) => gt(version, current) && lte(version, latest))
+		.filter((version) => isMature(policy, declaration.package, version, metadata))
+		.sort(rcompare);
+	return {latest, latestDeferred: deferReason(config, project, declaration, latest), versions};
+}
+
+function pickTarget(
+	declaration: Declaration,
+	current: string,
+	versions: readonly string[],
+	project: Project,
+	config: Config,
+): {target: string; replacement: string} | undefined {
+	for (const version of versions) {
+		const replacement = replacementFor(declaration.declared, version);
+		if (isNonBreaking(current, version) && replacement !== undefined && deferReason(config, project, declaration, version) === undefined) {
+			return {target: version, replacement};
+		}
+	}
+	return undefined;
+}
+
+function targetReason(
+	declaration: Declaration,
+	replacement: string,
+	target: string,
+	available: Availability,
+	metadata: Metadata,
+	policy: Policy,
+): string {
+	let reason = replacement === declaration.declared ? 'Lockfile refresh only.' : 'Update the declaration and lockfile.';
+	if (target !== available.latest) {
+		reason += isMature(policy, declaration.package, available.latest, metadata)
+			? ` Latest ${available.latest} requires review${available.latestDeferred ? `: ${available.latestDeferred}` : ''}.`
+			: ` Latest ${available.latest} is within the package manager minimum release age.`;
+	}
+	return reason;
+}
+
+function occurrences(project: Project, name: string): number {
+	return sections.filter((section) => section !== 'peerDependencies').filter((section) => Object.hasOwn(project.manifest[section], name))
+		.length;
+}
 
 function decide(
 	declaration: Declaration,
@@ -203,67 +317,325 @@ function decide(
 	config: Config,
 	options: DecideOptions,
 	policy: Policy,
+	available: Availability,
 ): Finding | undefined {
-	const latest = valid(metadata['dist-tags'].latest);
-	if (!latest) {
-		throw new Error('Registry latest tag is not a SemVer release.');
-	}
-	if (!gt(latest, current)) {
+	const {latest} = available;
+	if (available.versions.length === 0) {
 		return undefined;
 	}
-
 	const result = {...declaration, current, latest};
-	const defer = (version: string): string | undefined =>
-		config.defer.find(
-			(rule) =>
-				rule.package === declaration.package &&
-				(rule.project === undefined || rule.project === project.path) &&
-				satisfies(version, rule.to, {includePrerelease: true}),
-		)?.reason;
-	const latestDeferred = defer(latest);
-	const available = [latest, ...metadata.versions]
-		.flatMap((version) => valid(version) ?? [])
-		.filter((version) => gt(version, current) && lte(version, latest))
-		.filter((version) => isMature(policy, declaration.package, version, metadata))
-		.sort(rcompare);
-	if (available.length === 0) {
-		return undefined;
-	}
-	const target = available.find(
-		(version) =>
-			isNonBreaking(current, version) && replacementFor(declaration.declared, version) !== undefined && defer(version) === undefined,
-	);
-	const replacement = target === undefined ? undefined : replacementFor(declaration.declared, target);
-	const occurrences = sections
-		.filter((section) => section !== 'peerDependencies')
-		.filter((section) => Object.hasOwn(project.manifest[section], declaration.package)).length;
+	const chosen = pickTarget(declaration, current, available.versions, project, config);
 	if (
-		target !== undefined &&
-		replacement !== undefined &&
+		chosen !== undefined &&
 		(project.scope.verify !== undefined || !options.requireVerification) &&
-		occurrences === 1
+		occurrences(project, declaration.package) === 1
 	) {
-		let reason = replacement === declaration.declared ? 'Lockfile refresh only.' : 'Update the declaration and lockfile.';
-		if (target !== latest) {
-			reason += isMature(policy, declaration.package, latest, metadata)
-				? ` Latest ${latest} requires review${latestDeferred ? `: ${latestDeferred}` : ''}.`
-				: ` Latest ${latest} is within the package manager minimum release age.`;
-		}
-		return {...result, status: 'update', target, replacement, reason};
+		return {
+			...result,
+			status: 'update',
+			target: chosen.target,
+			replacement: chosen.replacement,
+			reason: targetReason(declaration, chosen.replacement, chosen.target, available, metadata, policy),
+		};
 	}
-
-	if (target !== undefined) {
+	if (chosen !== undefined) {
 		const reason =
-			occurrences > 1
+			occurrences(project, declaration.package) > 1
 				? 'Declared in multiple install sections.'
 				: options.requireVerification
 					? 'Configure verification before applying updates.'
 					: 'Unsupported declaration change.';
-		return {...result, status: 'manual', target, reason};
+		return {...result, status: 'manual', target: chosen.target, reason};
 	}
-	return latestDeferred
-		? {...result, status: 'deferred', reason: latestDeferred}
+	return available.latestDeferred !== undefined
+		? {...result, status: 'deferred', reason: available.latestDeferred}
 		: {...result, status: 'manual', reason: 'Potentially breaking release or unsupported declaration change.'};
+}
+
+type PeerReader = (scope: Scope, name: string, version: string) => Promise<Readonly<Record<string, string>>>;
+
+function peerReader(signal: AbortSignal): PeerReader {
+	const cache = new Map<Scope, Map<string, Promise<Readonly<Record<string, string>>>>>();
+	return (scope, name, version) => {
+		const entries = cache.get(scope) ?? new Map<string, Promise<Readonly<Record<string, string>>>>();
+		cache.set(scope, entries);
+		const key = `${name}@${version}`;
+		const existing = entries.get(key);
+		if (existing) {
+			return existing;
+		}
+		const pending = readPeerDependencies(scope, name, version, signal);
+		entries.set(key, pending);
+		return pending;
+	};
+}
+
+function providerFor(records: readonly Installed[], project: Project, name: string): Installed | undefined {
+	const local = records.filter((record) => record.project.path === project.path && record.declaration.package === name);
+	if (local.length > 0) {
+		return local[0];
+	}
+	const workspace = records.filter((record) => record.project.scope === project.scope && record.declaration.package === name);
+	const versions = new Set(workspace.map((record) => record.current));
+	return workspace.length > 0 && versions.size === 1 ? workspace[0] : undefined;
+}
+
+function providersFor(records: readonly Installed[], project: Project): Installed[] {
+	const providers = new Map<string, Installed>();
+	for (const record of records) {
+		const name = record.declaration.package;
+		if (!providers.has(name)) {
+			const provider = providerFor(records, project, name);
+			if (provider) {
+				providers.set(name, provider);
+			}
+		}
+	}
+	return [...providers.values()];
+}
+
+function peerRangeAllows(version: string, range: string): boolean {
+	return validRange(range) !== null && satisfies(version, range, {includePrerelease: true});
+}
+
+async function findPeerBlockers(
+	records: readonly Installed[],
+	project: Project,
+	reader: PeerReader,
+	name: string,
+	candidate: string,
+): Promise<PeerBlocker[]> {
+	const blockers: PeerBlocker[] = [];
+	for (const provider of providersFor(records, project)) {
+		if (provider.declaration.package === name) {
+			continue;
+		}
+		const peers = await reader(provider.project.scope, provider.declaration.package, provider.current);
+		const range = peers[name];
+		if (range !== undefined && !peerRangeAllows(candidate, range)) {
+			blockers.push({package: provider.declaration.package, version: provider.current, range, source: 'installed'});
+		}
+	}
+	const candidatePeers = await reader(project.scope, name, candidate);
+	for (const [peer, range] of Object.entries(candidatePeers)) {
+		if (peer === name) {
+			continue;
+		}
+		const provider = providerFor(records, project, peer);
+		if (provider !== undefined && !peerRangeAllows(provider.current, range)) {
+			blockers.push({package: peer, version: provider.current, range, source: 'candidate'});
+		}
+	}
+	return blockers;
+}
+
+function potentialTarget(record: Installed, config: Config): {target: string; replacement: string} | undefined {
+	return record.availability === undefined
+		? undefined
+		: pickTarget(record.declaration, record.current, record.availability.versions, record.project, config);
+}
+
+async function targetIsCompatible(
+	records: readonly Installed[],
+	project: Project,
+	reader: PeerReader,
+	name: string,
+	candidate: string,
+	other: Installed,
+	otherTarget: string,
+): Promise<boolean> {
+	const providers = new Map(providersFor(records, project).map((provider) => [provider.declaration.package, provider]));
+	const versionFor = (peer: string): string | undefined => {
+		if (peer === name) {
+			return candidate;
+		}
+		if (peer === other.declaration.package) {
+			return otherTarget;
+		}
+		return providers.get(peer)?.current;
+	};
+	for (const [owner, version] of [
+		[name, candidate],
+		[other.declaration.package, otherTarget],
+	] as const) {
+		const peers = await reader(project.scope, owner, version);
+		for (const [peer, range] of Object.entries(peers)) {
+			const actual = peer === owner ? version : versionFor(peer);
+			if (peer !== owner && actual !== undefined && !peerRangeAllows(actual, range)) {
+				return false;
+			}
+		}
+	}
+	for (const provider of providers.values()) {
+		const providerName = provider.declaration.package;
+		if (providerName === name || providerName === other.declaration.package) {
+			continue;
+		}
+		const peers = await reader(project.scope, providerName, provider.current);
+		for (const updated of [name, other.declaration.package]) {
+			const range = peers[updated];
+			const actual = versionFor(updated);
+			if (range !== undefined && actual !== undefined && !peerRangeAllows(actual, range)) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+async function blockerResolution(
+	blocker: PeerBlocker,
+	records: readonly Installed[],
+	project: Project,
+	reader: PeerReader,
+	config: Config,
+	name: string,
+	candidate: string,
+): Promise<string | undefined> {
+	const blocking = providerFor(records, project, blocker.package);
+	if (!blocking) {
+		return undefined;
+	}
+	const target = potentialTarget(blocking, config);
+	if (!target) {
+		return undefined;
+	}
+	return (await targetIsCompatible(records, project, reader, name, candidate, blocking, target.target))
+		? `Update ${blocking.declaration.package} to ${target.target} in the same change.`
+		: undefined;
+}
+
+function blockerMessage(blockers: readonly PeerBlocker[], name: string, candidate: string): string {
+	const details = blockers.map((blocker) =>
+		blocker.source === 'installed'
+			? `${blocker.package}@${blocker.version} requires ${name} ${blocker.range}`
+			: `${name}@${candidate} requires ${blocker.package} ${blocker.range}, but ${blocker.package}@${blocker.version} is installed`,
+	);
+	const resolutions = [...new Set(blockers.flatMap((blocker) => (blocker.resolution === undefined ? [] : [blocker.resolution])))];
+	return `Blocked by ${details.join('; ')}.${resolutions.length > 0 ? ` ${resolutions.join(' ')}` : ''}`;
+}
+
+function peerCandidate(finding: Finding): string | undefined {
+	if ((finding.status !== 'update' && finding.status !== 'manual') || finding.current === undefined) {
+		return undefined;
+	}
+	const candidate = finding.target ?? finding.latest;
+	return candidate !== undefined && valid(candidate) !== null && gt(candidate, finding.current) ? candidate : undefined;
+}
+
+async function applyPeerChecks(
+	installed: readonly Installed[],
+	report: {findings: Finding[]; problems: Problem[]},
+	config: Config,
+	options: DecideOptions,
+	policies: ReadonlyMap<Scope, Policy>,
+	signal: AbortSignal,
+): Promise<void> {
+	const byId = new Map(installed.map((record) => [record.declaration.id, record]));
+	const byScope = new Map<Scope, Installed[]>();
+	for (const record of installed) {
+		const records = byScope.get(record.project.scope) ?? [];
+		records.push(record);
+		byScope.set(record.project.scope, records);
+	}
+	const reader = peerReader(signal);
+	const tasks = report.findings.flatMap((finding, index) => {
+		const initial = peerCandidate(finding);
+		const record = byId.get(finding.id);
+		if (initial === undefined || record === undefined) {
+			return [];
+		}
+		return [
+			async (): Promise<void> => {
+				try {
+					const records = byScope.get(record.project.scope) ?? [];
+					const others = providersFor(records, record.project).filter((provider) => provider.declaration.package !== finding.package);
+					if (others.length === 0) {
+						return;
+					}
+					const blockers = await findPeerBlockers(records, record.project, reader, finding.package, initial);
+					if (blockers.length === 0) {
+						return;
+					}
+					let fallback: {target: string; replacement: string} | undefined;
+					if (record.availability !== undefined) {
+						for (const version of record.availability.versions) {
+							if (version === initial) {
+								continue;
+							}
+							const replacement = replacementFor(finding.declared, version);
+							if (
+								isNonBreaking(record.current, version) &&
+								replacement !== undefined &&
+								deferReason(config, record.project, record.declaration, version) === undefined &&
+								(await findPeerBlockers(records, record.project, reader, finding.package, version)).length === 0
+							) {
+								fallback = {target: version, replacement};
+								break;
+							}
+						}
+					}
+					if (fallback !== undefined && record.availability !== undefined) {
+						const canUpdate =
+							(record.project.scope.verify !== undefined || !options.requireVerification) &&
+							occurrences(record.project, finding.package) === 1;
+						report.findings[index] = {
+							...finding,
+							status: canUpdate ? 'update' : 'manual',
+							target: fallback.target,
+							replacement: fallback.replacement,
+							reason: `${targetReason(record.declaration, fallback.replacement, fallback.target, record.availability, record.metadata, policies.get(record.project.scope) ?? noReleaseAgePolicy)} ${blockerMessage(blockers, finding.package, initial)} Selected ${fallback.target} instead.`,
+						};
+						return;
+					}
+					const resolved: PeerBlocker[] = [];
+					for (const blocker of blockers) {
+						const resolution = await blockerResolution(blocker, records, record.project, reader, config, finding.package, initial);
+						resolved.push(resolution === undefined ? blocker : {...blocker, resolution});
+					}
+					const reason = blockerMessage(resolved, finding.package, initial);
+					report.findings[index] = {
+						...finding,
+						status: 'blocked',
+						reason,
+						peerBlockers: resolved,
+						...(finding.target === undefined ? {target: initial} : {}),
+					};
+				} catch (error) {
+					signal.throwIfAborted();
+					report.problems.push({
+						project: finding.project,
+						message: `${finding.package}: Peer dependency check failed: ${errorMessage(error)}`,
+					});
+					if (finding.status === 'update') {
+						report.findings[index] = {
+							...finding,
+							status: 'manual',
+							reason: 'Peer dependency compatibility could not be determined.',
+						};
+					}
+				}
+			},
+		];
+	});
+	let next = 0;
+	async function worker(): Promise<void> {
+		for (;;) {
+			signal.throwIfAborted();
+			const task = tasks[next++];
+			if (!task) {
+				return;
+			}
+			await task();
+		}
+	}
+	const workers = await Promise.allSettled(Array.from({length: Math.min(tasks.length, LOOKUP_CONCURRENCY)}, worker));
+	signal.throwIfAborted();
+	for (const result of workers) {
+		if (result.status === 'rejected') {
+			throw new Error(`Peer check worker failed: ${errorMessage(result.reason)}`, {cause: result.reason});
+		}
+	}
 }
 
 function taskQueue(
@@ -271,6 +643,7 @@ function taskQueue(
 	locks: ReadonlyMap<Scope, Lock>,
 	policies: ReadonlyMap<Scope, Policy>,
 	report: {findings: Finding[]; problems: Problem[]},
+	installed: Installed[],
 	config: Config,
 	options: DecideOptions,
 	signal: AbortSignal,
@@ -307,9 +680,13 @@ function taskQueue(
 				if (!satisfies(locked.version, declaration.declared, {includePrerelease: true})) {
 					throw new Error('Locked version does not satisfy the declaration.');
 				}
-				const metadata = cache.get(declaration.package) ?? lookup(project.scope, declaration.package, policy, signal);
-				cache.set(declaration.package, metadata);
-				const finding = decide(declaration, locked.version, await metadata, project, config, options, policy);
+				const metadataPromise = cache.get(declaration.package) ?? lookup(project.scope, declaration.package, policy, signal);
+				cache.set(declaration.package, metadataPromise);
+				const metadata = await metadataPromise;
+				const available = availability(declaration, locked.version, metadata, project, config, policy);
+				installed.push({declaration, project, current: locked.version, metadata, availability: available});
+				const finding =
+					available === undefined ? undefined : decide(declaration, locked.version, metadata, project, config, options, policy, available);
 				if (finding) {
 					report.findings.push(finding);
 				}
@@ -342,6 +719,7 @@ export async function scan(
 	const relevantPaths = new Set(projects.flatMap(({path, scope}) => [path, scope.path]));
 	const problems = inventory.problems.filter(({project}) => requestedProject === undefined || relevantPaths.has(project));
 	const findings: Finding[] = [];
+	const installed: Installed[] = [];
 	const locks = new Map<Scope, Lock>();
 	const policies = new Map<Scope, Policy>();
 	const scopes = new Set(
@@ -364,7 +742,7 @@ export async function scan(
 			}
 		}),
 	);
-	const tasks = taskQueue(projects, locks, policies, {findings, problems}, config, options, signal);
+	const tasks = taskQueue(projects, locks, policies, {findings, problems}, installed, config, options, signal);
 	let next = 0;
 	async function worker(): Promise<void> {
 		for (;;) {
@@ -383,6 +761,7 @@ export async function scan(
 			throw new Error(`Scan worker failed: ${errorMessage(result.reason)}`, {cause: result.reason});
 		}
 	}
+	await applyPeerChecks(installed, {findings, problems}, config, options, policies, signal);
 	findings.sort((left, right) => left.id.localeCompare(right.id, 'en'));
 	problems.sort((left, right) => left.project.localeCompare(right.project, 'en') || left.message.localeCompare(right.message, 'en'));
 	return {

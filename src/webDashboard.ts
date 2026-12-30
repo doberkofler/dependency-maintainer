@@ -74,6 +74,7 @@ thead th { color: var(--muted); font-weight: 500; }
 .action { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: .72rem; font-weight: 650; border: 1px solid var(--line); }
 .action-update { color: var(--good); }
 .action-manual { color: var(--warn); }
+.action-blocked { color: var(--bad); }
 .reason { margin: 4px 0 0; color: var(--muted); font-size: .78rem; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 .technical { margin-top: 6px; color: var(--muted); font-size: .78rem; }
@@ -281,7 +282,7 @@ const clientScript = `<script>
 		if (!report) {
 			return repo.busy ? 'Scanning…' : 'Not scanned yet';
 		}
-		const review = report.findings.filter((finding) => finding.status === 'manual').length;
+		const review = report.findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked').length;
 		const deferred = report.findings.filter((finding) => finding.status === 'deferred').length;
 		const parts = [];
 		if (report.totals.eligible > 0) {
@@ -387,7 +388,7 @@ const clientScript = `<script>
 		if (canPostpone) {
 			actions.push('<button type="button" data-action="postpone" data-repository="' + esc(repo.name) + '" data-id="' + esc(finding.id) + '">Postpone</button>');
 		}
-		const action = finding.status === 'update' ? 'Update' : finding.status === 'manual' ? 'Review' : finding.status;
+		const action = finding.status === 'update' ? 'Update' : finding.status === 'manual' ? 'Review' : finding.status === 'blocked' ? 'Blocked' : finding.status;
 		return '<tr>'
 			+ '<td class="select-cell">' + selector + '</td>'
 			+ '<th scope="row" class="package-cell">' + esc(finding.package) + '<small>' + esc(sectionLabels[finding.section] || finding.section) + '</small></th>'
@@ -582,7 +583,7 @@ const clientScript = `<script>
 		const values = {
 			repositories: state.repositories.length,
 			updates: findings.filter((finding) => finding.status === 'update').length,
-			review: findings.filter((finding) => finding.status === 'manual').length,
+			review: findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked').length,
 			deferred: findings.filter((finding) => finding.status === 'deferred').length,
 			errors: reports.filter((report) => report.status === 'error').length,
 			active: activeJobs().length,

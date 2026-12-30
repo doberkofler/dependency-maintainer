@@ -350,7 +350,7 @@ function dashboardTotals(report: FleetReport): {updates: number; review: number;
 	const findings = report.repositories.flatMap((repository) => repository.findings);
 	return {
 		updates: findings.filter(({status}) => status === 'update').length,
-		review: findings.filter(({status}) => status === 'manual').length,
+		review: findings.filter(({status}) => status === 'manual' || status === 'blocked').length,
 		deferred: findings.filter(({status}) => status === 'deferred').length,
 		errors: report.repositories.filter(({status}) => status === 'error').length,
 	};
@@ -409,7 +409,14 @@ function findingRow(finding: Finding, payload: DashboardSelection | undefined): 
 		payload === undefined
 			? '<span class="not-selectable">—</span>'
 			: `<label class="select-box"><input type="checkbox" class="update-select" aria-label="Select ${escapeHtml(finding.package)} update in ${escapeHtml(finding.project)}" data-payload="${escapeHtml(JSON.stringify(payload))}"><span class="visually-hidden">Select</span></label>`;
-	const action = finding.status === 'update' ? 'Update' : finding.status === 'manual' ? 'Review' : escapeHtml(finding.status);
+	const action =
+		finding.status === 'update'
+			? 'Update'
+			: finding.status === 'manual'
+				? 'Review'
+				: finding.status === 'blocked'
+					? 'Blocked'
+					: escapeHtml(finding.status);
 	return `<tr${payload === undefined ? '' : ' class="selectable"'}>
 		<td class="select-cell">${selector}</td>
 		<th scope="row" class="package-cell">${escapeHtml(finding.package)}<small>${escapeHtml(sectionLabels[finding.section])} · ${escapeHtml(finding.project)}</small></th>
@@ -477,7 +484,7 @@ function repositoryCard(repository: FleetRepository): string {
 		),
 	);
 	const selectable = repository.findings.filter(isSelectable).length;
-	const review = repository.findings.filter(({status}) => status === 'manual').length;
+	const review = repository.findings.filter(({status}) => status === 'manual' || status === 'blocked').length;
 	const deferred = repository.findings.filter(({status}) => status === 'deferred').length;
 	const counts = [
 		repository.totals.eligible > 0 ? `${repository.totals.eligible} update${repository.totals.eligible === 1 ? '' : 's'}` : null,
@@ -597,6 +604,7 @@ thead th { color: var(--muted); font-weight: 500; }
 .action { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: .72rem; font-weight: 650; border: 1px solid var(--line); }
 .action-update { color: var(--good); }
 .action-manual { color: var(--warn); }
+.action-blocked { color: var(--bad); }
 .reason { margin: 4px 0 0; color: var(--muted); font-size: .78rem; }
 .technical { margin-top: 6px; color: var(--muted); font-size: .78rem; }
 .technical summary { cursor: pointer; }
@@ -614,7 +622,7 @@ input[type='checkbox'] { width: 15px; height: 15px; accent-color: var(--accent);
 export function renderLocalDashboard(report: Report, root: string): string {
 	const findings = report.findings;
 	const updates = findings.filter(({status}) => status === 'update').length;
-	const review = findings.filter(({status}) => status === 'manual').length;
+	const review = findings.filter(({status}) => status === 'manual' || status === 'blocked').length;
 	const deferred = findings.filter(({status}) => status === 'deferred').length;
 	const outdated = findings.filter(({status}) => status !== 'linked' && status !== 'unsupported').length;
 	const status: FleetStatus =

@@ -139,3 +139,229 @@ test('pnpm policy resolution fails closed if the version cannot be determined', 
 	expect(findings).toEqual([]);
 	expect(problems[0]?.message).toContain('Cannot determine the pnpm version');
 });
+
+type PackageFixture = {
+	readonly current: string;
+	readonly versions?: readonly string[];
+	readonly latest?: string;
+	readonly declared?: string;
+	readonly peers?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+};
+
+function multiProject(dependencies: Readonly<Record<string, string>>): Project {
+	return {
+		directory: SCOPE.directory,
+		path: SCOPE.path,
+		scope: SCOPE,
+		manifest: {dependencies, devDependencies: {}, optionalDependencies: {}, peerDependencies: {}},
+	};
+}
+
+function mockRegistry(
+	dependencies: Readonly<Record<string, string>>,
+	packages: Readonly<Record<string, PackageFixture>>,
+	options: {readonly failPeerFor?: string} = {},
+): void {
+	vi.mocked(readLock).mockResolvedValue((_member, _section, name) => {
+		const item = packages[name];
+		return item ? {specifier: item.declared ?? dependencies[name] ?? '', version: item.current} : undefined;
+	});
+	vi.mocked(runCommand).mockImplementation((args) => {
+		if (args[1] !== 'view') {
+			return Promise.reject(new Error(`Unexpected command: ${args.join(' ')}`));
+		}
+		const spec = args[2] ?? '';
+		if (spec.endsWith('@latest')) {
+			const name = spec.slice(0, -'@latest'.length);
+			const item = packages[name];
+			if (!item) {
+				return Promise.reject(new Error(`Unknown package: ${name}`));
+			}
+			const versions = item.versions ?? [item.current];
+			return Promise.resolve(JSON.stringify({versions, 'dist-tags': {latest: item.latest ?? versions.at(-1) ?? item.current}}));
+		}
+		const separator = spec.lastIndexOf('@');
+		const name = spec.slice(0, separator);
+		const version = spec.slice(separator + 1);
+		if (name === options.failPeerFor) {
+			return Promise.reject(new Error('peer registry failure'));
+		}
+		const peers = packages[name]?.peers?.[version];
+		return Promise.resolve(peers === undefined ? '' : JSON.stringify([peers]));
+	});
+}
+
+test('blocks an eligible update when an installed direct dependency requires an older version', async () => {
+	const dependencies = {typescript: '^1.0.0', typedoc: '^0.28.0'};
+	mockRegistry(dependencies, {
+		typescript: {current: '1.0.0', versions: ['1.0.0', '1.1.0'], latest: '1.1.0'},
+		typedoc: {current: '0.28.0', peers: {'0.28.0': {typescript: '<1.1.0'}}},
+	});
+	const {findings, problems} = await check(multiProject(dependencies));
+	expect(problems).toEqual([]);
+	expect(findings).toHaveLength(1);
+	expect(findings[0]).toMatchObject({
+		package: 'typescript',
+		status: 'blocked',
+		target: '1.1.0',
+		reason: 'Blocked by typedoc@0.28.0 requires typescript <1.1.0.',
+		peerBlockers: [{package: 'typedoc', version: '0.28.0', range: '<1.1.0', source: 'installed'}],
+	});
+});
+
+test('blocks an update when the candidate package requires a newer peer than installed', async () => {
+	const dependencies = {typescript: '^1.0.0', typedoc: '^0.28.0'};
+	mockRegistry(dependencies, {
+		typescript: {current: '1.0.0', versions: ['1.0.0', '1.1.0'], latest: '1.1.0', peers: {'1.1.0': {typedoc: '>=2.0.0'}}},
+		typedoc: {current: '0.28.0'},
+	});
+	const {findings} = await check(multiProject(dependencies));
+	expect(findings[0]).toMatchObject({
+		package: 'typescript',
+		status: 'blocked',
+		reason: 'Blocked by typescript@1.1.0 requires typedoc >=2.0.0, but typedoc@0.28.0 is installed.',
+		peerBlockers: [{package: 'typedoc', version: '0.28.0', range: '>=2.0.0', source: 'candidate'}],
+	});
+});
+
+test('blocks a major release and reports the package that prevents it', async () => {
+	const dependencies = {typescript: '^6.0.0', typedoc: '^0.28.0'};
+	mockRegistry(dependencies, {
+		typescript: {current: '6.0.0', versions: ['6.0.0', '7.0.0'], latest: '7.0.0'},
+		typedoc: {current: '0.28.0', peers: {'0.28.0': {typescript: '>=5 <7'}}},
+	});
+	const {findings} = await check(multiProject(dependencies));
+	expect(findings[0]).toMatchObject({
+		package: 'typescript',
+		status: 'blocked',
+		target: '7.0.0',
+		reason: 'Blocked by typedoc@0.28.0 requires typescript >=5 <7.',
+	});
+});
+
+test('selects the highest compatible older release when the latest violates a peer range', async () => {
+	const dependencies = {typescript: '^1.0.0', typedoc: '^0.28.0'};
+	mockRegistry(dependencies, {
+		typescript: {current: '1.0.0', versions: ['1.0.0', '1.1.0', '1.2.0'], latest: '1.2.0'},
+		typedoc: {current: '0.28.0', peers: {'0.28.0': {typescript: '<1.2.0'}}},
+	});
+	const {findings} = await check(multiProject(dependencies));
+	expect(findings[0]).toMatchObject({package: 'typescript', status: 'update', target: '1.1.0', replacement: '^1.0.0'});
+	expect(findings[0]?.reason).toContain('Blocked by typedoc@0.28.0 requires typescript <1.2.0. Selected 1.1.0 instead.');
+});
+
+test('suggests a coordinated update when both direct dependencies can move together', async () => {
+	const dependencies = {typescript: '^1.0.0', typedoc: '^1.0.0'};
+	mockRegistry(dependencies, {
+		typescript: {current: '1.0.0', versions: ['1.0.0', '1.1.0'], latest: '1.1.0'},
+		typedoc: {
+			current: '1.0.0',
+			versions: ['1.0.0', '1.1.0'],
+			latest: '1.1.0',
+			peers: {'1.0.0': {typescript: '<1.1.0'}, '1.1.0': {typescript: '>=1.0.0'}},
+		},
+	});
+	const {findings} = await check(multiProject(dependencies));
+	expect(findings.find(({package: name}) => name === 'typescript')).toMatchObject({
+		status: 'blocked',
+		peerBlockers: [{package: 'typedoc', resolution: 'Update typedoc to 1.1.0 in the same change.'}],
+	});
+	expect(findings.find(({package: name}) => name === 'typedoc')).toMatchObject({status: 'update', target: '1.1.0'});
+});
+
+test('does not suggest a coordinated update when the other target still conflicts', async () => {
+	const dependencies = {typescript: '^1.0.0', typedoc: '^1.0.0', eslint: '^1.0.0'};
+	mockRegistry(dependencies, {
+		typescript: {current: '1.0.0', versions: ['1.0.0', '1.1.0'], latest: '1.1.0'},
+		typedoc: {
+			current: '1.0.0',
+			versions: ['1.0.0', '1.1.0'],
+			latest: '1.1.0',
+			peers: {'1.0.0': {typescript: '<1.1.0'}, '1.1.0': {typescript: '<1.1.0'}},
+		},
+		eslint: {current: '1.0.0', peers: {'1.0.0': {typedoc: '>=1.1.0'}}},
+	});
+	const {findings} = await check(multiProject(dependencies));
+	expect(findings.find(({package: name}) => name === 'typescript')).toMatchObject({status: 'blocked'});
+	expect(findings.find(({package: name}) => name === 'typescript')?.peerBlockers?.[0]?.resolution).toBeUndefined();
+});
+
+test('reports a problem and keeps the update manual when peer metadata cannot be read', async () => {
+	const dependencies = {typescript: '^1.0.0', typedoc: '^0.28.0'};
+	mockRegistry(
+		dependencies,
+		{
+			typescript: {current: '1.0.0', versions: ['1.0.0', '1.1.0'], latest: '1.1.0'},
+			typedoc: {current: '0.28.0', peers: {'0.28.0': {typescript: '<1.1.0'}}},
+		},
+		{failPeerFor: 'typedoc'},
+	);
+	const {findings, problems} = await check(multiProject(dependencies));
+	expect(findings[0]).toMatchObject({
+		package: 'typescript',
+		status: 'manual',
+		reason: 'Peer dependency compatibility could not be determined.',
+	});
+	expect(problems[0]?.message).toContain('Peer dependency check failed: peer registry failure');
+});
+
+test('peer ranges are read as an object for pnpm and empty responses are accepted', async () => {
+	const scope: Scope = {...SCOPE, manager: 'pnpm', lockfile: 'pnpm-lock.yaml'};
+	const dependencies: Readonly<Record<string, string>> = {typescript: '^1.0.0', typedoc: '^0.28.0'};
+	const packages: Readonly<Record<string, PackageFixture>> = {
+		typescript: {current: '1.0.0', versions: ['1.0.0', '1.1.0'], latest: '1.1.0'},
+		typedoc: {current: '0.28.0', peers: {'0.28.0': {typescript: '<1.1.0'}}},
+	};
+	vi.mocked(readLock).mockResolvedValue((_member, _section, name) => {
+		const item = packages[name];
+		return item ? {specifier: dependencies[name] ?? '', version: item.current} : undefined;
+	});
+	vi.mocked(runCommand).mockImplementation((args) => {
+		if (args[1] === 'config') {
+			return Promise.resolve('null');
+		}
+		if (args[1] === '--version') {
+			return Promise.resolve('10.0.0');
+		}
+		const spec = args[2] ?? '';
+		if (spec.endsWith('@latest')) {
+			const name = spec.slice(0, -'@latest'.length);
+			const item = packages[name];
+			if (!item) {
+				return Promise.reject(new Error(`Unknown package: ${name}`));
+			}
+			const versions = item.versions ?? [item.current];
+			return Promise.resolve(JSON.stringify({versions, 'dist-tags': {latest: item.latest ?? versions.at(-1) ?? item.current}}));
+		}
+		const separator = spec.lastIndexOf('@');
+		const name = spec.slice(0, separator);
+		const version = spec.slice(separator + 1);
+		return Promise.resolve(name === 'typescript' ? '' : JSON.stringify(packages[name]?.peers?.[version] ?? {}));
+	});
+	const {findings} = await check({...multiProject(dependencies), scope});
+	expect(findings[0]).toMatchObject({status: 'blocked', peerBlockers: [{package: 'typedoc', source: 'installed'}]});
+});
+
+test('workspace peer providers are considered only when they resolve to one version', async () => {
+	const rootScope: Scope = {...SCOPE, directory: '/repo', path: '.', workspace: true};
+	const memberScope = rootScope;
+	const root: Project = {
+		directory: '/repo',
+		path: '.',
+		scope: rootScope,
+		manifest: {dependencies: {typedoc: '^0.28.0'}, devDependencies: {}, optionalDependencies: {}, peerDependencies: {}},
+	};
+	const member: Project = {
+		directory: '/repo/packages/app',
+		path: 'packages/app',
+		scope: memberScope,
+		manifest: {dependencies: {typescript: '^1.0.0'}, devDependencies: {}, optionalDependencies: {}, peerDependencies: {}},
+	};
+	const dependencies = {typescript: '^1.0.0', typedoc: '^0.28.0'};
+	mockRegistry(dependencies, {
+		typescript: {current: '1.0.0', versions: ['1.0.0', '1.1.0'], latest: '1.1.0'},
+		typedoc: {current: '0.28.0', peers: {'0.28.0': {typescript: '<1.1.0'}}},
+	});
+	const report = await scan({projects: [root, member], problems: []}, undefined, CONFIG, SIGNAL);
+	expect(report.findings.find(({package: name}) => name === 'typescript')).toMatchObject({status: 'blocked'});
+});
