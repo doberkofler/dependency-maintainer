@@ -127,7 +127,7 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 
 ### Fleet configuration
 
-`fleet` uses `dependency-maintainer.fleet.json` at the scan root if present. An explicit `--config <path>` must exist. By default, `fleet check` includes all repository names, skips forks, archived and disabled repositories, and scans two repositories at a time. The scan section accepts the same keys as `dependency-maintainer.config.json`.
+`fleet` uses `dependency-maintainer.fleet.json` at the scan root if present. An explicit `--config <path>` must exist. By default, `fleet check` includes all repository names, skips forks, archived and disabled repositories, and scans four repositories at a time. The scan section accepts the same keys as `dependency-maintainer.config.json`.
 
 ```json
 {
@@ -148,7 +148,7 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 	"localPaths": {
 		"my-repository": "../my-repository"
 	},
-	"concurrency": 2,
+	"concurrency": 4,
 	"scan": {
 		"verify": ["pnpm", "verify"],
 		"exclude": ["fixtures/**"]

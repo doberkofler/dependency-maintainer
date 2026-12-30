@@ -39,6 +39,7 @@ test('repository exclusions take precedence and scoped scan options preserve sha
 		}),
 	);
 	const config = await readFleetConfig(root, undefined);
+	expect(config.concurrency).toBe(4);
 	expect(selectedByFleetConfig('app-web', config.repositories)).toBe(true);
 	expect(selectedByFleetConfig('app-old', config.repositories)).toBe(false);
 	expect(selectedByFleetConfig('other', config.repositories)).toBe(false);
