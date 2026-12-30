@@ -87,8 +87,12 @@ function projectLockfile(project: FleetProject): string | null {
 
 function verificationLines(project: FleetProject | undefined): string[] {
 	const [first, ...rest] = project?.verify ?? [];
-	if (first !== undefined) {
-		return [`- ${shellQuote(first)}${rest.map((argument) => ` ${shellQuote(argument)}`).join('')}`];
+	const lines = first !== undefined ? [`- ${shellQuote(first)}${rest.map((argument) => ` ${shellQuote(argument)}`).join('')}`] : [];
+	if (project?.verifyWarning) {
+		lines.push(`- Warning: ${project.verifyWarning}`);
+	}
+	if (lines.length > 0) {
+		return lines;
 	}
 	return [
 		'- Run the project’s configured checks. Local dependency-maintainer updates require a verification command in dependency-maintainer.config.json.',
@@ -536,8 +540,14 @@ function projectFindings(
 		.filter((value): value is string => value !== null)
 		.join(' · ');
 	const heading = path === '.' ? 'Root project' : path;
+	const verification = project
+		? [
+				project.verify ? `Verification: ${project.verify.join(' ')}` : 'Verification: not configured',
+				...(project.verifyWarning ? [project.verifyWarning] : []),
+			].join(' · ')
+		: '';
 	return `<section class="project">
-		<header class="project-header"><div><h4>${escapeHtml(heading)}</h4><span class="muted">${escapeHtml(manager)} · ${escapeHtml(details)}</span></div>${
+		<header class="project-header"><div><h4>${escapeHtml(heading)}</h4><span class="muted">${escapeHtml(manager)} · ${escapeHtml(details)}</span>${verification ? `<div class="muted">${escapeHtml(verification)}</div>` : ''}</div>${
 			selectableCount > 0 && showProjectSelect
 				? `<label class="project-select-label"><input type="checkbox" class="project-select" aria-label="Select updates in ${escapeHtml(heading)}"> Select project updates</label>`
 				: ''

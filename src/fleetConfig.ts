@@ -150,6 +150,29 @@ export async function addFleetDeferRule(
 	});
 }
 
+/** Adds a repository-specific directory exclusion and persists the fleet configuration. */
+export async function addFleetExcludeRule(path: string, config: FleetConfig, repository: string, pattern: string): Promise<FleetConfig> {
+	const normalized = pattern
+		.trim()
+		.replace(/^\.\/+/u, '')
+		.replace(/\/+$/u, '');
+	if (normalized.length === 0 || normalized === '.' || normalized.split('/').includes('..') || normalized.startsWith('/')) {
+		throw new Error(`Invalid exclusion path: ${pattern}. Use a relative directory path inside the repository.`);
+	}
+	const override = config.repositories.scanOverrides[repository];
+	const exclude = [...(override?.exclude ?? []).filter((item) => item !== normalized), normalized];
+	return writeFleetConfig(path, {
+		...config,
+		repositories: {
+			...config.repositories,
+			scanOverrides: {
+				...config.repositories.scanOverrides,
+				[repository]: {...override, exclude},
+			},
+		},
+	});
+}
+
 /** Removes a repository-specific defer rule by index and persists the fleet configuration. */
 export async function removeFleetDeferRule(path: string, config: FleetConfig, repository: string, index: number): Promise<FleetConfig> {
 	const override = config.repositories.scanOverrides[repository];

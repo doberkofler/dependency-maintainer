@@ -16,6 +16,7 @@ const workspacePatterns = z.array(z.string().min(1));
 const manifestSchema = z.looseObject({
 	name: z.string().optional(),
 	packageManager: z.string().optional(),
+	scripts: z.record(z.string(), z.string()).optional(),
 	workspaces: z.union([workspacePatterns, z.object({packages: workspacePatterns})]).optional(),
 	dependencies: declarations,
 	devDependencies: declarations,
@@ -28,6 +29,7 @@ const pnpmWorkspaceSchema = z.object({
 });
 
 export type Manifest = z.output<typeof manifestSchema>;
+export type VerifySource = 'configured' | 'verify' | 'ci';
 export type Scope = {
 	readonly directory: string;
 	readonly path: string;
@@ -35,6 +37,8 @@ export type Scope = {
 	readonly workspace: boolean;
 	readonly lockfile: string | null;
 	readonly verify: readonly [string, ...string[]] | undefined;
+	readonly verifySource?: VerifySource | undefined;
+	readonly verifyWarning?: string | null | undefined;
 };
 export type Project = {
 	readonly directory: string;
@@ -157,13 +161,32 @@ function createScope(candidate: Candidate, config: Config): Scope {
 	}
 	const names = manager === 'pnpm' ? ['pnpm-lock.yaml'] : ['npm-shrinkwrap.json', 'package-lock.json'];
 	const lockfile = names.find((name) => candidate.files.has(name)) ?? null;
+	const configured = Object.hasOwn(config.verifyByProject, candidate.path) ? config.verifyByProject[candidate.path] : config.verify;
+	let verify: readonly [string, ...string[]] | undefined = configured;
+	let verifySource: VerifySource | undefined = configured === undefined ? undefined : 'configured';
+	let verifyWarning: string | null = null;
+	if (verify === undefined) {
+		const scripts = candidate.manifest.scripts ?? {};
+		if ((scripts['verify'] ?? '').trim().length > 0) {
+			verify = [manager, 'run', 'verify'];
+			verifySource = 'verify';
+		} else if ((scripts['ci'] ?? '').trim().length > 0) {
+			verify = [manager, 'run', 'ci'];
+			verifySource = 'ci';
+			verifyWarning = 'No "verify" script found; using the "ci" script. Prefer a "verify" script for consistent local and CI verification.';
+		} else {
+			verifyWarning = 'No "verify" or "ci" script found. Add a "verify" script or configure verification to enable automatic updates.';
+		}
+	}
 	return {
 		directory: candidate.directory,
 		path: candidate.path,
 		manager,
 		workspace: candidate.workspace !== undefined,
 		lockfile,
-		verify: Object.hasOwn(config.verifyByProject, candidate.path) ? config.verifyByProject[candidate.path] : config.verify,
+		verify,
+		...(verifySource === undefined ? {} : {verifySource}),
+		...(verifyWarning === null ? {} : {verifyWarning}),
 	};
 }
 

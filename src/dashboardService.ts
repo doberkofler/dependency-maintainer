@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 
 import {type Config, deferSchema, errorMessage} from './config.js';
-import {addFleetDeferRule, type FleetConfig, removeFleetDeferRule, scanConfigFor} from './fleetConfig.js';
+import {addFleetDeferRule, addFleetExcludeRule, type FleetConfig, removeFleetDeferRule, scanConfigFor} from './fleetConfig.js';
 import {fleetRepositorySkipReason, type FleetRepository, scanFleetRepository, skippedFleetRepository} from './fleet.js';
 import {listRepositories, type Repository} from './github.js';
 import {repositoryChanges, type RepositoryChanges} from './repositoryChanges.js';
@@ -39,6 +39,7 @@ export type DashboardRepository = {
 	readonly scannedAt: string | null;
 	readonly report: FleetRepository | null;
 	readonly deferRules: readonly DashboardDeferRule[];
+	readonly excludeRules: readonly string[];
 };
 
 export type DashboardJobResult = {
@@ -57,7 +58,12 @@ export type DashboardJob = {
 	readonly createdAt: string;
 	readonly startedAt: string | null;
 	readonly finishedAt: string | null;
-	readonly progress: {readonly completed: number; readonly total: number; readonly current: string | null};
+	readonly progress: {
+		readonly completed: number;
+		readonly total: number;
+		readonly current: string | null;
+		readonly active: readonly string[];
+	};
 	readonly message: string | null;
 	readonly logs: readonly string[];
 	readonly result: DashboardJobResult | null;
@@ -132,6 +138,8 @@ type JobRecord = {
 	message: string | null;
 	readonly logs: string[];
 	result: DashboardJobResult | null;
+	readonly activeRepositories: Set<string>;
+	readonly finishedRepositories: Set<string>;
 	readonly spec: JobSpec;
 	controller: AbortController | null;
 };
@@ -271,7 +279,21 @@ export class DashboardService {
 	}
 
 	private isBusy(name: string): boolean {
-		return this.jobs.some((job) => (job.status === 'queued' || job.status === 'running') && job.repositoryNames.includes(name));
+		return this.jobs.some((job) => {
+			if (!job.repositoryNames.includes(name)) {
+				return false;
+			}
+			if (job.status === 'queued') {
+				return true;
+			}
+			if (job.status !== 'running') {
+				return false;
+			}
+			if (job.kind === 'update') {
+				return true;
+			}
+			return !job.finishedRepositories.has(name);
+		});
 	}
 
 	private snapshotJob(record: JobRecord): DashboardJob {
@@ -285,7 +307,12 @@ export class DashboardService {
 			createdAt: record.createdAt,
 			startedAt: record.startedAt,
 			finishedAt: record.finishedAt,
-			progress: {completed: record.completed, total: record.total, current: record.current},
+			progress: {
+				completed: record.completed,
+				total: record.total,
+				current: record.current,
+				active: [...record.activeRepositories].sort((left, right) => left.localeCompare(right, 'en')),
+			},
 			message: record.message,
 			logs: [...record.logs],
 			result:
@@ -310,6 +337,7 @@ export class DashboardService {
 			to: rule.to,
 			reason: rule.reason,
 		}));
+		const excludeRules = [...(override?.exclude ?? [])];
 		const skipped = state.report?.status === 'skipped';
 		return {
 			name,
@@ -325,6 +353,7 @@ export class DashboardService {
 			scannedAt: state.scannedAt,
 			report: state.report,
 			deferRules,
+			excludeRules,
 		};
 	}
 
@@ -373,6 +402,8 @@ export class DashboardService {
 			message: null,
 			logs: [],
 			result: null,
+			activeRepositories: new Set<string>(),
+			finishedRepositories: new Set<string>(),
 			spec,
 			controller: null,
 		};
@@ -436,6 +467,7 @@ export class DashboardService {
 	private finishJob(record: JobRecord): void {
 		record.finishedAt ??= new Date().toISOString();
 		record.current = null;
+		record.activeRepositories.clear();
 		record.controller = null;
 		this.running.delete(record.id);
 		this.emit();
@@ -499,7 +531,8 @@ export class DashboardService {
 				if (name === undefined) {
 					return;
 				}
-				record.current = name;
+				record.activeRepositories.add(name);
+				record.current = [...record.activeRepositories].join(', ');
 				record.message = `Refreshing ${name}...`;
 				this.emit();
 				try {
@@ -515,9 +548,13 @@ export class DashboardService {
 					completed++;
 					failures++;
 					record.logs.push(`${name}: ${errorMessage(error)}`);
+				} finally {
+					record.activeRepositories.delete(name);
+					record.finishedRepositories.add(name);
+					record.completed = completed;
+					record.current = [...record.activeRepositories].join(', ') || null;
+					this.emit();
 				}
-				record.completed = completed;
-				this.emit();
 			}
 		};
 		await Promise.all(Array.from({length: Math.min(this.persistedConfig.concurrency, names.length)}, worker));
@@ -643,6 +680,7 @@ export class DashboardService {
 		let completed = 0;
 		for (const [name, selections] of groups) {
 			signal.throwIfAborted();
+			record.activeRepositories.add(name);
 			record.current = name;
 			record.message = `Updating ${name}...`;
 			this.emit();
@@ -684,14 +722,18 @@ export class DashboardService {
 				}
 			} catch (error) {
 				if (signal.aborted) {
+					record.activeRepositories.delete(name);
 					throw error;
 				}
 				const message = errorMessage(error);
 				result.failures.push({repository: name, message});
 				record.logs.push(`! ${name}: ${message}`);
 			}
+			record.activeRepositories.delete(name);
+			record.finishedRepositories.add(name);
 			completed++;
 			record.completed = completed;
+			record.current = null;
 			record.result = {
 				updated: result.updated,
 				changedFiles: result.changedFiles.map((file) => ({...file})),
@@ -806,6 +848,24 @@ export class DashboardService {
 		return this.serializeConfig(async () => {
 			try {
 				this.persistedConfig = await removeFleetDeferRule(this.configPath, this.persistedConfig, repository, index);
+			} catch (error) {
+				throw new DashboardError(errorMessage(error), 400);
+			}
+			const job = this.refresh(repository);
+			this.emit();
+			return job;
+		});
+	}
+
+	/** Adds a persisted repository-specific directory exclusion and refreshes the repository. */
+	async exclude(repository: string, path: string): Promise<DashboardJob> {
+		const state = this.requireRepository(repository);
+		if (fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) !== null) {
+			throw new DashboardError(`${repository} is skipped by the fleet configuration.`, 409);
+		}
+		return this.serializeConfig(async () => {
+			try {
+				this.persistedConfig = await addFleetExcludeRule(this.configPath, this.persistedConfig, repository, path);
 			} catch (error) {
 				throw new DashboardError(errorMessage(error), 400);
 			}

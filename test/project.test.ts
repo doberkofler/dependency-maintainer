@@ -35,6 +35,46 @@ test('npm workspace ownership respects exclusions and keeps conflicting members 
 	expect(problems.find(({project}) => project === 'apps/conflict')?.message).toContain('conflicting manager');
 });
 
+test('verification scripts are detected with verify preferred and ci as a warned fallback', async (context) => {
+	const cases = [
+		{
+			manager: 'npm@12',
+			scripts: {verify: 'npm test'},
+			verify: ['npm', 'run', 'verify'],
+			source: 'verify',
+			warning: null,
+		},
+		{
+			manager: 'pnpm@12',
+			scripts: {ci: 'pnpm test'},
+			verify: ['pnpm', 'run', 'ci'],
+			source: 'ci',
+			warning: 'No "verify" script found; using the "ci" script. Prefer a "verify" script for consistent local and CI verification.',
+		},
+		{
+			manager: 'npm@12',
+			scripts: {test: 'npm test'},
+			verify: undefined,
+			source: undefined,
+			warning: 'No "verify" or "ci" script found. Add a "verify" script or configure verification to enable automatic updates.',
+		},
+	];
+	for (const item of cases) {
+		const root = await temporary(context);
+		await writeFile(join(root, 'package.json'), JSON.stringify({packageManager: item.manager, scripts: item.scripts}));
+		const {projects} = await discover(root, configSchema.parse({}));
+		expect(projects[0]?.scope.verify).toEqual(item.verify);
+		expect(projects[0]?.scope.verifySource).toBe(item.source);
+		expect(projects[0]?.scope.verifyWarning ?? null).toBe(item.warning);
+	}
+	const root = await temporary(context);
+	await writeFile(join(root, 'package.json'), JSON.stringify({packageManager: 'npm@12', scripts: {verify: 'npm test', ci: 'npm test'}}));
+	const {projects} = await discover(root, configSchema.parse({verify: ['node', '-e', '']}));
+	expect(projects[0]?.scope.verify).toEqual(['node', '-e', '']);
+	expect(projects[0]?.scope.verifySource).toBe('configured');
+	expect(projects[0]?.scope.verifyWarning).toBeUndefined();
+});
+
 test.for([
 	{manifest: {packageManager: 'invalid'}, error: 'Invalid packageManager'},
 	{manifest: {packageManager: 'yarn@4'}, error: 'Unsupported or conflicting'},

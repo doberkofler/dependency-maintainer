@@ -2,7 +2,7 @@ import {strict as assert} from 'node:assert';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {request as httpRequest} from 'node:http';
 import {basename, join} from 'node:path';
-import {Script} from 'node:vm';
+import {runInNewContext, Script} from 'node:vm';
 
 import {test, type TestContext} from 'vitest';
 import {z} from 'zod';
@@ -14,7 +14,7 @@ import {type Repository} from '../src/github.js';
 import {renderWebDashboard} from '../src/webDashboard.js';
 import {type RepositoryChanges} from '../src/repositoryChanges.js';
 import {type RepositoryUpdateOptions, type RepositoryUpdateResult} from '../src/repositoryUpdate.js';
-import {isUpdate, type Update} from '../src/scan.js';
+import {isUpdate, type Finding, type Update} from '../src/scan.js';
 import {startDashboardServer, type DashboardServer} from '../src/webServer.js';
 import {resolveWorkingCopy} from '../src/workingCopy.js';
 import {temporary} from './temporary.js';
@@ -102,7 +102,7 @@ type Fixture = {
 	readonly token: string;
 	readonly root: string;
 	reports: Map<string, FleetRepository>;
-	readonly scanCalls: {readonly name: string; readonly config: string[]}[];
+	readonly scanCalls: {readonly name: string; readonly config: string[]; readonly exclude: string[]}[];
 	readonly updateCalls: RepositoryUpdateOptions[];
 	readonly scanOverrides: Map<string, (repository: Repository, options: FleetRun) => Promise<FleetRepository> | FleetRepository>;
 	readonly updateOverrides: Map<string, (options: RepositoryUpdateOptions) => Promise<RepositoryUpdateResult> | RepositoryUpdateResult>;
@@ -198,7 +198,7 @@ async function fixture(
 			}),
 		],
 	]);
-	const scanCalls: {readonly name: string; readonly config: string[]}[] = [];
+	const scanCalls: {readonly name: string; readonly config: string[]; readonly exclude: string[]}[] = [];
 	const updateCalls: RepositoryUpdateOptions[] = [];
 	const scanOverrides: Fixture['scanOverrides'] = new Map();
 	const updateOverrides: Fixture['updateOverrides'] = new Map();
@@ -213,9 +213,11 @@ async function fixture(
 		dependencies: {
 			listRepositories: () => Promise.resolve({owner: 'owner', repositories}),
 			scanRepository: (repo, scanOptions) => {
+				const effective = scanConfigFor(scanOptions.config, repo.name);
 				scanCalls.push({
 					name: repo.name,
-					config: scanConfigFor(scanOptions.config, repo.name).defer.map((rule) => `${rule.package}@${rule.to}`),
+					config: effective.defer.map((rule) => `${rule.package}@${rule.to}`),
+					exclude: [...effective.exclude],
 				});
 				const override = scanOverrides.get(repo.name);
 				if (override) {
@@ -319,6 +321,10 @@ test('live server serves the shell, protects API requests, and reports increment
 	assert.match(html, /id="update-all"/);
 	assert.match(html, /id="repo-status"/);
 	assert.match(html, /id="repo-sort"/);
+	assert.match(html, /id="operation-progress"/);
+	assert.match(html, /id="show-linked"/);
+	assert.match(html, /class="repo-select"/);
+	assert.match(html, /class="project-select"/);
 	assert.match(htmlResponse.headers.get('content-security-policy') ?? '', /default-src 'none'/);
 	assert.equal((await fetch(`${fixtureValue.base}/favicon.ico`)).status, 204);
 	assert.equal((await fetch(`${fixtureValue.base}/not-found`)).status, 404);
@@ -548,6 +554,55 @@ test('refresh queues all repositories, supports cancellation, and retries failed
 	assert.ok((await state(fixtureValue.base, fixtureValue.token)).jobs.length > before);
 });
 
+test('fleet refresh releases completed repositories and reports currently active repositories', async (context) => {
+	const root = await temporary(context);
+	await writeFile(join(root, 'dependency-maintainer.fleet.json'), JSON.stringify({concurrency: 2}));
+	const config = await readFleetConfig(root, undefined);
+	const gate = deferred<FleetRepository>();
+	const betaStarted = deferred<void>();
+	const server = await startDashboardServer({
+		root,
+		config,
+		configPath: join(root, 'dependency-maintainer.fleet.json'),
+		token: 'github-token',
+		apiUrl: 'https://api.github.example',
+		dependencies: {
+			listRepositories: () => Promise.resolve({owner: 'owner', repositories: [repository('alpha'), repository('beta')]}),
+			scanRepository: (repo) => {
+				if (repo.name === 'alpha') {
+					return Promise.resolve(report('alpha'));
+				}
+				betaStarted.resolve();
+				return gate.promise;
+			},
+			ensureWorkingCopy: () => Promise.reject(new Error('Unused.')),
+			updateRepository: () => Promise.reject(new Error('Unused.')),
+			changes: () => Promise.reject(new Error('Unused.')),
+		},
+	});
+	context.onTestFinished(async () => {
+		await server.close();
+	});
+	await betaStarted.promise;
+	let snapshot = server.service.snapshot();
+	for (let attempt = 0; attempt < 50 && (snapshot.jobs[0]?.progress.completed ?? 0) < 1; attempt++) {
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		snapshot = server.service.snapshot();
+	}
+	const alpha = snapshot.repositories.find(({name}) => name === 'alpha');
+	const beta = snapshot.repositories.find(({name}) => name === 'beta');
+	assert.equal(alpha?.report?.status, 'clean');
+	assert.equal(alpha?.busy, false);
+	assert.equal(beta?.busy, true);
+	assert.deepEqual(snapshot.jobs[0]?.progress, {completed: 1, total: 2, current: 'beta', active: ['beta']});
+	gate.resolve(report('beta'));
+	await server.whenIdle();
+	snapshot = server.service.snapshot();
+	assert.ok(snapshot.repositories.every((repo) => !repo.busy));
+	assert.equal(snapshot.jobs[0]?.status, 'succeeded');
+	assert.equal(snapshot.jobs[0]?.progress.completed, 2);
+});
+
 test('update validates selections against current state and reports per-repository results', async (context) => {
 	const fixtureValue = await fixture(context);
 	await fixtureValue.server.whenIdle();
@@ -721,6 +776,40 @@ test('persists and removes defer rules and exposes local change inspection', asy
 	};
 	assert.equal(storedAfter.repositories.scanOverrides['alpha'], undefined);
 
+	const invalidExclude = await http(fixtureValue.base, '/api/exclude', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {repository: 'alpha', path: '../outside'},
+	});
+	assert.equal(invalidExclude.status, 400);
+	assert.match(String((invalidExclude.data as {error: string}).error), /Invalid exclusion path/);
+	const rootExclude = await http(fixtureValue.base, '/api/exclude', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {repository: 'alpha', path: '.'},
+	});
+	assert.equal(rootExclude.status, 400);
+	const skippedExclude = await http(fixtureValue.base, '/api/exclude', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {repository: 'skip', path: 'fixtures'},
+	});
+	assert.equal(skippedExclude.status, 409);
+	const excluded = await http(fixtureValue.base, '/api/exclude', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {repository: 'alpha', path: 'test/fixtures/'},
+	});
+	assert.equal(excluded.status, 202);
+	await fixtureValue.server.whenIdle();
+	current = await state(fixtureValue.base, fixtureValue.token);
+	assert.deepEqual(current.repositories.find(({name}) => name === 'alpha')?.excludeRules, ['test/fixtures']);
+	assert.ok(fixtureValue.scanCalls.at(-1)?.exclude.includes('test/fixtures'));
+	const storedExclude = JSON.parse(await readFile(join(fixtureValue.root, 'dependency-maintainer.fleet.json'), 'utf8')) as {
+		repositories: {scanOverrides: Record<string, {exclude: string[]}>};
+	};
+	assert.deepEqual(storedExclude.repositories.scanOverrides['alpha']?.exclude, ['test/fixtures']);
+
 	const invalidIndex = await http(fixtureValue.base, '/api/defer', {
 		method: 'DELETE',
 		token: fixtureValue.token,
@@ -812,4 +901,146 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	assert.match(html, /data-action="copy-repo-cli"/);
 	const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
 	assert.doesNotThrow(() => new Script(script));
+
+	const elements = new Map<string, Record<string, unknown>>();
+	const element = (): Record<string, unknown> => ({
+		content: '',
+		checked: false,
+		hidden: false,
+		innerHTML: '',
+		textContent: '',
+		className: '',
+		value: '',
+		disabled: false,
+		addEventListener() {},
+		querySelectorAll() {
+			return [];
+		},
+	});
+	const document = {
+		querySelector(selector: string) {
+			const existing = elements.get(selector);
+			if (existing) {
+				return existing;
+			}
+			const created = element();
+			elements.set(selector, created);
+			return created;
+		},
+		querySelectorAll() {
+			return [];
+		},
+		addEventListener() {},
+	};
+	const instrumented = script.replace(
+		'void start();',
+		'globalThis.dashboardTest = { ' +
+			'renderRepository: function(repo) { state = {repositories: [repo]}; return renderRepository(repo); }, ' +
+			'setShowLinked: function(value) { showLinkedInput.checked = value; }, ' +
+			'renderProgress: function(job) { state = {repositories: [], jobs: [job]}; renderOperationProgress(); return operationProgressEl.innerHTML; } ' +
+			'};',
+	);
+	const context = {
+		document,
+		window: {scrollY: 0, scrollTo() {}},
+		setInterval() {
+			return 0;
+		},
+	};
+	runInNewContext(instrumented, context);
+	const dashboardTest = (
+		context as {
+			dashboardTest?: {
+				renderRepository: (repo: unknown) => string;
+				setShowLinked: (value: boolean) => void;
+				renderProgress: (job: unknown) => string;
+			};
+		}
+	).dashboardTest;
+	assert(dashboardTest);
+	const linked: Finding = {
+		id: '.:dependencies:internal',
+		project: '.',
+		section: 'dependencies',
+		package: 'internal-package',
+		declared: 'workspace:*',
+		status: 'linked',
+		reason: 'Local package link; not compared against the registry.',
+	};
+	const manual: Finding = {...update('manual-package'), status: 'manual', reason: 'No "verify" or "ci" script found.'};
+	const dashboardRepo = {
+		name: 'sample',
+		url: '',
+		localPath: '/work/sample',
+		localKind: 'discovered',
+		localReady: true,
+		private: false,
+		archived: false,
+		fork: false,
+		writable: true,
+		busy: false,
+		scannedAt: null,
+		deferRules: [],
+		excludeRules: ['test/fixtures'],
+		report: report('sample', [update('ready-package')], {
+			status: 'error',
+			projects: [
+				{
+					path: '.',
+					manager: 'pnpm',
+					workspace: '.',
+					lockfile: 'pnpm-lock.yaml',
+					verify: ['pnpm', 'run', 'ci'],
+					verifySource: 'ci',
+					verifyWarning: 'No "verify" script found; using the "ci" script.',
+				},
+			],
+			findings: [update('ready-package'), linked, manual],
+			problems: [
+				{project: 'test/fixtures/one', message: 'No npm or pnpm manager evidence.'},
+				{project: 'test/fixtures/two', message: 'No npm or pnpm manager evidence.'},
+				{project: '.', message: 'ready-package: No matching locked version.'},
+			],
+		}),
+	};
+	const hiddenLinkedHtml = dashboardTest.renderRepository(dashboardRepo);
+	assert.doesNotMatch(hiddenLinkedHtml, /internal-package/);
+	assert.match(hiddenLinkedHtml, /1 linked hidden/);
+	assert.match(hiddenLinkedHtml, /class="repo-select"/);
+	assert.match(hiddenLinkedHtml, /class="project-select"/);
+	assert.match(hiddenLinkedHtml, /Scan problems \(3\)/);
+	assert.match(hiddenLinkedHtml, /No npm or pnpm manager evidence\..*2 locations/);
+	assert.match(hiddenLinkedHtml, /Exclude path…/);
+	assert.match(hiddenLinkedHtml, /fallback auto-detected from ci script/);
+	assert.match(hiddenLinkedHtml, /Configured exclusions: <code>test\/fixtures<\/code>/);
+	assert.match(hiddenLinkedHtml, /3 scan problems must be resolved before automatic updates/);
+	dashboardTest.setShowLinked(true);
+	const shownLinkedHtml = dashboardTest.renderRepository(dashboardRepo);
+	assert.match(shownLinkedHtml, /internal-package/);
+	const readyHtml = dashboardTest.renderRepository({
+		...dashboardRepo,
+		report: {...dashboardRepo.report, status: 'updates', problems: []},
+	});
+	assert.match(readyHtml, /Update project/);
+	assert.match(readyHtml, /1 compatible update ready to apply/);
+	assert.doesNotMatch(readyHtml, /Scan problems/);
+	const progressHtml = dashboardTest.renderProgress({
+		id: 'job-1',
+		kind: 'refresh',
+		label: 'Initial refresh',
+		status: 'running',
+		repositoryNames: ['alpha', 'beta'],
+		findingIds: [],
+		createdAt: '2026-12-30T08:00:00.000Z',
+		startedAt: '2026-12-30T08:00:00.000Z',
+		finishedAt: null,
+		progress: {completed: 1, total: 2, current: 'beta', active: ['beta']},
+		message: 'Refreshing beta...',
+		logs: [],
+		result: null,
+	});
+	assert.match(progressHtml, /Initial refresh/);
+	assert.match(progressHtml, /1 \/ 2 repositories · 50%/);
+	assert.match(progressHtml, /Currently scanning: beta/);
+	assert.match(progressHtml, /data-action="cancel-job"/);
 });

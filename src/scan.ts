@@ -40,6 +40,8 @@ export type Report = {
 		readonly workspace: string;
 		readonly lockfile: string | null;
 		readonly verify: readonly string[] | null;
+		readonly verifySource?: Scope['verifySource'];
+		readonly verifyWarning?: string | null;
 	}[];
 	readonly findings: readonly Finding[];
 	readonly problems: readonly Problem[];
@@ -772,6 +774,8 @@ export async function scan(
 			workspace: scope.path,
 			lockfile: scope.lockfile,
 			verify: scope.verify === undefined ? null : [...scope.verify],
+			...(scope.verifySource === undefined ? {} : {verifySource: scope.verifySource}),
+			...(scope.verifyWarning === undefined ? {} : {verifyWarning: scope.verifyWarning}),
 		})),
 		findings,
 		problems,

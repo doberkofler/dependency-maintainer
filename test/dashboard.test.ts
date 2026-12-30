@@ -200,7 +200,17 @@ test('renderFleetDashboard summarises dependency states and renders interactive 
 				checks: 'success',
 				latestRelease: {tag: 'v1.2.3', url: 'https://github.example/release', publishedAt: '2026-02-15T00:00:00Z'},
 				totals: {projects: 1, outdated: 4, eligible: 1, review: 1, deferred: 1, linked: 0, unsupported: 1, problems: 0},
-				projects: [{path: '.', manager: 'npm', workspace: '.', lockfile: 'package-lock.json', verify: ['npm', 'run', 'verify']}],
+				projects: [
+					{
+						path: '.',
+						manager: 'npm',
+						workspace: '.',
+						lockfile: 'package-lock.json',
+						verify: ['npm', 'run', 'verify'],
+						verifySource: 'ci',
+						verifyWarning: 'No "verify" script found; using the "ci" script.',
+					},
+				],
 				findings: [
 					finding({id: '.:devDependencies:alpha', package: 'alpha', status: 'update', target: '1.1.0'}),
 					finding({id: '.:devDependencies:<script>', package: '<script>alert(1)</script>', status: 'manual', target: '2.0.0'}),
@@ -234,6 +244,8 @@ test('renderFleetDashboard summarises dependency states and renders interactive 
 	assert.match(html, /id="repo-sample-repo" class="repository" data-attention="true"/);
 	assert.match(html, /id="repo-broken-repo" class="repository" data-attention="true"/);
 	assert.match(html, /Local path: <code>\/work\/sample-repo<\/code>/);
+	assert.match(html, /Verification: npm run verify/);
+	assert.match(html, /No &quot;verify&quot; script found; using the &quot;ci&quot; script\./);
 	assert.match(html, /class="repository-select"/);
 	assert.doesNotMatch(html, /class="project-select"/);
 	assert.match(html, /data-copy-repository="sample-repo" data-copy-kind="ai"/);
@@ -266,7 +278,7 @@ test('renderFleetDashboard summarises dependency states and renders interactive 
 	) as DashboardSelection;
 	assert.equal(first.localPath, '/work/sample-repo');
 	assert.equal(first.lockfile, 'package-lock.json');
-	assert.deepEqual(first.verification, ["- 'npm' 'run' 'verify'"]);
+	assert.deepEqual(first.verification, ["- 'npm' 'run' 'verify'", '- Warning: No "verify" script found; using the "ci" script.']);
 	assert.equal(first.cliEligible, true);
 });
 

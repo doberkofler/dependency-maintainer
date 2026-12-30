@@ -186,7 +186,12 @@ test('fleet serve scans a mapped local checkout, updates, refreshes, persists de
 	const repoRoot = await temporary(context);
 	const cacheRoot = await temporary(context);
 	await writeFile(join(repoRoot, '.npmrc'), `registry=${registry.url}\ncache=${join(cacheRoot, 'cache')}\n`);
-	const manifestText = `${JSON.stringify({private: true, packageManager: 'npm@12.2.3', dependencies: {[packageName]: '^1.0.0'}})}\n`;
+	const manifestText = `${JSON.stringify({
+		private: true,
+		packageManager: 'npm@12.2.3',
+		scripts: {verify: 'node -e ""'},
+		dependencies: {[packageName]: '^1.0.0'},
+	})}\n`;
 	await writeFile(join(repoRoot, 'package.json'), manifestText);
 	await exec('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], {
 		cwd: repoRoot,
@@ -204,7 +209,6 @@ test('fleet serve scans a mapped local checkout, updates, refreshes, persists de
 			owner: 'serve-owner',
 			concurrency: 1,
 			localPaths: {[packageName]: repoRoot},
-			scan: {verify: ['node', '-e', '']},
 		}),
 	);
 	const api = await githubServer(context, packageName);

@@ -71,12 +71,16 @@ node dist/cli.js fleet serve --root ../fleet-config --port 8080 --owner doberkof
 The server binds only to `127.0.0.1`, prints its URL, and starts scanning every selected repository immediately. Results arrive incrementally while the page is open through server-sent events. The dashboard supports:
 
 - Refreshing all repositories or one repository.
-- Updating all eligible dependencies, one repository, a project selection, or an individual dependency.
-- Selecting updates across repositories or selecting only CLI-compatible updates, copying a consolidated prompt or commands, and copying repository-scoped prompts or commands from each repository toolbar.
-- Confirmation and preview of targets before updates start, live progress, cancellation, operation history, logs, and retrying failed or cancelled operations.
+- Updating all eligible dependencies, one repository, a project, a project selection, or an individual dependency.
+- Selecting updates at fleet, repository, and project level, including manual-review items for AI prompts, selecting only CLI-compatible updates, and copying consolidated or repository-scoped prompts and commands.
+- A persistent top progress panel showing completed repositories, active scans, elapsed time, and cancellation. Completed repositories become available immediately during a fleet refresh.
+- Clear disabled-update reasons, including missing verification, in-progress operations, read-only checkouts, scan problems, and review-only findings.
+- Confirmation with targets and the verification command before updates start, live progress, operation history, logs, and retrying failed or cancelled operations.
 - Viewing uncommitted manifest and lockfile changes relative to `HEAD` for an existing working copy.
-- Persisting defer rules in `dependency-maintainer.fleet.json` and removing repository-specific rules.
-- Filtering by repository status and text, and sorting by attention, name, update count, recent scan, or problem count.
+- Persisting repository-specific defer rules and directory exclusions in `dependency-maintainer.fleet.json`. Scan problems are grouped by cause and can be excluded directly from the dashboard.
+- Verification discovery: `verify` is preferred, `ci` is used as a warned fallback, and missing verification is shown explicitly.
+- Hiding linked local dependencies by default, with a toggle to display them; workspace packages are still scanned as projects in their own right.
+- Filtering by repository status and text, and sorting by attention (name order while scans are active), name, update count, recent scan, or problem count.
 
 Working copies are resolved in this order: an explicit `localPaths` entry, a sibling directory whose Git remote matches the repository, or a managed checkout under `.dependency-maintainer/workspaces/<owner>/<repository>`. Existing local working copies are used without pulling, resetting, or discarding local changes. A missing managed checkout is created on demand when an update starts; existing managed checkouts are reused and never cleaned automatically. Configured checkouts that are missing are reported and disabled. Refreshing a repository scans its current working directory again after a managed copy exists, or the scan cache before then. The dashboard shows whether a working copy was configured, discovered, or managed.
 
@@ -115,7 +119,7 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 ```
 
 - `exclude` matches relative directory globs; a matching directory and its descendants are skipped during discovery.
-- `verify` gives the default command as an argument array. `verifyByProject` overrides it by **lockfile owner**, so a workspace test runs once from the workspace root even when updating a single member.
+- `verify` gives the default command as an argument array. `verifyByProject` overrides it by **lockfile owner**, so a workspace test runs once from the workspace root even when updating a single member. When neither is configured, the lockfile owner’s `scripts.verify` is detected automatically; otherwise `scripts.ci` is used with a warning recommending a `verify` script. Missing both leaves automatic updates in review.
 - A `defer` rule matches a package and target SemVer range; add `project` to restrict it to a relative manifest directory. An eligible lower target can still be selected. `--defer` adds the same rule for a single run, with the reason `Postponed by --defer.`
 - A repository whose only findings are deferred is reported as `Postponed`, stays visible in the digest details, and is left out of **Needs attention**.
 - A `workspace:`, `file:`, `link:`, or `portal:` declaration is reported as `linked`, since it points at a local package rather than a registry release. Links never require review.
@@ -160,8 +164,8 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 - `repositories.include` and `exclude` match repository names. Forks, archived, and disabled repositories are listed but skipped unless enabled here.
 - `repositories.scanOverrides` maps a repository name to scan settings that apply only to that repository. `exclude` and `defer` entries append to `scan`; `verify` and `verifyByProject` replace it. Use it to ignore fixture trees that the repository itself does not treat as projects.
 - `checkout` holds shallow clones. Every run fetches the default branch and discards untracked files, so the directory must be dedicated to this tool. Keep it out of version control, for example by adding `.dependency-maintainer/` to `.gitignore`.
-- `localPaths` optionally maps repository names to local working copies, resolved relative to the scan root. Explicit mappings take precedence over automatic sibling discovery. The static dashboard includes the resolved path in AI prompts and uses it as `--root` for copied update commands. `fleet serve` scans and updates the resolved working copies, creating a managed copy under `.dependency-maintainer/workspaces/<owner>/<repository>` only when an update needs one. Configure verification in the local repository or in `scan.verify` so those selected updates can be applied.
-- `scan` configures reporting and verification. `fleet check` never applies updates; only `fleet serve` applies verified updates to mapped local checkouts. Verification is not required to mark an upgrade as eligible in reports.
+- `localPaths` optionally maps repository names to local working copies, resolved relative to the scan root. Explicit mappings take precedence over automatic sibling discovery. The static dashboard includes the resolved path in AI prompts and uses it as `--root` for copied update commands. `fleet serve` scans and updates the resolved working copies, creating a managed copy under `.dependency-maintainer/workspaces/<owner>/<repository>` only when an update needs one. Configure verification explicitly or provide a `verify` or `ci` package script so those selected updates can be applied.
+- `scan` configures reporting and verification. `fleet check` never applies updates; only `fleet serve` applies verified updates to mapped local checkouts. Reports mark upgrades as eligible without requiring verification, while local application requires an explicit or detected verification command.
 - `mail.from` falls back to `SMTP_FROM`. Only recipients configured here receive the digest.
 
 ### Fleet authentication and mail
@@ -235,7 +239,7 @@ jobs:
 - Peer ranges declared as project dependencies, catalogs, local packages, aliases, and other non-SemVer declarations are listed as unsupported. Local links using `workspace:`, `file:`, `link:`, or `portal:` are listed as `linked` and do not require review. Docker images and pinned downloads are outside this release.
 - Updates are checked against the `peerDependencies` of other direct dependencies in the same project or an unambiguous workspace version. An update that would violate a peer range is reported as `blocked` with the blocking package and range. When both packages can move together, the finding suggests the coordinated target; when a lower release satisfies all peer ranges, that release is selected instead. Direct-dependency peer checks do not resolve the full transitive dependency graph.
 - Updates choose an exact stable release on the same compatibility line and can refresh a lockfile without changing a compatible range. Major upgrades, potentially breaking `0.x` upgrades, and unsupported range rewrites are left for review. Registry candidates can still fail package-manager policies during staging.
-- `--apply` requires a complete scan. It stages the checkout, resolves the exact targets, performs frozen installs with dependency lifecycle scripts disabled, and runs configured verification. Workspaces sharing a lockfile are installed as a group. Use apply on repositories and verification commands you trust.
+- `--apply` requires a complete scan. It stages the checkout, resolves the exact targets, performs frozen installs with dependency lifecycle scripts disabled, and runs configured or automatically detected verification. Workspaces sharing a lockfile are installed as a group. Use apply on repositories and verification commands you trust.
 - The temporary copy excludes symlinks, hidden directories, and generated directories such as `node_modules`. Verification that needs those inputs must recreate them or use a manual update workflow.
 - Only verified manifests and lockfiles are promoted. The tool checks for concurrent edits to tracked inputs and uses atomic replacement per file. If promotion fails, it attempts rollback; if an original cannot be restored, it reports the backup directory and retains the update lock for recovery. Refresh installed packages in your checkout after applying.
 

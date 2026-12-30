@@ -41,6 +41,7 @@ const deferBody = z.strictObject({
 	reason: z.string(),
 });
 const removeDeferBody = z.strictObject({repository: z.string().min(1), index: z.number().int().nonnegative()});
+const excludeBody = z.strictObject({repository: z.string().min(1), path: z.string().min(1)});
 
 class HttpError extends Error {
 	readonly status: number;
@@ -248,6 +249,12 @@ export async function startDashboardServer(options: DashboardServerOptions): Pro
 		if (method === 'DELETE' && path === '/api/defer') {
 			const body = parseSchema(removeDeferBody, await readJson(request));
 			const job = await service.removeDefer(body.repository, body.index);
+			sendJson(response, 202, {job});
+			return;
+		}
+		if (method === 'POST' && path === '/api/exclude') {
+			const body = parseSchema(excludeBody, await readJson(request));
+			const job = await service.exclude(body.repository, body.path);
 			sendJson(response, 202, {job});
 			return;
 		}

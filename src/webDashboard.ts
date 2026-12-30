@@ -39,6 +39,25 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .notice.ok { color: var(--good); }
 .connection { margin: 0 0 8px; color: var(--muted); font-size: .78rem; }
 .connection.offline { color: var(--warn); }
+.operation-progress { grid-column: 1 / -1; padding-top: 8px; border-top: 1px solid var(--line); }
+.operation-row { margin: 6px 0 10px; }
+.operation-row:last-child { margin-bottom: 0; }
+.operation-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .86rem; }
+.operation-row progress { width: 100%; height: 10px; margin: 6px 0 2px; accent-color: var(--accent); }
+.operation-row p { margin: 2px 0 0; color: var(--muted); font-size: .8rem; }
+.repo-blockers { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 6px; color: var(--warn); font-size: .82rem; }
+.repo-blockers strong { display: block; margin-bottom: 2px; }
+.repo-blockers ul { margin: 4px 0 0; padding-left: 20px; }
+.repo-ready { margin: 10px 0; color: var(--good); font-size: .82rem; }
+.select-label { display: inline-flex; align-items: center; gap: 5px; font-size: .82rem; cursor: pointer; }
+.project-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.verification { margin-top: 3px; color: var(--muted); font-size: .78rem; }
+.verification.warn { color: var(--warn); }
+.row-blocker { margin: 4px 0 0; color: var(--warn); font-size: .76rem; }
+.problems details { margin: 6px 0; color: var(--ink); }
+.problem-group summary { cursor: pointer; color: var(--bad); }
+.problem-group li { margin: 4px 0; }
+.exclude-rules { margin-top: 8px; color: var(--muted); font-size: .8rem; }
 .repository { margin: 10px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .repository > details > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; list-style: none; cursor: pointer; padding: 12px 14px; }
 .repository > details > summary::-webkit-details-marker { display: none; }
@@ -120,6 +139,8 @@ const clientScript = `<script>
 	const jobsEl = document.querySelector('#jobs');
 	const noticeEl = document.querySelector('#notice');
 	const connectionEl = document.querySelector('#connection');
+	const operationProgressEl = document.querySelector('#operation-progress');
+	const showLinkedInput = document.querySelector('#show-linked');
 	const modal = document.querySelector('#modal');
 	const modalTitle = document.querySelector('#modal-title');
 	const modalBody = document.querySelector('#modal-body');
@@ -191,15 +212,37 @@ const clientScript = `<script>
 		return JSON.stringify([repository, id, target || null]);
 	}
 
+	function isSelectableFinding(finding) {
+		return finding.status === 'update' || finding.status === 'manual' || finding.status === 'blocked';
+	}
+
+	function selectableFindings(repo, projectPath) {
+		if (!repo || !repo.report) {
+			return [];
+		}
+		return repo.report.findings.filter((finding) => isSelectableFinding(finding) && (projectPath === undefined || finding.project === projectPath));
+	}
+
 	function selectionFor(repo, finding) {
 		return {repository: repo.name, id: finding.id, target: finding.target || null, status: finding.status, package: finding.package};
+	}
+
+	function setFindingsSelection(repo, findings, checked) {
+		for (const finding of findings) {
+			const key = selectionKey(repo.name, finding.id, finding.target || null);
+			if (checked) {
+				selected.set(key, selectionFor(repo, finding));
+			} else {
+				selected.delete(key);
+			}
+		}
 	}
 
 	function selectedList() {
 		return [...selected.values()];
 	}
 
-	function updateSelections(repo) {
+	function updateSelections(repo, projectPath) {
 		if (!state) {
 			return [];
 		}
@@ -208,7 +251,7 @@ const clientScript = `<script>
 			.filter((item) => item.writable && !item.busy && item.report && item.report.problems.length === 0)
 			.flatMap((item) =>
 				(item.report ? item.report.findings : [])
-					.filter((finding) => finding.status === 'update' && finding.target)
+					.filter((finding) => finding.status === 'update' && finding.target && (projectPath === undefined || finding.project === projectPath))
 					.map((finding) => ({repository: item.name, id: finding.id, target: finding.target})),
 			);
 	}
@@ -239,6 +282,9 @@ const clientScript = `<script>
 		const verification = project && project.verify && project.verify.length
 			? ['- ' + project.verify.map(quote).join(' ')]
 			: ['- Run the project’s configured checks. Local dependency-maintainer updates require a verification command in dependency-maintainer.config.json.'];
+		if (project && project.verifyWarning) {
+			verification.push('- Warning: ' + project.verifyWarning);
+		}
 		const versions = ['declared ' + finding.declared, 'locked ' + (finding.current || 'unknown'), 'latest ' + (finding.latest || 'unknown')];
 		if (finding.target) {
 			versions.push('target ' + finding.target);
@@ -284,10 +330,136 @@ const clientScript = `<script>
 		return Boolean(report && (report.status === 'error' || report.status === 'updates' || report.status === 'review' || report.checks === 'failure'));
 	}
 
+	function activityLabel(repo) {
+		if (!repo || !repo.busy) {
+			return '';
+		}
+		for (const job of activeJobs()) {
+			const active = job.progress.active || [];
+			if (active.includes(repo.name)) {
+				return job.kind === 'update' ? 'Updating…' : 'Scanning…';
+			}
+		}
+		for (const job of activeJobs()) {
+			if (job.status === 'running' && job.kind === 'refresh' && job.progress.active && job.progress.active.length > 0) {
+				continue;
+			}
+			if (job.repositoryNames.includes(repo.name)) {
+				return job.kind === 'update' ? 'Queued update' : 'Queued';
+			}
+		}
+		return 'Busy';
+	}
+
+	function verificationHtml(project) {
+		if (!project) {
+			return '';
+		}
+		const command = project.verify && project.verify.length ? project.verify.join(' ') : '';
+		const source = project.verifySource === 'verify'
+			? 'auto-detected from verify script'
+			: project.verifySource === 'ci'
+				? 'fallback auto-detected from ci script'
+				: project.verifySource === 'configured'
+					? 'configured explicitly'
+					: '';
+		const summary = command
+			? 'Verification: <code>' + esc(command) + '</code>' + (source ? ' · ' + esc(source) : '')
+			: 'Verification: not configured';
+		const warning = project.verifyWarning
+			? ' · ' + esc(project.verifyWarning)
+			: command
+				? ''
+				: ' · Add a "verify" script or configure verification to enable automatic updates.';
+		return '<div class="verification' + ((project.verifyWarning || !command) ? ' warn' : '') + '">' + summary + warning + '</div>';
+	}
+
+	function updateBlockers(repo) {
+		const blockers = [];
+		const report = repo.report;
+		const activity = activityLabel(repo);
+		if (activity) {
+			blockers.push('Operation in progress: ' + activity);
+		}
+		if (!report) {
+			if (!activity) {
+				blockers.push('Waiting for the repository scan.');
+			}
+			return blockers;
+		}
+		if (report.status === 'skipped') {
+			blockers.push('Skipped by the fleet configuration.');
+			return blockers;
+		}
+		if (!repo.writable) {
+			blockers.push('Read-only: no writable local working copy.');
+			return blockers;
+		}
+		if (report.problems.length > 0) {
+			const count = report.problems.length;
+			blockers.push(count + ' scan problem' + (count === 1 ? '' : 's') + ' must be resolved before automatic updates. Exclude fixture or template directories to keep discovery focused.');
+		}
+		const ready = report.findings.filter((finding) => finding.status === 'update').length;
+		if (blockers.length === 0 && ready === 0) {
+			const review = report.findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked').length;
+			blockers.push(
+				review > 0
+					? 'No automatic updates are ready: ' + review + ' dependenc' + (review === 1 ? 'y requires' : 'ies require') + ' review.'
+					: 'No compatible automatic updates are available.',
+			);
+		}
+		return blockers;
+	}
+
+	function problemCause(message) {
+		const firstLine = (message || '').split('\\n')[0] || '';
+		return firstLine.replace(/^(?:@[a-z\\d][\\w.-]*\\/)?[a-z\\d][\\w.-]*: /i, '') || firstLine;
+	}
+
+	function problemPrefix(message) {
+		const firstLine = (message || '').split('\\n')[0] || '';
+		const match = /^((?:@[a-z\\d][\\w.-]*\\/)?[a-z\\d][\\w.-]*): /i.exec(firstLine);
+		return match ? match[1] : '';
+	}
+
+	function renderProblems(report, repo) {
+		if (!report.problems.length) {
+			return '';
+		}
+		const groups = new Map();
+		for (const problem of report.problems) {
+			const cause = problemCause(problem.message);
+			const entries = groups.get(cause) || [];
+			entries.push(problem);
+			groups.set(cause, entries);
+		}
+		const sections = [...groups].map(([cause, problems]) => {
+			const items = problems.map((problem) => {
+				const prefix = problemPrefix(problem.message);
+				const subject = prefix
+					? '<code>' + esc(prefix) + '</code> in <code>' + esc(problem.project) + '</code>'
+					: '<code>' + esc(problem.project) + '</code>';
+				const exclude = problem.project !== '.'
+					? ' <button type="button" data-action="exclude" data-repository="' + esc(repo.name) + '" data-path="' + esc(problem.project) + '">Exclude path…</button>'
+					: '';
+				return '<li>' + subject + exclude + '</li>';
+			}).join('');
+			return '<details class="problem-group"' + (problems.length <= 8 ? ' open' : '') + '><summary><strong>' + esc(cause) + '</strong> · ' + problems.length + ' location' + (problems.length === 1 ? '' : 's') + '</summary><ul>' + items + '</ul></details>';
+		}).join('');
+		return '<section class="problems"><h4>Scan problems (' + report.problems.length + ')</h4><p class="muted">Scan problems block automatic updates for this repository. Fix the problem or exclude unrelated fixture and template directories.</p>' + sections + '</section>';
+	}
+
+	function renderExcludeRules(repo) {
+		if (!repo.excludeRules || repo.excludeRules.length === 0) {
+			return '';
+		}
+		return '<div class="exclude-rules">Configured exclusions: ' + repo.excludeRules.map((rule) => '<code>' + esc(rule) + '</code>').join(' ') + '</div>';
+	}
+
 	function counts(repo) {
 		const report = repo.report;
 		if (!report) {
-			return repo.busy ? 'Scanning…' : 'Not scanned yet';
+			return activityLabel(repo) || 'Not scanned yet';
 		}
 		const review = report.findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked').length;
 		const deferred = report.findings.filter((finding) => finding.status === 'deferred').length;
@@ -313,7 +485,10 @@ const clientScript = `<script>
 		}
 		const query = (searchInput.value || '').trim().toLowerCase();
 		const filter = statusFilter.value;
-		const sort = sortSelect.value;
+		let sort = sortSelect.value;
+		if (sort === 'attention' && activeJobs().length > 0) {
+			sort = 'name';
+		}
 		const visible = state.repositories.filter((repo) => {
 			const report = repo.report;
 			const status = report ? report.status : 'pending';
@@ -361,7 +536,7 @@ const clientScript = `<script>
 
 	function renderFinding(repo, finding) {
 		const report = repo.report;
-		const selectable = (finding.status === 'update' || finding.status === 'manual');
+		const selectable = isSelectableFinding(finding);
 		const key = selectionKey(repo.name, finding.id, finding.target || null);
 		const checked = selected.has(key) ? ' checked' : '';
 		const selector = selectable
@@ -388,7 +563,12 @@ const clientScript = `<script>
 		const detailHtml = '<details class="technical"><summary>Details</summary><dl>' + details.map((row) => '<dt>' + esc(row[0]) + '</dt><dd><code>' + esc(row[1]) + '</code></dd>').join('') + '</dl></details>';
 		const actions = [];
 		const canUpdate = finding.status === 'update' && repo.writable && !repo.busy && report.problems.length === 0 && finding.target;
-		if (canUpdate) {
+		let rowBlocker = '';
+		if (finding.status === 'update' && !canUpdate) {
+			const blockers = updateBlockers(repo);
+			rowBlocker = blockers[0] || 'Automatic update is not available.';
+			actions.push('<button type="button" disabled title="' + esc(rowBlocker) + '">Update</button>');
+		} else if (canUpdate) {
 			actions.push('<button type="button" class="primary" data-action="update-one" data-repository="' + esc(repo.name) + '" data-id="' + esc(finding.id) + '" data-target="' + esc(finding.target) + '">Update</button>');
 		}
 		const canPostpone = report.status !== 'skipped' && !repo.busy && finding.status !== 'linked' && finding.status !== 'unsupported';
@@ -401,6 +581,7 @@ const clientScript = `<script>
 			+ '<th scope="row" class="package-cell">' + esc(finding.package) + '<small>' + esc(sectionLabels[finding.section] || finding.section) + '</small></th>'
 			+ '<td class="versions-cell">' + versions + '</td>'
 			+ '<td class="action-cell"><span class="action action-' + esc(finding.status) + '">' + esc(action) + '</span><p class="reason">' + esc(finding.reason) + '</p>'
+			+ (rowBlocker ? '<p class="row-blocker">' + esc(rowBlocker) + '</p>' : '')
 			+ (actions.length ? '<div class="row-actions">' + actions.join('') + '</div>' : '')
 			+ detailHtml + '</td></tr>';
 	}
@@ -410,6 +591,7 @@ const clientScript = `<script>
 		if (!report) {
 			return '';
 		}
+		const showLinked = showLinkedInput.checked;
 		const groups = new Map();
 		for (const project of report.projects) {
 			groups.set(project.path, []);
@@ -422,16 +604,33 @@ const clientScript = `<script>
 		if (groups.size === 0) {
 			return '<p class="muted">No supported projects or outdated dependencies.</p>';
 		}
-		return [...groups].map(([path, findings]) => {
+		return [...groups].map(([path, allFindings]) => {
+			const hiddenLinked = showLinked ? 0 : allFindings.filter((finding) => finding.status === 'linked').length;
+			const findings = showLinked ? allFindings : allFindings.filter((finding) => finding.status !== 'linked');
+			if (allFindings.length > 0 && findings.length === 0) {
+				return '';
+			}
 			const project = report.projects.find((entry) => entry.path === path);
 			const details = [];
 			if (project) {
 				details.push('workspace root ' + project.workspace);
 				details.push(project.lockfile ? (project.workspace === '.' ? project.lockfile : project.workspace + '/' + project.lockfile) : 'no lockfile');
 			}
+			const selectable = findings.filter(isSelectableFinding).length;
+			const projectUpdates = updateSelections(repo, path);
 			const rows = findings.length ? findings.map((finding) => renderFinding(repo, finding)).join('') : '<tr><td colspan="4" class="muted">No outdated dependencies.</td></tr>';
 			const heading = path === '.' ? 'Root project' : path;
-			return '<section class="project"><header class="project-header"><div><h4>' + esc(heading) + '</h4><span class="muted">' + esc((project ? project.manager : 'unknown') + ' · ' + details.join(' · ')) + '</span></div></header>'
+			const tools = [];
+			if (selectable > 0) {
+				tools.push('<label class="select-label"><input type="checkbox" class="project-select" data-repository="' + esc(repo.name) + '" data-project="' + esc(path) + '"> Select project</label>');
+			}
+			if (projectUpdates.length > 0) {
+				tools.push('<button type="button" class="primary" data-action="update-project" data-repository="' + esc(repo.name) + '" data-project="' + esc(path) + '">Update project</button>');
+			}
+			const linkedNote = hiddenLinked > 0 ? '<span class="muted"> · ' + hiddenLinked + ' linked hidden</span>' : '';
+			return '<section class="project" data-project="' + esc(path) + '"><header class="project-header"><div><h4>' + esc(heading) + '</h4><span class="muted">' + esc((project ? project.manager : 'unknown') + ' · ' + details.join(' · ')) + '</span>' + linkedNote + verificationHtml(project) + '</div>'
+				+ (tools.length ? '<div class="project-tools">' + tools.join('') + '</div>' : '')
+				+ '</header>'
 				+ '<div class="table-scroll"><table class="outdated"><thead><tr><th class="select-cell"><span class="visually-hidden">Select</span></th><th>Package</th><th>Versions</th><th>Action</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
 		}).join('');
 	}
@@ -485,10 +684,13 @@ const clientScript = `<script>
 	function renderRepository(repo) {
 		const report = repo.report;
 		const status = report ? report.status : 'pending';
+		const activity = activityLabel(repo);
 		const attention = attentionRepo(repo);
 		const defaultOpen = status !== 'skipped' && (attention || status === 'pending');
 		const isOpen = openRepos.has(repo.name) ? openRepos.get(repo.name) : defaultOpen;
 		const eligible = updateSelections(repo);
+		const blockers = updateBlockers(repo);
+		const selectableCount = selectableFindings(repo).length;
 		const repoPayload = selectedPayloads().filter((item) => item.repository === repo.name);
 		const repoCliBlocked = dashboardCliBlockReason(repoPayload) !== '';
 		const canRefresh = report ? report.status !== 'skipped' : true;
@@ -502,15 +704,18 @@ const clientScript = `<script>
 			...(repo.fork ? ['fork'] : []),
 			...(report && report.checks !== 'none' ? ['CI ' + esc(report.checks)] : []),
 		].filter(Boolean);
-		const problems = report && report.problems.length
-			? '<section class="problems"><h4>Scan problems</h4><ul>' + report.problems.map((problem) => '<li><strong>' + esc(problem.project) + '</strong>: ' + esc(problem.message) + '</li>').join('') + '</ul></section>'
-			: '';
+		const readiness = blockers.length
+			? '<div class="repo-blockers"><strong>' + (eligible.length > 0 ? 'Automatic updates temporarily unavailable' : 'Automatic updates unavailable') + '</strong><ul>' + blockers.map((blocker) => '<li>' + esc(blocker) + '</li>').join('') + '</ul></div>'
+			: eligible.length > 0
+				? '<div class="repo-ready">' + eligible.length + ' compatible update' + (eligible.length === 1 ? '' : 's') + ' ready to apply.</div>'
+				: '';
 		const warnings = report && report.warnings.length
 			? '<details class="technical"><summary>Metadata warnings (' + report.warnings.length + ')</summary><ul>' + report.warnings.map((warning) => '<li>' + esc(warning) + '</li>').join('') + '</ul></details>'
 			: '';
+		const updateTitle = canUpdateRepo ? '' : ' title="' + esc(blockers[0] || 'No eligible automatic updates.') + '"';
 		return '<section id="repo-' + esc(repo.name) + '" class="repository" data-repository="' + esc(repo.name) + '">'
-			+ '<details' + (isOpen ? ' open' : '') + '><summary><span class="repo-heading"><strong>' + esc(repo.name) + '</strong><span class="status status-' + esc(status) + '">' + esc(report ? statusLabels[status] : (repo.busy ? 'Scanning…' : 'Not scanned')) + '</span>'
-			+ (repo.busy ? '<span class="status status-pending">Busy</span>' : '') + '</span>'
+			+ '<details' + (isOpen ? ' open' : '') + '><summary><span class="repo-heading"><strong>' + esc(repo.name) + '</strong><span class="status status-' + esc(status) + '">' + esc(report ? statusLabels[status] : (activity || 'Not scanned')) + '</span>'
+			+ (repo.busy && activity ? '<span class="status status-pending">' + esc(activity) + '</span>' : '') + '</span>'
 			+ '<span class="repo-counts">' + esc(counts(repo)) + '</span>'
 			+ '<span class="repo-meta muted">' + meta.join(' · ') + '</span></summary>'
 			+ '<div class="repo-body">'
@@ -519,15 +724,19 @@ const clientScript = `<script>
 				? '<span class="muted">' + (repo.localReady ? 'Local updates enabled' : 'Working copy will be created on update') + '</span>'
 				: '<span class="muted">Read-only</span>')
 			+ (repo.scannedAt ? '<span class="muted">Scanned ' + esc(formatTime(repo.scannedAt)) + '</span>' : '')
+			+ (selectableCount > 0 ? '<label class="select-label"><input type="checkbox" class="repo-select" data-repository="' + esc(repo.name) + '"> Select repository</label>' : '')
 			+ '</div><div class="repo-toolbar"><button type="button" data-action="refresh" data-repository="' + esc(repo.name) + '"' + (!canRefresh || repo.busy ? ' disabled' : '') + '>Refresh</button>'
-			+ '<button type="button" class="primary" data-action="update-repo" data-repository="' + esc(repo.name) + '"' + (!canUpdateRepo ? ' disabled' : '') + '>Update repository</button>'
+			+ '<button type="button" class="primary" data-action="update-repo" data-repository="' + esc(repo.name) + '"' + (!canUpdateRepo ? ' disabled' : '') + updateTitle + '>Update repository</button>'
 			+ '<button type="button" data-action="changes" data-repository="' + esc(repo.name) + '"' + (!canInspect ? ' disabled' : '') + '>View changes</button>'
 			+ '<button type="button" data-action="copy-repo-ai" data-repository="' + esc(repo.name) + '"' + (repoPayload.length ? '' : ' disabled') + '>Copy AI prompt</button>'
 			+ '<button type="button" data-action="copy-repo-cli" data-repository="' + esc(repo.name) + '"' + (repoPayload.length && !repoCliBlocked ? '' : ' disabled') + '>Copy CLI commands</button>'
 			+ '</div></div>'
+			+ readiness
 			+ renderDeferRules(repo)
+			+ renderExcludeRules(repo)
 			+ renderProjects(repo)
-			+ problems + warnings + renderMetadata(repo)
+			+ (report ? renderProblems(report, repo) : '')
+			+ warnings + renderMetadata(repo)
 			+ '</div></details></section>';
 	}
 
@@ -536,9 +745,44 @@ const clientScript = `<script>
 		if (!visible) {
 			return;
 		}
+		const scrollY = window.scrollY;
 		repositoriesEl.innerHTML = visible.length
 			? visible.map(renderRepository).join('')
 			: '<p class="muted">No repositories match the current filters.</p>';
+		window.scrollTo(0, scrollY);
+	}
+
+	function formatElapsed(milliseconds) {
+		const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
+		const minutes = Math.floor(totalSeconds / 60);
+		const seconds = totalSeconds % 60;
+		return (minutes > 0 ? minutes + 'm ' : '') + seconds + 's';
+	}
+
+	function renderOperationProgress() {
+		const active = activeJobs();
+		if (active.length === 0) {
+			operationProgressEl.hidden = true;
+			operationProgressEl.innerHTML = '';
+			return;
+		}
+		const now = Date.now();
+		operationProgressEl.hidden = false;
+		operationProgressEl.innerHTML = active.map((job) => {
+			const total = Math.max(1, job.progress.total || job.repositoryNames.length || 1);
+			const completed = job.progress.completed || 0;
+			const percent = Math.min(100, Math.round((completed / total) * 100));
+			const activeNames = job.progress.active || [];
+			const started = Date.parse(job.startedAt || job.createdAt) || now;
+			return '<div class="operation-row">'
+				+ '<div class="operation-head"><strong>' + esc(job.label) + '</strong><span class="status status-' + esc(job.status) + '">' + esc(jobStatusLabels[job.status]) + '</span>'
+				+ '<span class="muted">' + completed + ' / ' + total + ' repositories · ' + percent + '%</span>'
+				+ '<span class="muted">Elapsed <span class="elapsed" data-started="' + started + '">' + esc(formatElapsed(now - started)) + '</span></span>'
+				+ '<button type="button" class="danger" data-action="cancel-job" data-job="' + esc(job.id) + '">Cancel</button></div>'
+				+ '<progress max="' + total + '" value="' + Math.min(completed, total) + '" aria-label="' + esc(job.label) + ' progress"></progress>'
+				+ '<p>' + (activeNames.length ? 'Currently scanning: ' + esc(activeNames.join(', ')) : esc(job.message || jobStatusLabels[job.status])) + '</p>'
+				+ '</div>';
+		}).join('');
 	}
 
 	function renderJob(job) {
@@ -561,9 +805,11 @@ const clientScript = `<script>
 		const logs = job.logs.length
 			? '<details class="technical"><summary>Logs (' + job.logs.length + ')</summary><pre>' + esc(job.logs.join('\\n')) + '</pre></details>'
 			: '';
+		const activeNames = job.progress.active || [];
+		const activity = activeNames.length ? activeNames.join(', ') : job.progress.current || '';
 		return '<article class="job"><div class="job-header"><div><strong>' + esc(job.label) + '</strong> <span class="status status-' + esc(job.status) + '">' + esc(jobStatusLabels[job.status]) + '</span></div><div class="job-actions">' + actions.join('') + '</div></div>'
 			+ progress
-			+ '<p class="muted">' + esc(job.message || jobStatusLabels[job.status]) + (job.progress.current && active ? ' · ' + esc(job.progress.current) : '') + ' · ' + esc(formatTime(job.createdAt)) + '</p>'
+			+ '<p class="muted">' + esc(job.message || jobStatusLabels[job.status]) + (activity && active ? ' · ' + esc(activity) : '') + ' · ' + esc(formatTime(job.createdAt)) + '</p>'
 			+ failures + files + logs + '</article>';
 	}
 
@@ -579,19 +825,22 @@ const clientScript = `<script>
 		if (!state) {
 			return;
 		}
-		const updateRows = [...repositoriesEl.querySelectorAll('.update-select')];
-		const checked = updateRows.filter((input) => input.checked).length;
+		const allSelectable = state.repositories.flatMap((repo) =>
+			selectableFindings(repo).map((finding) => ({repo, finding, key: selectionKey(repo.name, finding.id, finding.target || null)})),
+		);
+		const totalSelected = allSelectable.filter((entry) => selected.has(entry.key)).length;
 		if (selectAll) {
-			selectAll.checked = updateRows.length > 0 && checked === updateRows.length;
-			selectAll.indeterminate = checked > 0 && checked < updateRows.length;
-			selectAll.disabled = updateRows.length === 0;
+			selectAll.checked = allSelectable.length > 0 && totalSelected === allSelectable.length;
+			selectAll.indeterminate = totalSelected > 0 && totalSelected < allSelectable.length;
+			selectAll.disabled = allSelectable.length === 0;
 		}
 		const list = selectedList();
+		const eligibleUpdates = selectedEligibleUpdates();
 		if (selectionCount) {
-			selectionCount.textContent = list.length + ' of ' + updateRows.length + ' selected';
+			selectionCount.textContent = list.length + ' selected · ' + eligibleUpdates.length + ' ready to update';
 		}
 		if (updateSelected) {
-			updateSelected.disabled = selectedEligibleUpdates().length === 0;
+			updateSelected.disabled = eligibleUpdates.length === 0;
 		}
 		if (copyPrompt) {
 			copyPrompt.disabled = list.length === 0;
@@ -604,13 +853,40 @@ const clientScript = `<script>
 		if (copyCommands) {
 			copyCommands.disabled = !payload.length || blockedReason !== '';
 		}
+		const syncInput = (input, repo, findings) => {
+			const count = findings.filter((finding) => selected.has(selectionKey(repo.name, finding.id, finding.target || null))).length;
+			input.checked = findings.length > 0 && count === findings.length;
+			input.indeterminate = count > 0 && count < findings.length;
+			input.disabled = findings.length === 0;
+		};
+		for (const input of repositoriesEl.querySelectorAll('.repo-select')) {
+			const repo = repoByName(input.dataset.repository);
+			if (repo) {
+				syncInput(input, repo, selectableFindings(repo));
+			}
+		}
+		for (const input of repositoriesEl.querySelectorAll('.project-select')) {
+			const repo = repoByName(input.dataset.repository);
+			if (repo) {
+				syncInput(input, repo, selectableFindings(repo, input.dataset.project));
+			}
+		}
 		for (const button of repositoriesEl.querySelectorAll('[data-action="copy-repo-ai"], [data-action="copy-repo-cli"]')) {
 			const repoPayload = payload.filter((item) => item.repository === button.dataset.repository);
 			button.disabled =
 				!repoPayload.length || (button.dataset.action === 'copy-repo-cli' && dashboardCliBlockReason(repoPayload) !== '');
 		}
 		if (selectionHint) {
-			selectionHint.textContent = list.length ? blockedReason : 'Select updates to generate an AI prompt, copy CLI commands, or update several dependencies.';
+			const hints = [];
+			if (blockedReason) {
+				hints.push(blockedReason);
+			}
+			if (list.some((item) => item.status !== 'update')) {
+				hints.push('Manual-review and blocked selections are included in AI prompts but are not applied by Update selected.');
+			}
+			selectionHint.textContent = list.length
+				? hints.join(' ')
+				: 'Select compatible updates to apply verified changes, or select any review items to generate an AI prompt.';
 		}
 	}
 
@@ -637,8 +913,16 @@ const clientScript = `<script>
 		if (!state) {
 			return;
 		}
-		document.querySelector('#page-meta').textContent = state.owner + ' · ' + state.root + ' · refreshed ' + formatTime(state.generatedAt);
+		const active = activeJobs();
+		const lastFinished = state.jobs
+			.map((job) => job.finishedAt)
+			.filter(Boolean)
+			.sort()
+			.at(-1);
+		document.querySelector('#page-meta').textContent =
+			state.owner + ' · ' + state.root + (active.length ? ' · scanning in progress' : ' · all scans complete') + (lastFinished ? ' · last operation ' + formatTime(lastFinished) : '');
 		renderMetrics();
+		renderOperationProgress();
 		const refreshBusy = state.jobs.some((job) => (job.status === 'queued' || job.status === 'running') && job.kind === 'refresh' && job.repositoryNames.length > 1);
 		refreshAll.disabled = refreshBusy;
 		const updates = updateSelections();
@@ -703,19 +987,51 @@ const clientScript = `<script>
 			setNotice('No eligible local updates are available for this action.', 'error');
 			return;
 		}
+		const verifications = new Map();
 		const rows = valid.map((item) => {
 			const repo = repoByName(item.repository);
 			const finding = findingFor(item.repository, item.id);
 			const pkg = finding ? finding.package : item.id;
 			const from = finding ? (finding.current || finding.declared) : '?';
 			const replacement = finding ? (finding.replacement || finding.target) : item.target;
+			if (repo && finding) {
+				const key = repo.name + '|' + finding.project;
+				if (!verifications.has(key)) {
+					const project = repo.report ? repo.report.projects.find((entry) => entry.path === finding.project) : undefined;
+					verifications.set(key, {
+						repository: repo.name,
+						project: finding.project,
+						command: project && project.verify && project.verify.length ? project.verify.join(' ') : 'Not configured',
+						warning: project && project.verifyWarning ? project.verifyWarning : '',
+					});
+				}
+			}
 			return '<li><strong>' + esc(repo ? repo.name : item.repository) + '</strong> · ' + esc(pkg) + ': <code>' + esc(from) + '</code> → <code>' + esc(item.target) + '</code>' + (replacement && replacement !== item.target ? ' <span class="muted">(declaration ' + esc(replacement) + ')</span>' : '') + '</li>';
 		}).join('');
-		openModal('Confirm dependency updates', '<p>Dependency-maintainer will rescan, stage each repository in a temporary copy, run configured verification, and apply only successful changes. Changes remain uncommitted.</p><ul class="update-preview">' + rows + '</ul>', {
+		const verificationRows = [...verifications.values()]
+			.map((entry) => '<li><strong>' + esc(entry.repository) + '</strong>' + (entry.project !== '.' ? ' · ' + esc(entry.project) : '') + ': <code>' + esc(entry.command) + '</code>' + (entry.warning ? ' <span class="muted">(' + esc(entry.warning) + ')</span>' : '') + '</li>')
+			.join('');
+		openModal('Confirm dependency updates', '<p>Dependency-maintainer will rescan, stage each repository in a temporary copy, run the displayed verification command, and apply only successful changes. Changes remain uncommitted.</p><ul class="update-preview">' + rows + '</ul><p>Verification:</p><ul class="update-preview">' + verificationRows + '</ul>', {
 			confirmLabel: 'Update ' + valid.length + ' dependenc' + (valid.length === 1 ? 'y' : 'ies'),
 			onConfirm: async () => {
 				await api('/api/update', {method: 'POST', body: {selection: valid.map((item) => ({repository: item.repository, id: item.id, target: item.target}))}});
 				setNotice('Update queued. Progress appears under Operations.', 'ok');
+			},
+		});
+	}
+
+	function openExclude(repoName, defaultPath) {
+		const path = String(defaultPath || '').replace(/^\\.\\/+/u, '').replace(/\\/+$/u, '');
+		const html = '<p>Exclude a fixture, template, or generated directory from fleet discovery in <strong>' + esc(repoName) + '</strong>. The repository is refreshed after saving.</p>'
+			+ '<label for="exclude-path">Relative directory path inside the repository</label>'
+			+ '<input type="text" id="exclude-path" value="' + esc(path) + '" autocomplete="off">'
+			+ '<p class="muted">Use the directory that contains the reported project, for example <code>test/fixtures</code>, <code>evaluation/fixtures</code>, or <code>src/templates</code>.</p>';
+		openModal('Exclude path from scanning', html, {
+			confirmLabel: 'Save exclusion and refresh',
+			onConfirm: async () => {
+				const value = document.querySelector('#exclude-path').value.trim();
+				await api('/api/exclude', {method: 'POST', body: {repository: repoName, path: value}});
+				setNotice('Exclusion saved. Refreshing ' + repoName + '.', 'ok');
 			},
 		});
 	}
@@ -813,24 +1129,6 @@ const clientScript = `<script>
 		}
 	}
 
-	function setRepositorySelection(repoName, checked) {
-		const repo = repoByName(repoName);
-		if (!repo || !repo.report) {
-			return;
-		}
-		for (const finding of repo.report.findings) {
-			if (finding.status !== 'update' && finding.status !== 'manual') {
-				continue;
-			}
-			const key = selectionKey(repo.name, finding.id, finding.target || null);
-			if (checked) {
-				selected.set(key, selectionFor(repo, finding));
-			} else {
-				selected.delete(key);
-			}
-		}
-	}
-
 	document.querySelector('#refresh-all').addEventListener('click', () => {
 		void refreshRepository(undefined);
 	});
@@ -854,27 +1152,20 @@ const clientScript = `<script>
 	});
 	selectCompatible.addEventListener('click', () => {
 		selected = new Map();
-		for (const item of updateSelections()) {
-			selected.set(selectionKey(item.repository, item.id, item.target), {...item, status: 'update'});
+		for (const repo of state.repositories) {
+			for (const finding of selectableFindings(repo)) {
+				if (finding.status === 'update' && repo.writable && !repo.busy && repo.report && repo.report.problems.length === 0) {
+					setFindingsSelection(repo, [finding], true);
+				}
+			}
 		}
 		renderRepositories();
 		syncSelection();
 	});
 	selectAll.addEventListener('change', () => {
-		const eligible = updateSelections();
 		if (selectAll.checked) {
-			for (const item of eligible) {
-				selected.set(selectionKey(item.repository, item.id, item.target), {...item, status: 'update'});
-			}
 			for (const repo of state.repositories) {
-				if (!repo.report) {
-					continue;
-				}
-				for (const finding of repo.report.findings) {
-					if (finding.status === 'manual') {
-						selected.set(selectionKey(repo.name, finding.id, finding.target || null), selectionFor(repo, finding));
-					}
-				}
+				setFindingsSelection(repo, selectableFindings(repo), true);
 			}
 		} else {
 			selected = new Map();
@@ -883,6 +1174,7 @@ const clientScript = `<script>
 		syncSelection();
 	});
 	searchInput.addEventListener('input', renderRepositories);
+	showLinkedInput.addEventListener('change', renderRepositories);
 	statusFilter.addEventListener('change', renderRepositories);
 	sortSelect.addEventListener('change', renderRepositories);
 	modalCancel.addEventListener('click', closeModal);
@@ -910,13 +1202,22 @@ const clientScript = `<script>
 			if (!repo || !finding) {
 				return;
 			}
-			const key = selectionKey(repo.name, finding.id, finding.target || null);
-			if (target.checked) {
-				selected.set(key, selectionFor(repo, finding));
-			} else {
-				selected.delete(key);
-			}
+			setFindingsSelection(repo, [finding], target.checked);
 			syncSelection();
+		} else if (target.classList.contains('repo-select')) {
+			const repo = repoByName(target.dataset.repository);
+			if (repo) {
+				setFindingsSelection(repo, selectableFindings(repo), target.checked);
+				renderRepositories();
+				syncSelection();
+			}
+		} else if (target.classList.contains('project-select')) {
+			const repo = repoByName(target.dataset.repository);
+			if (repo) {
+				setFindingsSelection(repo, selectableFindings(repo, target.dataset.project), target.checked);
+				renderRepositories();
+				syncSelection();
+			}
 		}
 	});
 	repositoriesEl.addEventListener('click', (event) => {
@@ -930,6 +1231,10 @@ const clientScript = `<script>
 			void refreshRepository(repoName);
 		} else if (action === 'update-repo' && repoName) {
 			openUpdateConfirmation(updateSelections(repoByName(repoName)));
+		} else if (action === 'update-project' && repoName && target.dataset.project !== undefined) {
+			openUpdateConfirmation(updateSelections(repoByName(repoName), target.dataset.project));
+		} else if (action === 'exclude' && repoName && target.dataset.path) {
+			openExclude(repoName, target.dataset.path);
 		} else if (action === 'update-one' && repoName && target.dataset.id && target.dataset.target) {
 			openUpdateConfirmation([{repository: repoName, id: target.dataset.id, target: target.dataset.target, status: 'update'}]);
 		} else if (action === 'postpone' && repoName && target.dataset.id) {
@@ -983,6 +1288,18 @@ const clientScript = `<script>
 			void retryJob(target.dataset.job);
 		}
 	});
+	operationProgressEl.addEventListener('click', (event) => {
+		const target = event.target instanceof Element ? event.target.closest('button[data-action="cancel-job"]') : null;
+		if (target && target.dataset.job) {
+			void cancelJob(target.dataset.job);
+		}
+	});
+	setInterval(() => {
+		const now = Date.now();
+		for (const element of document.querySelectorAll('.elapsed[data-started]')) {
+			element.textContent = formatElapsed(now - Number(element.dataset.started));
+		}
+	}, 1000);
 
 	function connect() {
 		const source = new EventSource('/api/events?token=' + encodeURIComponent(token));
@@ -1060,6 +1377,7 @@ export function renderWebDashboard(token: string): string {
 	<p id="selection-hint" class="selection-hint" role="status" aria-live="polite"></p>
 	<div class="filters">
 		<label>Search repositories or packages <input type="search" id="repo-search" placeholder="Filter by repository, project, or package"></label>
+		<label><input type="checkbox" id="show-linked"> Show linked dependencies</label>
 		<label>Status <select id="repo-status">
 			<option value="all">All repositories</option>
 			<option value="attention">Requiring attention</option>
@@ -1079,6 +1397,7 @@ export function renderWebDashboard(token: string): string {
 			<option value="problems">Most problems</option>
 		</select></label>
 	</div>
+	<div id="operation-progress" class="operation-progress" role="status" aria-live="polite" hidden></div>
 </section>
 <p id="connection" class="connection">Connecting…</p>
 <div id="notice" class="notice" role="status" aria-live="polite"></div>

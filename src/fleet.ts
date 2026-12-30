@@ -29,6 +29,8 @@ export type FleetProject = {
 	readonly workspace: string;
 	readonly lockfile: string | null;
 	readonly verify: readonly string[] | null;
+	readonly verifySource?: 'configured' | 'verify' | 'ci' | undefined;
+	readonly verifyWarning?: string | null | undefined;
 };
 
 export type FleetRepository = {
@@ -204,6 +206,8 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 				workspace: scope.path,
 				lockfile: scope.lockfile,
 				verify: scope.verify === undefined ? null : [...scope.verify],
+				...(scope.verifySource === undefined ? {} : {verifySource: scope.verifySource}),
+				...(scope.verifyWarning === undefined ? {} : {verifyWarning: scope.verifyWarning}),
 			})),
 			findings: report.findings,
 			problems,
