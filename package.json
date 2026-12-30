@@ -23,7 +23,8 @@
 		"lint": "oxlint",
 		"format:check": "oxfmt --check",
 		"test": "pnpm run build && vitest run",
-		"verify": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test",
+		"test:coverage": "pnpm run test --coverage",
+		"verify": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test:coverage",
 		"prepare": "husky",
 		"release": "release-it"
 	},

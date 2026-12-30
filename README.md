@@ -218,7 +218,11 @@ pnpm verify
 
 `skipLibCheck` is enabled because the `@types/nodemailer` SMTP error typings conflict with Node 26's `ErrnoException`; project sources are still checked with the full strict configuration.
 
-`pnpm test` builds the CLI and runs Vitest. Integration tests run against a temporary local registry with npm and pnpm, plus a local GitHub API stub and SMTP server for the fleet digest. To inspect coverage, run `pnpm test --coverage`. Vitest collects V8 coverage from the compiled CLI subprocesses and maps it back to the TypeScript sources. The repository is MIT-licensed.
+`pnpm test` builds the CLI and runs Vitest. Use this command after source changes: unit tests and CLI subprocesses both run the same compiled modules so their coverage maps back to the same TypeScript locations. Integration tests use a temporary local registry with npm and pnpm, a GitHub API stub, and a local SMTP server.
+
+`pnpm test:coverage` prints the V8 coverage report and writes `coverage/index.html`. Coverage includes untested files under `src/**/*.ts`. The minimums apply across all source files combined: **90% statements, lines, and functions; 85% branches**. `pnpm verify` runs this check locally, in CI on macOS and Linux, and before releases. Missing any minimum fails verification.
+
+The repository is MIT-licensed.
 
 ## Release
 

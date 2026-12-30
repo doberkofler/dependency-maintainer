@@ -18,6 +18,7 @@ export default defineConfig({
 			autoAttachSubprocess: true,
 			include: ['src/**/*.ts', 'dist/**/*.js'],
 			reporter: ['text', 'html'],
+			thresholds: {statements: 90, lines: 90, functions: 90, branches: 85},
 		},
 	},
 });
