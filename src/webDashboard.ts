@@ -559,11 +559,37 @@ const clientScript = `<script>
 		return selectedList().map(payloadFor).filter(Boolean);
 	}
 
+	function jobLifecycleRank(job) {
+		if (job.status === 'queued') {
+			return 0;
+		}
+		return job.status === 'running' ? 1 : 2;
+	}
+
+	function jobSnapshotSupersedes(incoming, current) {
+		const rankDifference = jobLifecycleRank(incoming) - jobLifecycleRank(current);
+		if (rankDifference !== 0) {
+			return rankDifference > 0;
+		}
+		const incomingCompleted = (incoming.progress && incoming.progress.completed) || 0;
+		const currentCompleted = (current.progress && current.progress.completed) || 0;
+		if (incomingCompleted !== currentCompleted) {
+			return incomingCompleted > currentCompleted;
+		}
+		const incomingLogs = (incoming.logs && incoming.logs.length) || 0;
+		const currentLogs = (current.logs && current.logs.length) || 0;
+		return incomingLogs >= currentLogs;
+	}
+
 	function acceptQueuedJob(result) {
 		if (!state || !result || !result.job) {
 			return;
 		}
 		const job = result.job;
+		const current = state.jobs.find((item) => item.id === job.id);
+		if (current && !jobSnapshotSupersedes(job, current)) {
+			return;
+		}
 		state = {...state, jobs: [job, ...state.jobs.filter((item) => item.id !== job.id)]};
 		render();
 	}

@@ -1030,6 +1030,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 		scrollTop: 0,
 		addEventListener() {},
 		focus() {},
+		setAttribute() {},
 		querySelectorAll() {
 			return [];
 		},
@@ -1062,6 +1063,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 			'setShowLinked: function(value) { showLinkedInput.checked = value; }, ' +
 			'renderProgress: function(job) { state = {repositories: [], jobs: [job]}; renderOperationProgress(); return operationProgressEl.innerHTML; }, ' +
 			'renderJobs: function(jobs) { state = {repositories: [], jobs: jobs}; renderJobs(); return jobsEl.innerHTML; }, ' +
+			'acceptJob: function(currentJobs, incomingJob) { state = {repositories: [], jobs: currentJobs}; acceptQueuedJob({job: incomingJob}); return state.jobs; }, ' +
 			'renderMetrics: function(jobs) { state = {repositories: [], jobs: jobs}; renderMetrics(); return document.querySelector("#metric-active").textContent; } ' +
 			'};',
 	);
@@ -1088,6 +1090,10 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 				setShowLinked: (value: boolean) => void;
 				renderProgress: (job: unknown) => string;
 				renderJobs: (jobs: readonly unknown[]) => string;
+				acceptJob: (
+					currentJobs: readonly unknown[],
+					incomingJob: unknown,
+				) => {id: string; status: string; message: string; progress: {completed: number}}[];
 				renderMetrics: (jobs: readonly unknown[]) => string;
 			};
 		}
@@ -1391,4 +1397,19 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 		'3',
 	);
 	assert.equal(dashboardTest.renderMetrics([finishedJob]), '0');
+	const cancelledJob = {...finishedJob, id: 'job-4', status: 'cancelled', message: 'Cancelled.'};
+	const staleCancelResponse = {...progressJob, id: 'job-4', message: 'Cancelling...'};
+	const afterStaleCancel = dashboardTest.acceptJob([cancelledJob], staleCancelResponse);
+	assert.equal(afterStaleCancel[0]?.status, 'cancelled');
+	assert.equal(afterStaleCancel[0]?.message, 'Cancelled.');
+	const advancedJob = {...progressJob, id: 'job-5', progress: {completed: 3, total: 5, current: 'gamma', active: ['gamma']}};
+	const staleQueuedResponse = {
+		...progressJob,
+		id: 'job-5',
+		status: 'queued',
+		progress: {completed: 0, total: 5, current: null, active: []},
+	};
+	assert.equal(dashboardTest.acceptJob([advancedJob], staleQueuedResponse)[0]?.progress.completed, 3);
+	const queuedJob = {...staleQueuedResponse, id: 'job-6'};
+	assert.equal(dashboardTest.acceptJob([], queuedJob)[0]?.status, 'queued');
 });
