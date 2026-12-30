@@ -9,7 +9,7 @@ import {apply} from './apply.js';
 import {errorMessage, parseCli, parseDefer, readConfig, type Config, type DeferRule} from './config.js';
 import {environment, githubToken, isInteractive, type Environment} from './environment.js';
 import {fleetProblems, runFleet, type FleetReport} from './fleet.js';
-import {readFleetConfig, type FleetConfig} from './fleetConfig.js';
+import {fleetConfigPath, readFleetConfig, type FleetConfig} from './fleetConfig.js';
 import {FleetProgress} from './fleetProgress.js';
 import {renderFleetSummary} from './fleetSummary.js';
 import {renderFleetDashboard} from './dashboard.js';
@@ -19,7 +19,8 @@ import {sendMail} from './mail.js';
 import {describe, plain, print, showInventory, showReport, writeHtml, writeReport} from './output.js';
 import {discover, portablePath, type Inventory} from './project.js';
 import {isUpdate, scan, type Report} from './scan.js';
-import {announceReport} from './terminal.js';
+import {announceReport, openBrowserUrl} from './terminal.js';
+import {startDashboardServer} from './webServer.js';
 
 const HELP = `Usage: dependency-maintainer <command> [options]
 
@@ -29,15 +30,17 @@ const HELP = `Usage: dependency-maintainer <command> [options]
   update <id>... | --all       Preview eligible updates; --apply verifies and applies them
   fleet inventory              Inventory repositories owned by the signed-in or selected GitHub account
   fleet check                  Clone, scan, and report every selected repository
+  fleet serve                  Start the interactive local web dashboard and scan repositories
 
   --root <path>                Scan directory (default: current directory)
   --config <path>              Config file (default: dependency-maintainer.config.json or dependency-maintainer.fleet.json)
   --owner <login>              Fleet account (overrides config; defaults to the signed-in user)
+  --port <port>                Port for fleet serve (default: an available port)
   --project <path>             Limit check, explain, or update to a project relative to the root
   --json                       Write machine-readable output to stdout
   --html <path>                Write an HTML report (check or fleet check)
   --no-html                    Skip the default ./report.html (fleet check only)
-  --open                       Open the saved HTML report in an interactive terminal
+  --open                       Open the saved report or dashboard in an interactive terminal
   --mail                       Email the fleet digest (fleet check only)
   --default-minimum-release-age <minutes>
                                Fallback when pnpm reports no minimum release age
@@ -120,6 +123,16 @@ async function mailReport(config: FleetConfig, source: Environment, report: Flee
 		{html, text: renderFleetText(report)},
 	);
 	console.error(plain(`Digest mailed to ${config.mail.to.join(', ')}.`));
+}
+
+function portOverride(value: string | undefined): number | undefined {
+	if (value === undefined) {
+		return undefined;
+	}
+	if (!/^\d+$/.test(value) || Number(value) > 65_535 || !Number.isSafeInteger(Number(value))) {
+		throw new Error(`Invalid --port: ${value}. Expected an integer from 0 to 65535.`);
+	}
+	return Number(value);
 }
 
 function releaseAgeOverride(value: string | undefined): number | undefined {
@@ -211,6 +224,43 @@ async function fleetCommand(
 	return fleetProblems(report) > 0 ? 2 : 0;
 }
 
+async function serveCommand(values: ReturnType<typeof parseCli>['values'], root: string, signal: AbortSignal): Promise<number> {
+	const port = portOverride(values.port);
+	const config = await readFleetConfig(root, values.config);
+	const suppliedOwner = values.owner?.trim();
+	if (suppliedOwner === '') {
+		throw new Error('--owner requires a GitHub user or organization login.');
+	}
+	const source = environment();
+	const token = await githubToken(source, signal);
+	const server = await startDashboardServer({
+		root,
+		config,
+		configPath: fleetConfigPath(root, values.config),
+		...(suppliedOwner === undefined ? {} : {owner: suppliedOwner}),
+		token,
+		apiUrl: source.GITHUB_API_URL,
+		...(port === undefined ? {} : {port}),
+		...defaultReleaseAge(values),
+		extraDefer: deferRules(values),
+		signal,
+	});
+	console.log(plain(`Interactive dashboard: ${server.url}`));
+	try {
+		await openBrowserUrl(server.url, values.open ?? false, signal);
+		await new Promise<void>((done) => {
+			if (signal.aborted) {
+				done();
+			} else {
+				signal.addEventListener('abort', () => done(), {once: true});
+			}
+		});
+		return 0;
+	} finally {
+		await server.close();
+	}
+}
+
 async function main(args: readonly string[], signal: AbortSignal): Promise<number> {
 	const {values, positionals} = parseCli(args);
 	const [command, ...commandArguments] = positionals;
@@ -225,16 +275,19 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 	}
 	const fleetSubcommand = command === 'fleet' ? commandArguments[0] : undefined;
 	const fleetExtra = command === 'fleet' ? commandArguments.slice(1) : [];
+	const isServe = command === 'fleet' && fleetSubcommand === 'serve';
 	const ids = command === 'update' ? commandArguments : [];
 	if (values['no-html'] && (command !== 'fleet' || fleetSubcommand !== 'check' || fleetExtra.length > 0 || values.html !== undefined)) {
 		throw new Error('Use --no-html only with fleet check and without --html.');
 	}
 	const fleetInvalid =
 		fleetExtra.length > 0 ||
-		(fleetSubcommand !== 'inventory' && fleetSubcommand !== 'check') ||
+		(fleetSubcommand !== 'inventory' && fleetSubcommand !== 'check' && fleetSubcommand !== 'serve') ||
 		(values.apply ?? false) ||
 		(values.all ?? false) ||
 		values.project !== undefined ||
+		(values.port !== undefined && !isServe) ||
+		(isServe && (values.json || values.html !== undefined || (values['no-html'] ?? false) || (values.mail ?? false))) ||
 		(fleetSubcommand === 'inventory' &&
 			(values.html !== undefined ||
 				(values.mail ?? false) ||
@@ -251,6 +304,7 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 		(command !== 'check' && command !== 'fleet' && values.html !== undefined) ||
 		(command !== 'fleet' && (values.mail ?? false)) ||
 		(command !== 'fleet' && values.owner !== undefined) ||
+		(command !== 'fleet' && values.port !== undefined) ||
 		(command === 'discover' && (values.project !== undefined || values['default-minimum-release-age'] !== undefined)) ||
 		(command === 'discover' && (values.defer ?? []).length > 0) ||
 		(command === 'explain' && commandArguments.length !== 1) ||
@@ -263,10 +317,13 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 	}
 	const defaultHtml = command === 'fleet' && fleetSubcommand === 'check' && !values.json && !values.mail && !values['no-html'];
 	const htmlPath = values.html ?? (defaultHtml ? 'report.html' : undefined);
-	if (values.open && htmlPath === undefined) {
+	if (values.open && htmlPath === undefined && !isServe) {
 		throw new Error('--open requires a local HTML report. Use fleet check or specify --html <path> with check or fleet check.');
 	}
 	const root = await realpath(resolve(values.root ?? '.'));
+	if (command === 'fleet' && fleetSubcommand === 'serve') {
+		return serveCommand(values, root, signal);
+	}
 	if (command === 'fleet') {
 		return fleetCommand(fleetSubcommand, values, htmlPath, root, signal);
 	}

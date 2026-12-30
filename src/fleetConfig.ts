@@ -1,6 +1,7 @@
-import {readFile} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import {mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {basename, dirname, join, resolve} from 'node:path';
 
 import {minimatch} from 'minimatch';
 import {z} from 'zod';
@@ -88,8 +89,13 @@ export function scanConfigFor(config: FleetConfig, repository: string): Config {
 	};
 }
 
+/** Returns the resolved fleet configuration path for a scan root and optional `--config` value. */
+export function fleetConfigPath(root: string, explicitPath: string | undefined): string {
+	return explicitPath === undefined ? resolve(root, 'dependency-maintainer.fleet.json') : resolve(explicitPath);
+}
+
 export async function readFleetConfig(root: string, explicitPath: string | undefined): Promise<FleetConfig> {
-	const path = explicitPath === undefined ? resolve(root, 'dependency-maintainer.fleet.json') : resolve(explicitPath);
+	const path = fleetConfigPath(root, explicitPath);
 	let text: string;
 	try {
 		text = await readFile(path, 'utf8');
@@ -104,4 +110,59 @@ export async function readFleetConfig(root: string, explicitPath: string | undef
 	} catch (cause) {
 		throw new Error(`Invalid fleet configuration ${path}: ${errorMessage(cause)}`, {cause});
 	}
+}
+
+async function writeFleetConfig(path: string, config: FleetConfig): Promise<FleetConfig> {
+	const parsed = fleetSchema.parse(config);
+	const destination = resolve(path);
+	await mkdir(dirname(destination), {recursive: true});
+	const temporary = join(dirname(destination), `.${basename(destination)}.${randomUUID()}.tmp`);
+	try {
+		await writeFile(temporary, `${JSON.stringify(parsed, null, '\t')}\n`, {mode: 0o600});
+		await rename(temporary, destination);
+	} finally {
+		await rm(temporary, {force: true});
+	}
+	return parsed;
+}
+
+/** Adds or replaces a repository-specific defer rule and persists the fleet configuration. */
+export async function addFleetDeferRule(
+	path: string,
+	config: FleetConfig,
+	repository: string,
+	rule: FleetConfig['scan']['defer'][number],
+): Promise<FleetConfig> {
+	const override = config.repositories.scanOverrides[repository];
+	const defer = [
+		...(override?.defer ?? []).filter((item) => item.package !== rule.package || item.project !== rule.project || item.to !== rule.to),
+		rule,
+	];
+	return writeFleetConfig(path, {
+		...config,
+		repositories: {
+			...config.repositories,
+			scanOverrides: {
+				...config.repositories.scanOverrides,
+				[repository]: {...override, defer},
+			},
+		},
+	});
+}
+
+/** Removes a repository-specific defer rule by index and persists the fleet configuration. */
+export async function removeFleetDeferRule(path: string, config: FleetConfig, repository: string, index: number): Promise<FleetConfig> {
+	const override = config.repositories.scanOverrides[repository];
+	const rules = override?.defer ?? [];
+	if (!override || index < 0 || index >= rules.length) {
+		throw new Error(`Unknown defer rule ${index} for ${repository}.`);
+	}
+	const defer = rules.filter((_, position) => position !== index);
+	const scanOverrides = {...config.repositories.scanOverrides};
+	if (defer.length === 0 && Object.keys(override).every((key) => key === 'defer')) {
+		delete scanOverrides[repository];
+	} else {
+		scanOverrides[repository] = {...override, defer};
+	}
+	return writeFleetConfig(path, {...config, repositories: {...config.repositories, scanOverrides}});
 }

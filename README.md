@@ -2,7 +2,7 @@
 
 Find outdated npm and pnpm dependencies across a checkout. Generate CI reports or batch exact updates, verify them in a temporary copy, and apply the verified manifest and lockfile changes.
 
-It can also inventory every repository of a GitHub account, scan each one in a local checkout cache, and email a single HTML digest for the whole fleet.
+It can also inventory every repository of a GitHub account, scan each one in a local checkout cache, email a single HTML digest for the whole fleet, and run an interactive local web dashboard that refreshes repositories and applies verified updates to mapped local working copies.
 
 ## Run
 
@@ -58,6 +58,29 @@ Run `node dist/cli.js fleet check --open` to open the saved report with macOS `o
 The CLI prints the absolute report path as a clickable file link in terminals that support OSC 8. CI, redirected output, and `TERM=dumb` receive a plain path.
 
 During interactive `fleet check`, a live progress bar on stderr tracks active repositories, elapsed time, and which checkouts or dependency checks are running. When the scan finishes, the terminal result contains only the elapsed status, scan errors grouped by cause, and aligned repository and dependency totals. Full findings, affected repositories, and diagnostics stay in the HTML report. Progress goes to stderr, so `--json` keeps stdout machine-readable. With `--no-html`, terminal errors include repository names and problem details instead of grouping by cause. Set `NO_COLOR=1` to disable color or `TERM=dumb` for plain messages without live updates. CI and redirected runs omit progress entirely.
+
+### Interactive dashboard
+
+Start the local web server from the built checkout:
+
+```sh
+node dist/cli.js fleet serve --open
+node dist/cli.js fleet serve --root ../fleet-config --port 8080 --owner doberkofler
+```
+
+The server binds only to `127.0.0.1`, prints its URL, and starts scanning every selected repository immediately. Results arrive incrementally while the page is open through server-sent events. The dashboard supports:
+
+- Refreshing all repositories or one repository.
+- Updating all eligible dependencies, one repository, a project selection, or an individual dependency.
+- Selecting updates across repositories and keeping the existing AI prompt and CLI command copy actions.
+- Confirmation and preview of targets before updates start, live progress, cancellation, operation history, logs, and retrying failed or cancelled operations.
+- Viewing uncommitted manifest and lockfile changes relative to `HEAD` for a mapped repository.
+- Persisting defer rules in `dependency-maintainer.fleet.json` and removing repository-specific rules.
+- Filtering by repository status and text, and sorting by attention, name, update count, recent scan, or problem count.
+
+Updates apply only to repositories configured with `localPaths`. Those repositories are scanned directly from their local working directories without pulling, resetting, or discarding local changes. Unmapped repositories stay visible and usable for prompts and reports but are read-only in the dashboard; a missing mapped checkout is reported and disabled. Refreshing a repository scans its current working directory again.
+
+Each update rescans the local repository, rejects stale selections, stages and verifies changes with the existing safety checks, applies only verified manifests and lockfiles, and refreshes the repository afterward. Repositories succeed or fail independently. Changes remain uncommitted for review; the dashboard never commits, pushes, or opens pull requests. Operation history is kept for the current server session, and Ctrl+C stops running work and shuts the server down.
 
 - `fleet inventory` lists repositories owned by the signed-in account, including private repositories the token can read. GitHub is the source of truth, so a repository that was never cloned locally is still reported.
 - Both commands accept `--owner <login>` to select another user or organization. This overrides `owner` in the fleet configuration. For another user's personal account, GitHub lists public repositories only.
@@ -137,8 +160,8 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 - `repositories.include` and `exclude` match repository names. Forks, archived, and disabled repositories are listed but skipped unless enabled here.
 - `repositories.scanOverrides` maps a repository name to scan settings that apply only to that repository. `exclude` and `defer` entries append to `scan`; `verify` and `verifyByProject` replace it. Use it to ignore fixture trees that the repository itself does not treat as projects.
 - `checkout` holds shallow clones. Every run fetches the default branch and discards untracked files, so the directory must be dedicated to this tool. Keep it out of version control, for example by adding `.dependency-maintainer/` to `.gitignore`.
-- `localPaths` optionally maps repository names to local working copies, resolved relative to the scan root. The dashboard includes the path in AI prompts and uses it as `--root` for copied update commands. Configure verification in the local repository or in `scan.verify` so those selected updates can be applied.
-- `scan` is used only for reporting; fleet mode never applies updates. Verification is not required to mark an upgrade as eligible.
+- `localPaths` optionally maps repository names to local working copies, resolved relative to the scan root. The static dashboard includes the path in AI prompts and uses it as `--root` for copied update commands. `fleet serve` scans and updates these mapped working copies. Configure verification in the local repository or in `scan.verify` so those selected updates can be applied.
+- `scan` configures reporting and verification. `fleet check` never applies updates; only `fleet serve` applies verified updates to mapped local checkouts. Verification is not required to mark an upgrade as eligible in reports.
 - `mail.from` falls back to `SMTP_FROM`. Only recipients configured here receive the digest.
 
 ### Fleet authentication and mail

@@ -1,6 +1,8 @@
+import {stat} from 'node:fs/promises';
 import {join} from 'node:path';
 
 import {syncCheckout} from './checkout.js';
+import {runCommand} from './command.js';
 import {errorMessage} from './config.js';
 import {type FleetConfig, checkoutDirectory, localRepositoryPath, scanConfigFor, selectedByFleetConfig} from './fleetConfig.js';
 import {listRepositories, repositoryMetadata, type Repository, type RepositoryMetadata} from './github.js';
@@ -68,6 +70,10 @@ export type FleetRun = {
 	readonly apiUrl: string;
 	readonly signal: AbortSignal;
 	readonly defaultMinimumReleaseAge?: number;
+	/** Scan configured local working copies instead of the checkout cache. */
+	readonly useLocalPaths?: boolean;
+	/** Require configured verification for update findings, as local update commands do. */
+	readonly requireVerification?: boolean;
 	readonly onProgress?: (event: FleetEvent) => void;
 };
 
@@ -85,22 +91,6 @@ function totals(projects: number, findings: readonly Finding[], problems: number
 		unsupported: findings.filter((finding) => finding.status === 'unsupported').length,
 		problems,
 	};
-}
-
-function skipReason(repository: Repository, config: FleetConfig['repositories']): string | null {
-	if (repository.disabled && !config.disabled) {
-		return 'Repository is disabled.';
-	}
-	if (repository.archived && !config.archived) {
-		return 'Repository is archived.';
-	}
-	if (repository.fork && !config.forks) {
-		return 'Fork skipped.';
-	}
-	if (!selectedByFleetConfig(repository.name, config)) {
-		return 'Excluded by fleet configuration.';
-	}
-	return null;
 }
 
 function base(
@@ -123,12 +113,37 @@ function base(
 	};
 }
 
+async function readLocalCheckout(
+	localPath: string,
+	signal: AbortSignal,
+): Promise<{readonly directory: string; readonly commit: string | null}> {
+	let info;
+	try {
+		info = await stat(localPath);
+	} catch (cause) {
+		throw new Error(`Configured local checkout does not exist: ${localPath}`, {cause});
+	}
+	if (!info.isDirectory()) {
+		throw new Error(`Configured local checkout is not a directory: ${localPath}`);
+	}
+	let commit: string | null = null;
+	try {
+		const revision = (await runCommand(['git', '-C', localPath, 'rev-parse', 'HEAD'], {cwd: localPath, signal})).trim();
+		commit = /^[\da-f]{40}$/u.test(revision) ? revision : null;
+	} catch {
+		signal.throwIfAborted();
+		commit = null;
+	}
+	return {directory: localPath, commit};
+}
+
 async function inspect(repository: Repository, options: FleetRun): Promise<FleetRepository> {
 	options.onProgress?.({type: 'checkout', name: repository.name});
 	const directory = join(checkoutDirectory(options.root, options.config.checkout), repository.name);
 	const localPath = localRepositoryPath(options.root, options.config, repository.name);
 	const scanConfig = scanConfigFor(options.config, repository.name);
 	try {
+		const useLocal = (options.useLocalPaths ?? false) && localPath !== null;
 		const [metadata, checkout] = await Promise.all([
 			repositoryMetadata({
 				apiUrl: options.apiUrl,
@@ -137,12 +152,14 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 				fullName: repository.fullName,
 				branch: repository.defaultBranch,
 			}),
-			syncCheckout({repository, directory, token: options.token, signal: options.signal}),
+			useLocal
+				? readLocalCheckout(localPath, options.signal)
+				: syncCheckout({repository, directory, token: options.token, signal: options.signal}),
 		]);
 		options.onProgress?.({type: 'scan', name: repository.name});
 		const inventory = await discover(checkout.directory, scanConfig);
 		const report = await scan(inventory, undefined, scanConfig, options.signal, {
-			requireVerification: false,
+			requireVerification: options.requireVerification ?? false,
 			...(options.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: options.defaultMinimumReleaseAge}),
 		});
 		const problems = report.problems;
@@ -198,6 +215,42 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 	}
 }
 
+/** Scans one repository using the same rules as a fleet scan. */
+export async function scanFleetRepository(repository: Repository, options: FleetRun): Promise<FleetRepository> {
+	return inspect(repository, options);
+}
+
+/** Returns why a fleet configuration omits a repository, or null when it is selected. */
+export function fleetRepositorySkipReason(repository: Repository, config: FleetConfig['repositories']): string | null {
+	if (repository.disabled && !config.disabled) {
+		return 'Repository is disabled.';
+	}
+	if (repository.archived && !config.archived) {
+		return 'Repository is archived.';
+	}
+	if (repository.fork && !config.forks) {
+		return 'Fork skipped.';
+	}
+	if (!selectedByFleetConfig(repository.name, config)) {
+		return 'Excluded by fleet configuration.';
+	}
+	return null;
+}
+
+/** Builds the report entry for a repository that the fleet configuration skips. */
+export function skippedFleetRepository(root: string, config: FleetConfig, repository: Repository, reason: string): FleetRepository {
+	return {
+		...base(repository, localRepositoryPath(root, config, repository.name)),
+		status: 'skipped',
+		reason,
+		totals: emptyTotals,
+		projects: [],
+		findings: [],
+		problems: [],
+		warnings: [],
+	};
+}
+
 async function pool<T, R>(items: readonly T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {
 	const results: R[] = new Array<R>(items.length);
 	let next = 0;
@@ -221,20 +274,11 @@ export async function runFleet(options: FleetRun): Promise<FleetReport> {
 	const active: Repository[] = [];
 	const skipped: FleetRepository[] = [];
 	for (const repository of repositories) {
-		const reason = skipReason(repository, options.config.repositories);
+		const reason = fleetRepositorySkipReason(repository, options.config.repositories);
 		if (reason === null) {
 			active.push(repository);
 		} else {
-			skipped.push({
-				...base(repository, localRepositoryPath(options.root, options.config, repository.name)),
-				status: 'skipped',
-				reason,
-				totals: emptyTotals,
-				projects: [],
-				findings: [],
-				problems: [],
-				warnings: [],
-			});
+			skipped.push(skippedFleetRepository(options.root, options.config, repository, reason));
 		}
 	}
 	options.onProgress?.({type: 'inventory', owner, total: repositories.length, active: active.length});

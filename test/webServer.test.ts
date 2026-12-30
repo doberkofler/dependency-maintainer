@@ -1,0 +1,786 @@
+import {strict as assert} from 'node:assert';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {request as httpRequest} from 'node:http';
+import {basename, join} from 'node:path';
+import {Script} from 'node:vm';
+
+import {test, type TestContext} from 'vitest';
+import {z} from 'zod';
+
+import {type DashboardState} from '../src/dashboardService.js';
+import {type FleetRepository, type FleetRun} from '../src/fleet.js';
+import {readFleetConfig, scanConfigFor} from '../src/fleetConfig.js';
+import {type Repository} from '../src/github.js';
+import {renderWebDashboard} from '../src/webDashboard.js';
+import {type RepositoryChanges} from '../src/repositoryChanges.js';
+import {type RepositoryUpdateOptions, type RepositoryUpdateResult} from '../src/repositoryUpdate.js';
+import {isUpdate, type Update} from '../src/scan.js';
+import {startDashboardServer, type DashboardServer} from '../src/webServer.js';
+import {temporary} from './temporary.js';
+
+function repository(name: string, overrides: Partial<Repository> = {}): Repository {
+	return {
+		name,
+		fullName: `owner/${name}`,
+		private: false,
+		archived: false,
+		disabled: false,
+		fork: false,
+		defaultBranch: 'main',
+		pushedAt: null,
+		url: `https://github.example/owner/${name}`,
+		cloneUrl: `https://github.example/owner/${name}.git`,
+		...overrides,
+	};
+}
+
+function update(pkg: string): Update {
+	return {
+		id: `.:dependencies:${pkg}`,
+		project: '.',
+		section: 'dependencies',
+		package: pkg,
+		declared: '^1.0.0',
+		status: 'update',
+		reason: 'Update the declaration and lockfile.',
+		current: '1.0.0',
+		latest: '2.0.0',
+		target: '1.1.0',
+		replacement: '^1.1.0',
+	};
+}
+
+function report(name: string, findings: readonly Update[] = [], overrides: Partial<FleetRepository> = {}): FleetRepository {
+	const status = findings.length > 0 ? 'updates' : 'clean';
+	return {
+		name,
+		url: `https://github.example/owner/${name}`,
+		localPath: null,
+		private: false,
+		archived: false,
+		fork: false,
+		defaultBranch: 'main',
+		pushedAt: null,
+		commit: null,
+		latestRelease: null,
+		checks: 'none',
+		deployment: null,
+		status,
+		reason: null,
+		totals: {
+			projects: 1,
+			outdated: findings.length,
+			eligible: findings.length,
+			review: 0,
+			deferred: 0,
+			linked: 0,
+			unsupported: 0,
+			problems: 0,
+		},
+		projects: [{path: '.', manager: 'npm', workspace: '.', lockfile: 'package-lock.json', verify: ['npm', 'test']}],
+		findings,
+		problems: [],
+		warnings: [],
+		...overrides,
+	};
+}
+
+function deferred<T>(): {readonly promise: Promise<T>; readonly resolve: (value: T) => void; readonly reject: (reason: unknown) => void} {
+	let resolve!: (value: T) => void;
+	let reject!: (reason: unknown) => void;
+	const promise = new Promise<T>((ready, fail) => {
+		resolve = ready;
+		reject = fail;
+	});
+	return {promise, resolve, reject};
+}
+
+type Fixture = {
+	readonly server: DashboardServer;
+	readonly base: string;
+	readonly token: string;
+	readonly root: string;
+	reports: Map<string, FleetRepository>;
+	readonly scanCalls: {readonly name: string; readonly config: string[]}[];
+	readonly updateCalls: RepositoryUpdateOptions[];
+	readonly scanOverrides: Map<string, (repository: Repository, options: FleetRun) => Promise<FleetRepository> | FleetRepository>;
+	readonly updateOverrides: Map<string, (options: RepositoryUpdateOptions) => Promise<RepositoryUpdateResult> | RepositoryUpdateResult>;
+	readonly changesOverrides: Map<
+		string,
+		(localPath: string, repository: FleetRepository) => Promise<RepositoryChanges> | RepositoryChanges
+	>;
+};
+
+async function http(
+	base: string,
+	path: string,
+	options: {
+		readonly method?: string;
+		readonly token?: string;
+		readonly body?: unknown;
+		readonly rawBody?: string;
+		readonly origin?: string | null;
+		readonly contentType?: string | null;
+	} = {},
+): Promise<{readonly status: number; readonly data: unknown; readonly text: string; readonly headers: Headers}> {
+	const method = options.method ?? 'GET';
+	const headers: Record<string, string> = {};
+	if (options.token !== undefined) {
+		headers['x-dashboard-token'] = options.token;
+	}
+	let body: string | undefined;
+	if (method === 'POST' || method === 'DELETE') {
+		if (options.origin !== null) {
+			headers['origin'] = options.origin === undefined ? base : options.origin;
+		}
+		if (options.contentType !== null) {
+			headers['content-type'] = options.contentType ?? 'application/json';
+		}
+		body = options.rawBody ?? JSON.stringify(options.body ?? {});
+	}
+	const response = await fetch(`${base}${path}`, {method, headers, ...(body === undefined ? {} : {body})});
+	const text = await response.text();
+	let data: unknown = null;
+	try {
+		data = text ? JSON.parse(text) : null;
+	} catch {
+		data = null;
+	}
+	return {status: response.status, data, text, headers: response.headers};
+}
+
+async function fixture(
+	context: TestContext,
+	options: {
+		readonly extraDefer?: readonly {readonly package: string; readonly to: string; readonly reason: string}[];
+		readonly allSkipped?: boolean;
+	} = {},
+): Promise<Fixture> {
+	const root = await temporary(context);
+	const repositories = options.allSkipped
+		? [repository('skip')]
+		: [repository('alpha'), repository('beta'), repository('gamma'), repository('skip'), repository('missing'), repository('problem')];
+	await mkdir(join(root, 'alpha'));
+	await mkdir(join(root, 'beta'));
+	await mkdir(join(root, 'problem'));
+	await writeFile(
+		join(root, 'dependency-maintainer.fleet.json'),
+		JSON.stringify({
+			concurrency: 1,
+			localPaths: {alpha: 'alpha', beta: 'beta', missing: 'missing', problem: 'problem'},
+			repositories: {exclude: ['skip']},
+			scan: {verify: ['npm', 'test']},
+		}),
+	);
+	const config = await readFleetConfig(root, undefined);
+	const reports = new Map<string, FleetRepository>([
+		['alpha', report('alpha', [update('pkg-a')])],
+		['beta', report('beta', [update('pkg-b')])],
+		['gamma', report('gamma', [update('pkg-g')])],
+		[
+			'problem',
+			report('problem', [update('pkg-problem')], {
+				status: 'error',
+				reason: 'Broken lockfile.',
+				totals: {projects: 1, outdated: 1, eligible: 0, review: 0, deferred: 0, linked: 0, unsupported: 0, problems: 1},
+				problems: [{project: '.', message: 'Broken lockfile.'}],
+			}),
+		],
+		[
+			'missing',
+			report('missing', [], {
+				status: 'error',
+				reason: `Configured local checkout does not exist: ${join(root, 'missing')}`,
+				totals: {projects: 0, outdated: 0, eligible: 0, review: 0, deferred: 0, linked: 0, unsupported: 0, problems: 1},
+				projects: [],
+				problems: [{project: '.', message: 'Missing local checkout.'}],
+			}),
+		],
+	]);
+	const scanCalls: {readonly name: string; readonly config: string[]}[] = [];
+	const updateCalls: RepositoryUpdateOptions[] = [];
+	const scanOverrides: Fixture['scanOverrides'] = new Map();
+	const updateOverrides: Fixture['updateOverrides'] = new Map();
+	const changesOverrides: Fixture['changesOverrides'] = new Map();
+	const server = await startDashboardServer({
+		root,
+		config,
+		configPath: join(root, 'dependency-maintainer.fleet.json'),
+		token: 'github-token',
+		apiUrl: 'https://api.github.example',
+		...(options.extraDefer === undefined ? {} : {extraDefer: options.extraDefer}),
+		dependencies: {
+			listRepositories: () => Promise.resolve({owner: 'owner', repositories}),
+			scanRepository: (repo, scanOptions) => {
+				scanCalls.push({
+					name: repo.name,
+					config: scanConfigFor(scanOptions.config, repo.name).defer.map((rule) => `${rule.package}@${rule.to}`),
+				});
+				const override = scanOverrides.get(repo.name);
+				if (override) {
+					return Promise.resolve(override(repo, scanOptions));
+				}
+				const entry = reports.get(repo.name);
+				if (entry === undefined) {
+					throw new Error(`No fake report for ${repo.name}`);
+				}
+				return Promise.resolve(entry);
+			},
+			updateRepository: async (updateOptions) => {
+				updateCalls.push(updateOptions);
+				if (updateOptions.selections.length === 0) {
+					throw new Error('No selections');
+				}
+				const name = basename(updateOptions.root);
+				const override = updateOverrides.get(name);
+				if (override) {
+					return override(updateOptions);
+				}
+				const current = reports.get(name);
+				const selected: Update[] = updateOptions.selections.map((selection) => {
+					const finding = current?.findings.find((item) => item.id === selection.id);
+					if (!finding || !isUpdate(finding)) {
+						throw new Error(`Stale fake selection ${selection.id}`);
+					}
+					return finding;
+				});
+				const ids = new Set(updateOptions.selections.map((selection) => selection.id));
+				if (current) {
+					const findings = current.findings.filter((finding) => !ids.has(finding.id));
+					reports.set(
+						name,
+						report(
+							name,
+							findings.filter((finding): finding is Update => finding.status === 'update'),
+							{
+								status: findings.length > 0 ? 'updates' : 'clean',
+								totals: {...current.totals, outdated: findings.length, eligible: findings.length},
+							},
+						),
+					);
+				}
+				return {changed: ['package-lock.json'], updates: selected};
+			},
+			changes: async (localPath, current) => {
+				const override = changesOverrides.get(current.name);
+				if (override) {
+					return override(localPath, current);
+				}
+				return {
+					repository: current.name,
+					files: ['package-lock.json'],
+					diff: 'diff --git a/package-lock.json b/package-lock.json\n+updated',
+				};
+			},
+		},
+	});
+	context.onTestFinished(async () => {
+		await server.close();
+	});
+	const page = await fetch(server.url);
+	assert.equal(page.status, 200);
+	const html = await page.text();
+	const token = /<meta name="dashboard-token" content="([^"]+)">/u.exec(html)?.[1];
+	assert(token);
+	return {server, base: server.url, token, root, reports, scanCalls, updateCalls, scanOverrides, updateOverrides, changesOverrides};
+}
+
+function jobFrom(response: {readonly data: unknown}): {readonly id: string; readonly status: string; readonly label: string} {
+	const data = response.data as {readonly job: {readonly id: string; readonly status: string; readonly label: string}};
+	return data.job;
+}
+
+async function state(base: string, token: string): Promise<DashboardState> {
+	const response = await http(base, '/api/state', {token});
+	assert.equal(response.status, 200);
+	return response.data as DashboardState;
+}
+
+test('live server serves the shell, protects API requests, and reports incremental scan state', async (context) => {
+	const fixtureValue = await fixture(context, {extraDefer: [{package: 'typescript', to: '>=7', reason: 'Wait.'}]});
+	await fixtureValue.server.whenIdle();
+	const htmlResponse = await fetch(`${fixtureValue.base}/`);
+	assert.equal(htmlResponse.status, 200);
+	const html = await htmlResponse.text();
+	assert.match(html, /<title>Dependency maintainer<\/title>/);
+	assert.match(html, /id="refresh-all"/);
+	assert.match(html, /id="update-all"/);
+	assert.match(html, /id="repo-status"/);
+	assert.match(html, /id="repo-sort"/);
+	assert.match(htmlResponse.headers.get('content-security-policy') ?? '', /default-src 'none'/);
+	assert.equal((await fetch(`${fixtureValue.base}/favicon.ico`)).status, 204);
+	assert.equal((await fetch(`${fixtureValue.base}/not-found`)).status, 404);
+
+	const invalidHost = await new Promise<number>((resolve, reject) => {
+		const target = new URL(fixtureValue.base);
+		const request = httpRequest(
+			{hostname: target.hostname, port: target.port, path: '/', method: 'GET', headers: {host: `evil.example:${target.port}`}},
+			(response) => {
+				response.resume();
+				response.on('end', () => resolve(response.statusCode ?? 0));
+			},
+		);
+		request.on('error', reject);
+		request.end();
+	});
+	assert.equal(invalidHost, 403);
+	const unauthorized = await http(fixtureValue.base, '/api/state');
+	assert.equal(unauthorized.status, 401);
+	const wrongToken = await http(fixtureValue.base, '/api/state', {token: 'wrong'});
+	assert.equal(wrongToken.status, 401);
+	const current = await state(fixtureValue.base, fixtureValue.token);
+	assert.equal(current.owner, 'owner');
+	assert.equal(current.root, fixtureValue.root);
+	assert.deepEqual(
+		current.repositories.map(({name, writable, report: repositoryReport}) => ({
+			name,
+			writable,
+			status: repositoryReport?.status ?? null,
+		})),
+		[
+			{name: 'alpha', writable: true, status: 'updates'},
+			{name: 'beta', writable: true, status: 'updates'},
+			{name: 'gamma', writable: false, status: 'updates'},
+			{name: 'skip', writable: false, status: 'skipped'},
+			{name: 'missing', writable: false, status: 'error'},
+			{name: 'problem', writable: true, status: 'error'},
+		],
+	);
+	assert.equal(current.jobs.length, 1);
+	assert.equal(current.jobs[0]?.label, 'Initial refresh');
+	assert.equal(current.jobs[0]?.status, 'succeeded');
+	assert.ok(fixtureValue.scanCalls.every((call) => call.config.includes('typescript@>=7')));
+	assert.ok(!fixtureValue.scanCalls.some((call) => call.name === 'skip'));
+
+	const crossOrigin = await http(fixtureValue.base, '/api/refresh', {
+		method: 'POST',
+		token: fixtureValue.token,
+		origin: 'https://evil.example',
+		body: {},
+	});
+	assert.equal(crossOrigin.status, 403);
+	const missingContentType = await http(fixtureValue.base, '/api/refresh', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {},
+		contentType: null,
+	});
+	assert.equal(missingContentType.status, 415);
+	const wrongHost = await http(fixtureValue.base, '/api/refresh', {
+		method: 'POST',
+		token: fixtureValue.token,
+		origin: 'http://localhost',
+		body: {},
+	});
+	assert.equal(wrongHost.status, 403);
+	const invalidJson = await http(fixtureValue.base, '/api/refresh', {
+		method: 'POST',
+		token: fixtureValue.token,
+		rawBody: '{bad',
+	});
+	assert.equal(invalidJson.status, 400);
+	assert.match(String((invalidJson.data as {error: string}).error), /not valid JSON/);
+	const invalidSchema = await http(fixtureValue.base, '/api/refresh', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {unexpected: true},
+	});
+	assert.equal(invalidSchema.status, 400);
+
+	const controller = new AbortController();
+	const events = await fetch(`${fixtureValue.base}/api/events?token=${fixtureValue.token}`, {signal: controller.signal});
+	assert.equal(events.status, 200);
+	assert.match(events.headers.get('content-type') ?? '', /text\/event-stream/);
+	const reader = events.body?.getReader();
+	assert(reader);
+	const decoder = new TextDecoder();
+	let buffer = '';
+	const readUntil = async (pattern: RegExp): Promise<void> => {
+		for (let attempts = 0; attempts < 20 && !pattern.test(buffer); attempts++) {
+			const chunk = await reader.read();
+			if (chunk.done) {
+				break;
+			}
+			buffer += decoder.decode(z.instanceof(Uint8Array).parse(chunk.value), {stream: true});
+		}
+		assert.match(buffer, pattern);
+	};
+	await readUntil(/event: snapshot/);
+	buffer = '';
+	const queued = await http(fixtureValue.base, '/api/refresh', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {repository: 'alpha'},
+	});
+	assert.equal(queued.status, 202);
+	await readUntil(/Refresh alpha/);
+	controller.abort();
+	await reader.cancel().catch(() => undefined);
+	const restrictedEvents = await fetch(`${fixtureValue.base}/api/events?token=wrong`);
+	assert.equal(restrictedEvents.status, 401);
+	await fixtureValue.server.whenIdle();
+});
+
+test('refresh queues all repositories, supports cancellation, and retries failed and cancelled operations', async (context) => {
+	const fixtureValue = await fixture(context);
+	await fixtureValue.server.whenIdle();
+	const before = (await state(fixtureValue.base, fixtureValue.token)).jobs.length;
+
+	const unknown = await http(fixtureValue.base, '/api/refresh', {method: 'POST', token: fixtureValue.token, body: {repository: 'unknown'}});
+	assert.equal(unknown.status, 404);
+	const skipped = await http(fixtureValue.base, '/api/refresh', {method: 'POST', token: fixtureValue.token, body: {repository: 'skip'}});
+	assert.equal(skipped.status, 409);
+	const all = await http(fixtureValue.base, '/api/refresh', {method: 'POST', token: fixtureValue.token, body: {}});
+	assert.equal(all.status, 202);
+	const allJob = jobFrom(all);
+	assert.equal(allJob.label, 'Refresh all repositories');
+	await fixtureValue.server.whenIdle();
+	assert.equal(fixtureValue.scanCalls.filter((call) => call.name === 'alpha').length, 2);
+
+	const gate = deferred<void>();
+	let started!: () => void;
+	const startedPromise = new Promise<void>((ready) => {
+		started = ready;
+	});
+	fixtureValue.scanOverrides.set('beta', async (repo, scanOptions) => {
+		started();
+		return new Promise<FleetRepository>((resolve, reject) => {
+			const abort = (): void => {
+				reject(new Error('Interrupted.'));
+			};
+			scanOptions.signal.addEventListener('abort', abort, {once: true});
+			if (scanOptions.signal.aborted) {
+				abort();
+			}
+			void gate.promise.then(() => {
+				scanOptions.signal.removeEventListener('abort', abort);
+				const entry = fixtureValue.reports.get(repo.name);
+				if (entry) {
+					resolve(entry);
+				}
+			});
+		});
+	});
+	const running = await http(fixtureValue.base, '/api/refresh', {method: 'POST', token: fixtureValue.token, body: {repository: 'beta'}});
+	assert.equal(running.status, 202);
+	const runningJob = jobFrom(running);
+	await startedPromise;
+	const queued = await http(fixtureValue.base, '/api/refresh', {method: 'POST', token: fixtureValue.token, body: {repository: 'alpha'}});
+	assert.equal(queued.status, 202);
+	const queuedJob = jobFrom(queued);
+	assert.equal(queuedJob.status, 'queued');
+
+	const cancelledQueued = await http(fixtureValue.base, `/api/jobs/${queuedJob.id}/cancel`, {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {},
+	});
+	assert.equal(cancelledQueued.status, 202);
+	assert.equal(jobFrom(cancelledQueued).status, 'cancelled');
+	const cancelledRunning = await http(fixtureValue.base, `/api/jobs/${runningJob.id}/cancel`, {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {},
+	});
+	assert.equal(cancelledRunning.status, 202);
+	await fixtureValue.server.whenIdle();
+	const afterCancel = await state(fixtureValue.base, fixtureValue.token);
+	assert.equal(afterCancel.jobs.find((job) => job.id === runningJob.id)?.status, 'cancelled');
+	const alreadyCancelled = await http(fixtureValue.base, `/api/jobs/${runningJob.id}/cancel`, {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {},
+	});
+	assert.equal(alreadyCancelled.status, 409);
+
+	const retryCancelled = await http(fixtureValue.base, `/api/jobs/${queuedJob.id}/retry`, {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {},
+	});
+	assert.equal(retryCancelled.status, 202);
+	assert.equal(jobFrom(retryCancelled).label, 'Retry: Refresh alpha');
+	await fixtureValue.server.whenIdle();
+
+	fixtureValue.scanOverrides.set('missing', () => {
+		throw new Error('Simulated refresh failure.');
+	});
+	const failing = await http(fixtureValue.base, '/api/refresh', {method: 'POST', token: fixtureValue.token, body: {repository: 'missing'}});
+	const failingJob = jobFrom(failing);
+	await fixtureValue.server.whenIdle();
+	const failedState = await state(fixtureValue.base, fixtureValue.token);
+	const failed = failedState.jobs.find((job) => job.id === failingJob.id);
+	assert.equal(failed?.status, 'failed');
+	assert.match(failed?.logs.join('\n') ?? '', /Simulated refresh failure/);
+	fixtureValue.scanOverrides.delete('missing');
+	const retried = await http(fixtureValue.base, `/api/jobs/${failingJob.id}/retry`, {method: 'POST', token: fixtureValue.token, body: {}});
+	assert.equal(retried.status, 202);
+	await fixtureValue.server.whenIdle();
+	const retriedState = await state(fixtureValue.base, fixtureValue.token);
+	const retriedJob = retriedState.jobs.find((job) => job.id === (retried.data as {job: {id: string}}).job.id);
+	assert.equal(retriedJob?.status, 'succeeded');
+	const retrySucceeded = await http(fixtureValue.base, `/api/jobs/${retriedJob?.id}/retry`, {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {},
+	});
+	assert.equal(retrySucceeded.status, 409);
+	const unknownJob = await http(fixtureValue.base, '/api/jobs/missing/retry', {method: 'POST', token: fixtureValue.token, body: {}});
+	assert.equal(unknownJob.status, 404);
+	const unknownCancel = await http(fixtureValue.base, '/api/jobs/missing/cancel', {method: 'POST', token: fixtureValue.token, body: {}});
+	assert.equal(unknownCancel.status, 404);
+	assert.ok((await state(fixtureValue.base, fixtureValue.token)).jobs.length > before);
+});
+
+test('update validates selections against current state and reports per-repository results', async (context) => {
+	const fixtureValue = await fixture(context);
+	await fixtureValue.server.whenIdle();
+	const invalidBodies: {readonly body: unknown; readonly status: number; readonly pattern: RegExp}[] = [
+		{body: {selection: []}, status: 400, pattern: /Too small/},
+		{body: {selection: [{repository: 'unknown', id: 'x', target: '1.1.0'}]}, status: 400, pattern: /Unknown repository/},
+		{
+			body: {
+				selection: [
+					{repository: 'alpha', id: '.:dependencies:pkg-a', target: '1.1.0'},
+					{repository: 'alpha', id: '.:dependencies:pkg-a', target: '1.1.0'},
+				],
+			},
+			status: 400,
+			pattern: /Duplicate selection/,
+		},
+		{body: {selection: [{repository: 'gamma', id: '.:dependencies:pkg-g', target: '1.1.0'}]}, status: 409, pattern: /read-only/},
+		{body: {selection: [{repository: 'missing', id: '.:dependencies:x', target: '1.1.0'}]}, status: 409, pattern: /unavailable/},
+		{
+			body: {selection: [{repository: 'problem', id: '.:dependencies:pkg-problem', target: '1.1.0'}]},
+			status: 409,
+			pattern: /scan problems/,
+		},
+		{body: {selection: [{repository: 'skip', id: '.:dependencies:x', target: '1.1.0'}]}, status: 409, pattern: /skipped/},
+		{
+			body: {selection: [{repository: 'alpha', id: '.:dependencies:unknown', target: '1.1.0'}]},
+			status: 409,
+			pattern: /no longer available/,
+		},
+		{body: {selection: [{repository: 'alpha', id: '.:dependencies:pkg-a', target: '9.9.9'}]}, status: 409, pattern: /target changed/},
+	];
+	for (const invalid of invalidBodies) {
+		const response = await http(fixtureValue.base, '/api/update', {method: 'POST', token: fixtureValue.token, body: invalid.body});
+		assert.equal(response.status, invalid.status, `${JSON.stringify(invalid.body)} -> ${response.text}`);
+		assert.match(String((response.data as {error: string}).error), invalid.pattern);
+	}
+
+	const selected = {repository: 'alpha', id: '.:dependencies:pkg-a', target: '1.1.0'};
+	const updateResponse = await http(fixtureValue.base, '/api/update', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {selection: [selected]},
+	});
+	assert.equal(updateResponse.status, 202);
+	const updateJob = jobFrom(updateResponse);
+	assert.equal(updateJob.label, 'Update pkg-a in alpha');
+	await fixtureValue.server.whenIdle();
+	const updatedState = await state(fixtureValue.base, fixtureValue.token);
+	const finished = updatedState.jobs.find((job) => job.id === updateJob.id);
+	assert.equal(finished?.status, 'succeeded');
+	assert.equal(finished?.result?.updated, 1);
+	assert.deepEqual(finished?.result?.changedFiles, [{repository: 'alpha', path: 'package-lock.json'}]);
+	assert.equal(updatedState.repositories.find(({name}) => name === 'alpha')?.report?.findings.length, 0);
+	assert.equal(fixtureValue.updateCalls[0]?.config.verify?.[0], 'npm');
+	assert.deepEqual(fixtureValue.updateCalls[0]?.selections, [{id: selected.id, target: selected.target}]);
+
+	fixtureValue.updateOverrides.set('beta', () => {
+		throw new Error('Verification rejected the update.');
+	});
+	const failedResponse = await http(fixtureValue.base, '/api/update', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {selection: [{repository: 'beta', id: '.:dependencies:pkg-b', target: '1.1.0'}]},
+	});
+	const failedJob = jobFrom(failedResponse);
+	await fixtureValue.server.whenIdle();
+	const failedState = await state(fixtureValue.base, fixtureValue.token);
+	const failed = failedState.jobs.find((job) => job.id === failedJob.id);
+	assert.equal(failed?.status, 'failed');
+	assert.match(failed?.result?.failures[0]?.message ?? '', /Verification rejected/);
+	assert.equal(failedState.repositories.find(({name}) => name === 'beta')?.report?.findings.length, 1);
+
+	fixtureValue.updateOverrides.delete('beta');
+	const retry = await http(fixtureValue.base, `/api/jobs/${failedJob.id}/retry`, {method: 'POST', token: fixtureValue.token, body: {}});
+	assert.equal(retry.status, 202);
+	assert.equal(jobFrom(retry).label, 'Retry: Update pkg-b in beta');
+	await fixtureValue.server.whenIdle();
+	const retriedState = await state(fixtureValue.base, fixtureValue.token);
+	const retryJob = retriedState.jobs.find((job) => job.id === (retry.data as {job: {id: string}}).job.id);
+	assert.equal(retryJob?.status, 'succeeded');
+
+	const multi = await http(fixtureValue.base, '/api/update', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {
+			selection: [
+				{repository: 'alpha', id: '.:dependencies:pkg-a', target: '1.1.0'},
+				{repository: 'beta', id: '.:dependencies:pkg-b', target: '1.1.0'},
+			],
+		},
+	});
+	assert.equal(multi.status, 409);
+});
+
+test('persists and removes defer rules and exposes local change inspection', async (context) => {
+	const fixtureValue = await fixture(context);
+	await fixtureValue.server.whenIdle();
+	const before = await readFile(join(fixtureValue.root, 'dependency-maintainer.fleet.json'), 'utf8');
+	assert.match(before, /"localPaths"/);
+
+	const invalidReason = await http(fixtureValue.base, '/api/defer', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {repository: 'alpha', package: 'pkg-a', project: '.', to: '*', reason: '   '},
+	});
+	assert.equal(invalidReason.status, 400);
+	assert.match(String((invalidReason.data as {error: string}).error), /reason is required/);
+	const invalidRange = await http(fixtureValue.base, '/api/defer', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {repository: 'alpha', package: 'pkg-a', project: '.', to: 'not-a-range', reason: 'Wait.'},
+	});
+	assert.equal(invalidRange.status, 400);
+	assert.match(String((invalidRange.data as {error: string}).error), /Invalid defer rule/);
+	const skipped = await http(fixtureValue.base, '/api/defer', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {repository: 'skip', package: 'pkg-a', to: '*', reason: 'Wait.'},
+	});
+	assert.equal(skipped.status, 409);
+
+	const added = await http(fixtureValue.base, '/api/defer', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {repository: 'alpha', package: 'pkg-a', project: '.', to: '>=2', reason: 'Wait for v2 compatibility.'},
+	});
+	assert.equal(added.status, 202);
+	await fixtureValue.server.whenIdle();
+	let current = await state(fixtureValue.base, fixtureValue.token);
+	assert.deepEqual(current.repositories.find(({name}) => name === 'alpha')?.deferRules, [
+		{index: 0, package: 'pkg-a', project: '.', to: '>=2', reason: 'Wait for v2 compatibility.'},
+	]);
+	const stored = JSON.parse(await readFile(join(fixtureValue.root, 'dependency-maintainer.fleet.json'), 'utf8')) as {
+		repositories: {scanOverrides: {alpha: {defer: {package: string; to: string; reason: string}[]}}};
+	};
+	assert.equal(stored.repositories.scanOverrides.alpha.defer[0]?.to, '>=2');
+	assert.ok(fixtureValue.scanCalls.at(-1)?.config.includes('pkg-a@>=2'));
+
+	const replaced = await http(fixtureValue.base, '/api/defer', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {repository: 'alpha', package: 'pkg-a', project: '.', to: '>=2', reason: 'Updated reason.'},
+	});
+	assert.equal(replaced.status, 202);
+	await fixtureValue.server.whenIdle();
+	current = await state(fixtureValue.base, fixtureValue.token);
+	assert.equal(current.repositories.find(({name}) => name === 'alpha')?.deferRules.length, 1);
+	assert.equal(current.repositories.find(({name}) => name === 'alpha')?.deferRules[0]?.reason, 'Updated reason.');
+
+	const removed = await http(fixtureValue.base, '/api/defer', {
+		method: 'DELETE',
+		token: fixtureValue.token,
+		body: {repository: 'alpha', index: 0},
+	});
+	assert.equal(removed.status, 202);
+	await fixtureValue.server.whenIdle();
+	current = await state(fixtureValue.base, fixtureValue.token);
+	assert.deepEqual(current.repositories.find(({name}) => name === 'alpha')?.deferRules, []);
+	const storedAfter = JSON.parse(await readFile(join(fixtureValue.root, 'dependency-maintainer.fleet.json'), 'utf8')) as {
+		repositories: {scanOverrides: Record<string, unknown>};
+	};
+	assert.equal(storedAfter.repositories.scanOverrides['alpha'], undefined);
+
+	const invalidIndex = await http(fixtureValue.base, '/api/defer', {
+		method: 'DELETE',
+		token: fixtureValue.token,
+		body: {repository: 'alpha', index: 9},
+	});
+	assert.equal(invalidIndex.status, 400);
+	const unknownRepo = await http(fixtureValue.base, '/api/defer', {
+		method: 'DELETE',
+		token: fixtureValue.token,
+		body: {repository: 'unknown', index: 0},
+	});
+	assert.equal(unknownRepo.status, 404);
+
+	const changes = await http(fixtureValue.base, '/api/repositories/alpha/changes', {token: fixtureValue.token});
+	assert.equal(changes.status, 200);
+	assert.equal((changes.data as RepositoryChanges).diff, 'diff --git a/package-lock.json b/package-lock.json\n+updated');
+	const readOnlyChanges = await http(fixtureValue.base, '/api/repositories/gamma/changes', {token: fixtureValue.token});
+	assert.equal(readOnlyChanges.status, 409);
+	const invalidEncoding = await http(fixtureValue.base, '/api/repositories/%E0%A4%A/changes', {token: fixtureValue.token});
+	assert.equal(invalidEncoding.status, 400);
+	fixtureValue.changesOverrides.set('alpha', () => {
+		throw new Error('Not a git repository.');
+	});
+	const brokenChanges = await http(fixtureValue.base, '/api/repositories/alpha/changes', {token: fixtureValue.token});
+	assert.equal(brokenChanges.status, 400);
+	assert.match(String((brokenChanges.data as {error: string}).error), /Not a git repository/);
+});
+
+test('server shutdown cancels operations, aborts through its signal, and handles all-skipped inventories', async (context) => {
+	const fixtureValue = await fixture(context, {allSkipped: true});
+	await fixtureValue.server.whenIdle();
+	const refresh = await http(fixtureValue.base, '/api/refresh', {method: 'POST', token: fixtureValue.token, body: {}});
+	assert.equal(refresh.status, 409);
+	assert.match(String((refresh.data as {error: string}).error), /No repositories/);
+	await fixtureValue.server.close();
+	await fixtureValue.server.close();
+
+	const controller = new AbortController();
+	const root = await temporary(context);
+	const config = await readFleetConfig(root, undefined);
+	const gate = deferred<FleetRepository>();
+	let scanStarted!: () => void;
+	const started = new Promise<void>((ready) => {
+		scanStarted = ready;
+	});
+	const server = await startDashboardServer({
+		root,
+		config,
+		configPath: join(root, 'dependency-maintainer.fleet.json'),
+		token: 'github-token',
+		apiUrl: 'https://api.github.example',
+		signal: controller.signal,
+		dependencies: {
+			listRepositories: () => Promise.resolve({owner: 'owner', repositories: [repository('alpha')]}),
+			scanRepository: (_repo, scanOptions) => {
+				scanStarted();
+				return new Promise<FleetRepository>((resolve, reject) => {
+					const abort = (): void => {
+						reject(new Error('Interrupted.'));
+					};
+					scanOptions.signal.addEventListener('abort', abort, {once: true});
+					if (scanOptions.signal.aborted) {
+						abort();
+					}
+					void gate.promise.then(() => resolve(report('alpha')));
+				});
+			},
+			updateRepository: () => Promise.resolve({changed: [], updates: []}),
+			changes: () => Promise.resolve({repository: 'alpha', files: [], diff: ''}),
+		},
+	});
+	await started;
+	const queued = server.service.refresh();
+	assert.equal(queued.status, 'queued');
+	controller.abort();
+	await server.whenIdle();
+	await server.close();
+	const snapshot = server.service.snapshot();
+	assert.ok(snapshot.jobs.some((job) => job.status === 'cancelled'));
+});
+
+test('renderWebDashboard escapes its token and embeds a valid browser script', () => {
+	const html = renderWebDashboard('abc<&"');
+	assert.match(html, /<meta name="dashboard-token" content="abc&lt;&amp;&quot;">/);
+	assert.match(html, /Copy AI prompt/);
+	assert.match(html, /Update selected/);
+	const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
+	assert.doesNotThrow(() => new Script(script));
+});

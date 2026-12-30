@@ -1,0 +1,883 @@
+import {randomUUID} from 'node:crypto';
+import {stat} from 'node:fs/promises';
+
+import {type Config, deferSchema, errorMessage} from './config.js';
+import {addFleetDeferRule, type FleetConfig, localRepositoryPath, removeFleetDeferRule, scanConfigFor} from './fleetConfig.js';
+import {fleetRepositorySkipReason, type FleetRepository, scanFleetRepository, skippedFleetRepository} from './fleet.js';
+import {listRepositories, type Repository} from './github.js';
+import {repositoryChanges, type RepositoryChanges} from './repositoryChanges.js';
+import {updateRepository, type RepositoryUpdateResult} from './repositoryUpdate.js';
+
+export type DashboardJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+export type DashboardJobKind = 'refresh' | 'update';
+
+export type DashboardSelection = {
+	readonly repository: string;
+	readonly id: string;
+	readonly target: string;
+};
+
+export type DashboardDeferRule = {
+	readonly index: number;
+	readonly package: string;
+	readonly project: string | null;
+	readonly to: string;
+	readonly reason: string;
+};
+
+export type DashboardRepository = {
+	readonly name: string;
+	readonly url: string;
+	readonly localPath: string | null;
+	readonly private: boolean;
+	readonly archived: boolean;
+	readonly fork: boolean;
+	readonly writable: boolean;
+	readonly busy: boolean;
+	readonly scannedAt: string | null;
+	readonly report: FleetRepository | null;
+	readonly deferRules: readonly DashboardDeferRule[];
+};
+
+export type DashboardJobResult = {
+	readonly updated: number;
+	readonly changedFiles: readonly {readonly repository: string; readonly path: string}[];
+	readonly failures: readonly {readonly repository: string; readonly message: string}[];
+};
+
+export type DashboardJob = {
+	readonly id: string;
+	readonly kind: DashboardJobKind;
+	readonly label: string;
+	readonly status: DashboardJobStatus;
+	readonly repositoryNames: readonly string[];
+	readonly findingIds: readonly string[];
+	readonly createdAt: string;
+	readonly startedAt: string | null;
+	readonly finishedAt: string | null;
+	readonly progress: {readonly completed: number; readonly total: number; readonly current: string | null};
+	readonly message: string | null;
+	readonly logs: readonly string[];
+	readonly result: DashboardJobResult | null;
+};
+
+export type DashboardState = {
+	readonly version: 1;
+	readonly root: string;
+	readonly owner: string;
+	readonly generatedAt: string;
+	readonly repositories: readonly DashboardRepository[];
+	readonly jobs: readonly DashboardJob[];
+};
+
+export type DashboardDependencies = {
+	readonly listRepositories: typeof listRepositories;
+	readonly scanRepository: typeof scanFleetRepository;
+	readonly updateRepository: typeof updateRepository;
+	readonly changes: typeof repositoryChanges;
+};
+
+export type DashboardServiceOptions = {
+	readonly root: string;
+	readonly config: FleetConfig;
+	readonly configPath: string;
+	readonly owner?: string;
+	readonly token: string;
+	readonly apiUrl: string;
+	readonly defaultMinimumReleaseAge?: number;
+	readonly extraDefer?: readonly Config['defer'][number][];
+	readonly signal?: AbortSignal;
+	readonly dependencies?: Partial<DashboardDependencies>;
+};
+
+export type DeferInput = {
+	readonly repository: string;
+	readonly package: string;
+	readonly project?: string;
+	readonly to?: string;
+	readonly reason: string;
+};
+
+type RefreshSpec = {
+	readonly kind: 'refresh';
+	readonly repositoryNames: readonly string[];
+	readonly label: string;
+};
+
+type UpdateSpec = {
+	readonly kind: 'update';
+	readonly selections: readonly DashboardSelection[];
+	readonly repositoryNames: readonly string[];
+	readonly label: string;
+};
+
+type JobSpec = RefreshSpec | UpdateSpec;
+
+type JobRecord = {
+	readonly id: string;
+	readonly kind: DashboardJobKind;
+	readonly label: string;
+	status: DashboardJobStatus;
+	readonly repositoryNames: readonly string[];
+	readonly findingIds: readonly string[];
+	readonly createdAt: string;
+	startedAt: string | null;
+	finishedAt: string | null;
+	completed: number;
+	readonly total: number;
+	current: string | null;
+	message: string | null;
+	readonly logs: string[];
+	result: DashboardJobResult | null;
+	readonly spec: JobSpec;
+	controller: AbortController | null;
+};
+
+type RepositoryState = {
+	readonly repository: Repository;
+	report: FleetRepository | null;
+	scannedAt: string | null;
+	localReady: boolean;
+};
+
+export class DashboardError extends Error {
+	readonly status: number;
+
+	constructor(message: string, status = 400) {
+		super(message);
+		this.status = status;
+	}
+}
+
+const defaults: DashboardDependencies = {
+	listRepositories,
+	scanRepository: scanFleetRepository,
+	updateRepository,
+	changes: repositoryChanges,
+};
+
+async function directoryExists(path: string | null): Promise<boolean> {
+	if (path === null) {
+		return false;
+	}
+	try {
+		return (await stat(path)).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
+const HISTORY_LIMIT = 100;
+
+/** Owns the live repository snapshots, operation queue, and persistent defer rules. */
+export class DashboardService {
+	private readonly root: string;
+	private readonly configPath: string;
+	private readonly token: string;
+	private readonly apiUrl: string;
+	private readonly defaultMinimumReleaseAge: number | undefined;
+	private readonly extraDefer: readonly Config['defer'][number][];
+	private readonly dependencies: DashboardDependencies;
+	private readonly ownerName: string;
+	private readonly repositories = new Map<string, RepositoryState>();
+	private readonly jobs: JobRecord[] = [];
+	private readonly running = new Map<string, {readonly record: JobRecord; readonly promise: Promise<void>}>();
+	private readonly listeners = new Set<() => void>();
+	private readonly idleWaiters: (() => void)[] = [];
+	private readonly lifetime = new AbortController();
+	private persistedConfig: FleetConfig;
+	private configOperations: Promise<void> = Promise.resolve();
+	private stopping = false;
+	private stopPromise: Promise<void> | undefined;
+
+	constructor(options: DashboardServiceOptions, listed: {readonly owner: string; readonly repositories: readonly Repository[]}) {
+		this.root = options.root;
+		this.configPath = options.configPath;
+		this.token = options.token;
+		this.apiUrl = options.apiUrl;
+		this.defaultMinimumReleaseAge = options.defaultMinimumReleaseAge;
+		this.extraDefer = options.extraDefer ?? [];
+		this.dependencies = {...defaults, ...options.dependencies};
+		this.persistedConfig = options.config;
+		this.ownerName = listed.owner;
+		for (const repository of listed.repositories) {
+			this.repositories.set(repository.name, {repository, report: null, scannedAt: null, localReady: false});
+		}
+	}
+
+	/** Lists GitHub repositories, prepares local mappings, and queues the initial scan. */
+	static async create(options: DashboardServiceOptions): Promise<DashboardService> {
+		const dependencies = {...defaults, ...options.dependencies};
+		const signal = options.signal ?? new AbortController().signal;
+		const listed = await dependencies.listRepositories({
+			owner: options.owner ?? options.config.owner,
+			apiUrl: options.apiUrl,
+			token: options.token,
+			signal,
+		});
+		const service = new DashboardService(options, listed);
+		if (options.signal !== undefined) {
+			service.forwardAbort(options.signal);
+		}
+		await service.prepareRepositories();
+		const active: string[] = [];
+		for (const [name, state] of service.repositories) {
+			const reason = fleetRepositorySkipReason(state.repository, service.persistedConfig.repositories);
+			if (reason === null) {
+				active.push(name);
+			} else {
+				state.report = skippedFleetRepository(service.root, service.persistedConfig, state.repository, reason);
+				state.scannedAt = new Date().toISOString();
+			}
+		}
+		if (!options.signal?.aborted) {
+			service.enqueue({kind: 'refresh', repositoryNames: active, label: 'Initial refresh'});
+		}
+		return service;
+	}
+
+	private forwardAbort(signal: AbortSignal): void {
+		const abort = (): void => {
+			void this.stop();
+		};
+		if (signal.aborted) {
+			abort();
+		} else {
+			signal.addEventListener('abort', abort, {once: true});
+		}
+	}
+
+	private async prepareRepositories(): Promise<void> {
+		await Promise.all(
+			[...this.repositories.values()].map(async (state) => {
+				const localPath = localRepositoryPath(this.root, this.persistedConfig, state.repository.name);
+				state.localReady = await directoryExists(localPath);
+			}),
+		);
+	}
+
+	private effectiveConfig(): FleetConfig {
+		if (this.extraDefer.length === 0) {
+			return this.persistedConfig;
+		}
+		return {
+			...this.persistedConfig,
+			scan: {...this.persistedConfig.scan, defer: [...this.persistedConfig.scan.defer, ...this.extraDefer]},
+		};
+	}
+
+	private configFor(repository: string): Config {
+		return scanConfigFor(this.effectiveConfig(), repository);
+	}
+
+	private requireRepository(name: string): RepositoryState {
+		const state = this.repositories.get(name);
+		if (!state) {
+			throw new DashboardError(`Unknown repository: ${name}.`, 404);
+		}
+		return state;
+	}
+
+	private isBusy(name: string): boolean {
+		return this.jobs.some((job) => (job.status === 'queued' || job.status === 'running') && job.repositoryNames.includes(name));
+	}
+
+	private snapshotJob(record: JobRecord): DashboardJob {
+		return {
+			id: record.id,
+			kind: record.kind,
+			label: record.label,
+			status: record.status,
+			repositoryNames: [...record.repositoryNames],
+			findingIds: [...record.findingIds],
+			createdAt: record.createdAt,
+			startedAt: record.startedAt,
+			finishedAt: record.finishedAt,
+			progress: {completed: record.completed, total: record.total, current: record.current},
+			message: record.message,
+			logs: [...record.logs],
+			result:
+				record.result === null
+					? null
+					: {
+							updated: record.result.updated,
+							changedFiles: record.result.changedFiles.map((file) => ({...file})),
+							failures: record.result.failures.map((failure) => ({...failure})),
+						},
+		};
+	}
+
+	private snapshotRepository(state: RepositoryState): DashboardRepository {
+		const name = state.repository.name;
+		const localPath = localRepositoryPath(this.root, this.persistedConfig, name);
+		const override = this.persistedConfig.repositories.scanOverrides[name];
+		const deferRules = (override?.defer ?? []).map((rule, index) => ({
+			index,
+			package: rule.package,
+			project: rule.project ?? null,
+			to: rule.to,
+			reason: rule.reason,
+		}));
+		const skipped = state.report?.status === 'skipped';
+		return {
+			name,
+			url: state.repository.url,
+			localPath,
+			private: state.repository.private,
+			archived: state.repository.archived,
+			fork: state.repository.fork,
+			writable: !skipped && localPath !== null && state.localReady,
+			busy: this.isBusy(name),
+			scannedAt: state.scannedAt,
+			report: state.report,
+			deferRules,
+		};
+	}
+
+	/** Returns a detached snapshot suitable for JSON serialization. */
+	snapshot(): DashboardState {
+		return {
+			version: 1,
+			root: this.root,
+			owner: this.ownerName,
+			generatedAt: new Date().toISOString(),
+			repositories: [...this.repositories.values()].map((state) => this.snapshotRepository(state)),
+			jobs: [...this.jobs].reverse().map((record) => this.snapshotJob(record)),
+		};
+	}
+
+	/** Registers a change listener and returns its unsubscribe callback. */
+	subscribe(listener: () => void): () => void {
+		this.listeners.add(listener);
+		return () => {
+			this.listeners.delete(listener);
+		};
+	}
+
+	private emit(): void {
+		for (const listener of this.listeners) {
+			listener();
+		}
+	}
+
+	private enqueue(spec: JobSpec): DashboardJob {
+		const now = new Date().toISOString();
+		const findingIds = spec.kind === 'update' ? spec.selections.map((selection) => selection.id) : [];
+		const record: JobRecord = {
+			id: randomUUID(),
+			kind: spec.kind,
+			label: spec.label,
+			status: 'queued',
+			repositoryNames: [...spec.repositoryNames],
+			findingIds,
+			createdAt: now,
+			startedAt: null,
+			finishedAt: null,
+			completed: 0,
+			total: spec.repositoryNames.length,
+			current: null,
+			message: null,
+			logs: [],
+			result: null,
+			spec,
+			controller: null,
+		};
+		this.jobs.push(record);
+		this.trimHistory();
+		this.emit();
+		this.pump();
+		return this.snapshotJob(record);
+	}
+
+	private trimHistory(): void {
+		while (this.jobs.length > HISTORY_LIMIT) {
+			const index = this.jobs.findIndex((job) => job.status !== 'queued' && job.status !== 'running');
+			if (index === -1) {
+				return;
+			}
+			this.jobs.splice(index, 1);
+		}
+	}
+
+	private pump(): void {
+		if (this.stopping) {
+			this.resolveIdleIfReady();
+			return;
+		}
+		const limit = this.persistedConfig.concurrency;
+		while (this.running.size < limit) {
+			const busyNames = new Set([...this.running.values()].flatMap(({record}) => record.repositoryNames));
+			const record = this.jobs.find((job) => job.status === 'queued' && job.repositoryNames.every((name) => !busyNames.has(name)));
+			if (!record) {
+				break;
+			}
+			this.startJob(record);
+		}
+		this.resolveIdleIfReady();
+	}
+
+	private resolveIdleIfReady(): void {
+		if (this.running.size === 0 && !this.jobs.some((job) => job.status === 'queued')) {
+			for (const waiter of this.idleWaiters.splice(0)) {
+				waiter();
+			}
+		}
+	}
+
+	private startJob(record: JobRecord): void {
+		const controller = new AbortController();
+		record.controller = controller;
+		record.status = 'running';
+		record.startedAt = new Date().toISOString();
+		record.current = record.repositoryNames[0] ?? null;
+		record.message = 'Starting...';
+		const promise = this.executeJob(record, controller.signal);
+		this.running.set(record.id, {record, promise});
+		this.emit();
+		void promise.then(() => {
+			this.finishJob(record);
+		});
+	}
+
+	private finishJob(record: JobRecord): void {
+		record.finishedAt ??= new Date().toISOString();
+		record.current = null;
+		record.controller = null;
+		this.running.delete(record.id);
+		this.emit();
+		this.pump();
+		this.resolveIdleIfReady();
+	}
+
+	private async executeJob(record: JobRecord, signal: AbortSignal): Promise<void> {
+		try {
+			if (record.spec.kind === 'refresh') {
+				await this.executeRefresh(record, record.spec, signal);
+			} else {
+				await this.executeUpdate(record, record.spec, signal);
+			}
+			signal.throwIfAborted();
+			if (record.status === 'running') {
+				record.status = 'succeeded';
+				record.message ??= 'Completed.';
+			}
+		} catch (error) {
+			if (signal.aborted) {
+				record.status = 'cancelled';
+				record.message = 'Cancelled.';
+			} else {
+				record.status = 'failed';
+				record.message = errorMessage(error);
+			}
+			record.logs.push(record.message);
+		}
+	}
+
+	private async scanOne(name: string, signal: AbortSignal): Promise<FleetRepository> {
+		const state = this.requireRepository(name);
+		const localPath = localRepositoryPath(this.root, this.persistedConfig, name);
+		state.localReady = await directoryExists(localPath);
+		const report = await this.dependencies.scanRepository(state.repository, {
+			root: this.root,
+			config: this.effectiveConfig(),
+			token: this.token,
+			apiUrl: this.apiUrl,
+			signal,
+			useLocalPaths: true,
+			requireVerification: localPath !== null,
+			...(this.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: this.defaultMinimumReleaseAge}),
+		});
+		state.report = report;
+		state.scannedAt = new Date().toISOString();
+		state.localReady = await directoryExists(localPath);
+		return report;
+	}
+
+	private async executeRefresh(record: JobRecord, spec: RefreshSpec, signal: AbortSignal): Promise<void> {
+		const names = spec.repositoryNames;
+		let next = 0;
+		let completed = 0;
+		let failures = 0;
+		const worker = async (): Promise<void> => {
+			for (;;) {
+				signal.throwIfAborted();
+				const index = next++;
+				const name = names[index];
+				if (name === undefined) {
+					return;
+				}
+				record.current = name;
+				record.message = `Refreshing ${name}...`;
+				this.emit();
+				try {
+					const report = await this.scanOne(name, signal);
+					completed++;
+					record.logs.push(
+						report.status === 'error'
+							? `${name}: ${report.reason ?? 'Scan incomplete.'}`
+							: `${name}: refreshed (${report.totals.eligible} eligible update(s))`,
+					);
+				} catch (error) {
+					signal.throwIfAborted();
+					completed++;
+					failures++;
+					record.logs.push(`${name}: ${errorMessage(error)}`);
+				}
+				record.completed = completed;
+				this.emit();
+			}
+		};
+		await Promise.all(Array.from({length: Math.min(this.persistedConfig.concurrency, names.length)}, worker));
+		signal.throwIfAborted();
+		record.current = null;
+		if (failures > 0) {
+			record.status = 'failed';
+			record.message = `${failures} repository refresh failed.`;
+		} else {
+			record.message = `Refreshed ${completed} repository(ies).`;
+		}
+	}
+
+	private validateSelections(selections: readonly DashboardSelection[]): DashboardSelection[] {
+		if (selections.length === 0) {
+			throw new DashboardError('Select at least one eligible dependency update.');
+		}
+		const seen = new Set<string>();
+		const normalized: DashboardSelection[] = [];
+		for (const selection of selections) {
+			const state = this.repositories.get(selection.repository);
+			if (!state) {
+				throw new DashboardError(`Unknown repository: ${selection.repository}.`);
+			}
+			const key = `${selection.repository}\u0000${selection.id}`;
+			if (seen.has(key)) {
+				throw new DashboardError(`Duplicate selection: ${selection.id} in ${selection.repository}.`);
+			}
+			seen.add(key);
+			if (state.report === null) {
+				throw new DashboardError(`${selection.repository} has not been scanned yet.`, 409);
+			}
+			if (state.report.status === 'skipped') {
+				throw new DashboardError(`${selection.repository} is skipped by the fleet configuration.`, 409);
+			}
+			const localPath = localRepositoryPath(this.root, this.persistedConfig, selection.repository);
+			if (localPath === null) {
+				throw new DashboardError(`${selection.repository} has no mapped local checkout and is read-only.`, 409);
+			}
+			if (!state.localReady) {
+				throw new DashboardError(`Configured local checkout is unavailable: ${localPath}.`, 409);
+			}
+			if (state.report.problems.length > 0) {
+				throw new DashboardError(`${selection.repository} has scan problems. Resolve them and refresh before updating.`, 409);
+			}
+			const finding = state.report.findings.find((item) => item.id === selection.id);
+			if (!finding) {
+				throw new DashboardError(`Selection is stale: ${selection.id} is no longer available in ${selection.repository}.`, 409);
+			}
+			if (finding.status !== 'update' || finding.target === undefined) {
+				throw new DashboardError(`Selection is stale: ${selection.id} is no longer an eligible update.`, 409);
+			}
+			if (finding.target !== selection.target) {
+				throw new DashboardError(`Selection is stale: ${selection.id} target changed from ${selection.target} to ${finding.target}.`, 409);
+			}
+			normalized.push({repository: selection.repository, id: selection.id, target: finding.target});
+		}
+		return normalized;
+	}
+
+	private updateLabel(selections: readonly DashboardSelection[]): string {
+		const repositories = [...new Set(selections.map((selection) => selection.repository))];
+		if (selections.length === 1) {
+			const only = selections[0];
+			if (only === undefined) {
+				return 'Update dependency';
+			}
+			const finding = this.repositories.get(only.repository)?.report?.findings.find((item) => item.id === only.id);
+			return `Update ${finding?.package ?? only.id} in ${only.repository}`;
+		}
+		if (repositories.length === 1) {
+			return `Update ${selections.length} dependencies in ${repositories[0] ?? 'repository'}`;
+		}
+		return `Update ${selections.length} dependencies across ${repositories.length} repositories`;
+	}
+
+	/** Queues a refresh for all active repositories or one named repository. */
+	refresh(repository?: string): DashboardJob {
+		if (repository !== undefined) {
+			const state = this.requireRepository(repository);
+			if (fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) !== null) {
+				throw new DashboardError(`${repository} is skipped by the fleet configuration.`, 409);
+			}
+			return this.enqueue({kind: 'refresh', repositoryNames: [repository], label: `Refresh ${repository}`});
+		}
+		const names = [...this.repositories.values()]
+			.filter((state) => fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) === null)
+			.map((state) => state.repository.name);
+		if (names.length === 0) {
+			throw new DashboardError('No repositories are selected for scanning.', 409);
+		}
+		return this.enqueue({kind: 'refresh', repositoryNames: names, label: 'Refresh all repositories'});
+	}
+
+	/** Validates a dependency selection and queues a verified update operation. */
+	update(selections: readonly DashboardSelection[]): DashboardJob {
+		const normalized = this.validateSelections(selections);
+		const repositoryNames = [...new Set(normalized.map((selection) => selection.repository))].sort((left, right) =>
+			left.localeCompare(right, 'en'),
+		);
+		return this.enqueue({
+			kind: 'update',
+			selections: normalized,
+			repositoryNames,
+			label: this.updateLabel(normalized),
+		});
+	}
+
+	private async executeUpdate(record: JobRecord, spec: UpdateSpec, signal: AbortSignal): Promise<void> {
+		const result: {updated: number; changedFiles: {repository: string; path: string}[]; failures: {repository: string; message: string}[]} =
+			{
+				updated: 0,
+				changedFiles: [],
+				failures: [],
+			};
+		record.result = result;
+		const groups = new Map<string, DashboardSelection[]>();
+		for (const selection of spec.selections) {
+			const group = groups.get(selection.repository) ?? [];
+			group.push(selection);
+			groups.set(selection.repository, group);
+		}
+		let completed = 0;
+		for (const [name, selections] of groups) {
+			signal.throwIfAborted();
+			record.current = name;
+			record.message = `Updating ${name}...`;
+			this.emit();
+			const localPath = localRepositoryPath(this.root, this.persistedConfig, name);
+			if (localPath === null) {
+				const message = `${name} has no mapped local checkout.`;
+				result.failures.push({repository: name, message});
+				record.logs.push(`! ${name}: ${message}`);
+			} else {
+				try {
+					const updated: RepositoryUpdateResult = await this.dependencies.updateRepository({
+						root: localPath,
+						config: this.configFor(name),
+						selections: selections.map(({id, target}) => ({id, target})),
+						signal,
+						...(this.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: this.defaultMinimumReleaseAge}),
+					});
+					result.updated += updated.updates.length;
+					for (const path of updated.changed) {
+						result.changedFiles.push({repository: name, path});
+					}
+					record.logs.push(
+						`${name}: updated ${updated.updates.map((item) => `${item.package} ${item.current ?? '?'} -> ${item.target}`).join(', ')}`,
+					);
+					if (updated.changed.length > 0) {
+						record.logs.push(`${name}: changed ${updated.changed.join(', ')}`);
+					}
+					try {
+						const report = await this.scanOne(name, signal);
+						if (report.status === 'error') {
+							record.logs.push(`! ${name}: updated, but refresh reported ${report.reason ?? 'a scan problem'}`);
+						}
+					} catch (error) {
+						signal.throwIfAborted();
+						record.logs.push(`! ${name}: updated, but automatic refresh failed: ${errorMessage(error)}`);
+					}
+				} catch (error) {
+					if (signal.aborted) {
+						throw error;
+					}
+					const message = errorMessage(error);
+					result.failures.push({repository: name, message});
+					record.logs.push(`! ${name}: ${message}`);
+				}
+			}
+			completed++;
+			record.completed = completed;
+			record.result = {
+				updated: result.updated,
+				changedFiles: result.changedFiles.map((file) => ({...file})),
+				failures: result.failures.map((failure) => ({...failure})),
+			};
+			this.emit();
+		}
+		signal.throwIfAborted();
+		record.current = null;
+		if (result.failures.length > 0) {
+			record.status = 'failed';
+			record.message = `Updated ${result.updated} dependencies; ${result.failures.length} repository(ies) failed.`;
+		} else {
+			record.message = `Updated ${result.updated} dependencies in ${groups.size} repository(ies).`;
+		}
+	}
+
+	/** Cancels a queued or running operation. */
+	cancelJob(id: string): DashboardJob {
+		const record = this.jobs.find((job) => job.id === id);
+		if (!record) {
+			throw new DashboardError(`Unknown operation: ${id}.`, 404);
+		}
+		if (record.status === 'queued') {
+			record.status = 'cancelled';
+			record.finishedAt = new Date().toISOString();
+			record.message = 'Cancelled before start.';
+			this.emit();
+			this.pump();
+			this.resolveIdleIfReady();
+		} else if (record.status === 'running') {
+			record.controller?.abort();
+			record.message = 'Cancelling...';
+			this.emit();
+		} else {
+			throw new DashboardError(`Operation ${id} is already ${record.status}.`, 409);
+		}
+		return this.snapshotJob(record);
+	}
+
+	/** Requeues a failed or cancelled operation after revalidating its selection. */
+	retryJob(id: string): DashboardJob {
+		const record = this.jobs.find((job) => job.id === id);
+		if (!record) {
+			throw new DashboardError(`Unknown operation: ${id}.`, 404);
+		}
+		if (record.status !== 'failed' && record.status !== 'cancelled') {
+			throw new DashboardError(`Operation ${id} is ${record.status} and cannot be retried.`, 409);
+		}
+		if (record.spec.kind === 'update') {
+			const selections = this.validateSelections(record.spec.selections);
+			return this.enqueue({
+				kind: 'update',
+				selections,
+				repositoryNames: record.spec.repositoryNames,
+				label: `Retry: ${record.spec.label}`,
+			});
+		}
+		for (const name of record.spec.repositoryNames) {
+			this.requireRepository(name);
+		}
+		return this.enqueue({
+			kind: 'refresh',
+			repositoryNames: record.spec.repositoryNames,
+			label: `Retry: ${record.spec.label}`,
+		});
+	}
+
+	private serializeConfig<T>(operation: () => Promise<T>): Promise<T> {
+		const result = this.configOperations.then(operation, operation);
+		this.configOperations = result.then(
+			() => undefined,
+			() => undefined,
+		);
+		return result;
+	}
+
+	/** Persists a repository-specific defer rule and refreshes the repository. */
+	async addDefer(input: DeferInput): Promise<DashboardJob> {
+		const state = this.requireRepository(input.repository);
+		if (fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) !== null) {
+			throw new DashboardError(`${input.repository} is skipped by the fleet configuration.`, 409);
+		}
+		const reason = input.reason.trim();
+		if (reason.length === 0) {
+			throw new DashboardError('A reason is required to postpone an update.');
+		}
+		const to = input.to?.trim() || '*';
+		const rule = deferSchema.safeParse({
+			package: input.package,
+			...(input.project === undefined || input.project === '' ? {} : {project: input.project}),
+			to,
+			reason,
+		});
+		if (!rule.success) {
+			throw new DashboardError(`Invalid defer rule: ${rule.error.issues.map((issue) => issue.message).join(', ')}.`);
+		}
+		const job = await this.serializeConfig(async () => {
+			this.persistedConfig = await addFleetDeferRule(this.configPath, this.persistedConfig, input.repository, rule.data);
+			return this.refresh(input.repository);
+		});
+		this.emit();
+		return job;
+	}
+
+	/** Removes a persisted repository-specific defer rule and refreshes the repository. */
+	async removeDefer(repository: string, index: number): Promise<DashboardJob> {
+		const state = this.requireRepository(repository);
+		if (fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) !== null) {
+			throw new DashboardError(`${repository} is skipped by the fleet configuration.`, 409);
+		}
+		return this.serializeConfig(async () => {
+			try {
+				this.persistedConfig = await removeFleetDeferRule(this.configPath, this.persistedConfig, repository, index);
+			} catch (error) {
+				throw new DashboardError(errorMessage(error), 400);
+			}
+			const job = this.refresh(repository);
+			this.emit();
+			return job;
+		});
+	}
+
+	/** Reads uncommitted manifest and lockfile changes for a mapped local checkout. */
+	async changes(repository: string): Promise<RepositoryChanges> {
+		const state = this.requireRepository(repository);
+		const localPath = localRepositoryPath(this.root, this.persistedConfig, repository);
+		if (localPath === null) {
+			throw new DashboardError(`${repository} has no mapped local checkout and is read-only.`, 409);
+		}
+		if (!state.localReady) {
+			throw new DashboardError(`Configured local checkout is unavailable: ${localPath}.`, 409);
+		}
+		if (state.report === null) {
+			throw new DashboardError(`${repository} has not been scanned yet.`, 409);
+		}
+		try {
+			return await this.dependencies.changes(localPath, state.report, this.lifetime.signal);
+		} catch (error) {
+			throw new DashboardError(errorMessage(error), 400);
+		}
+	}
+
+	/** Waits until all queued and running operations have settled. */
+	whenIdle(): Promise<void> {
+		if (this.running.size === 0 && !this.jobs.some((job) => job.status === 'queued')) {
+			return Promise.resolve();
+		}
+		return new Promise((resolve) => {
+			this.idleWaiters.push(resolve);
+		});
+	}
+
+	/** Aborts active operations and stops the scheduler. */
+	stop(): Promise<void> {
+		if (this.stopPromise !== undefined) {
+			return this.stopPromise;
+		}
+		this.stopping = true;
+		this.lifetime.abort();
+		const now = new Date().toISOString();
+		for (const record of this.jobs) {
+			if (record.status === 'queued') {
+				record.status = 'cancelled';
+				record.finishedAt = now;
+				record.message = 'Cancelled because the server stopped.';
+			} else if (record.status === 'running') {
+				record.controller?.abort();
+			}
+		}
+		this.emit();
+		const running = [...this.running.values()].map(({promise}) => promise);
+		this.stopPromise = Promise.allSettled(running).then(() => {
+			this.emit();
+			this.resolveIdleIfReady();
+		});
+		return this.stopPromise;
+	}
+}
+
+/** Creates the live dashboard service and starts its initial repository scan. */
+export function createDashboardService(options: DashboardServiceOptions): Promise<DashboardService> {
+	return DashboardService.create(options);
+}
