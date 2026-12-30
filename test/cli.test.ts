@@ -1,14 +1,15 @@
 import {strict as assert} from 'node:assert';
 import {execFile} from 'node:child_process';
-import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
-import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 
 import {test, type TestContext} from 'vitest';
 import {z} from 'zod';
+
+import {temporary} from './temporary.js';
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
@@ -17,12 +18,6 @@ const fixtureReport = z.object({
 	findings: z.array(z.object({id: z.string(), status: z.string(), current: z.string(), latest: z.string(), target: z.string().optional()})),
 	problems: z.array(z.unknown()),
 });
-
-async function temporary(testContext: TestContext): Promise<string> {
-	const root = await mkdtemp(join(tmpdir(), 'dependency-maintainer-test-'));
-	testContext.onTestFinished(() => rm(root, {force: true, recursive: true}));
-	return root;
-}
 
 async function run(root: string, ...args: string[]): Promise<{stdout: string; stderr: string; code: number}> {
 	return runWithEnvironment(root, {}, ...args);
@@ -132,6 +127,10 @@ test('npm finds a safe in-range alternative, leaves files untouched on failure, 
 	assert.equal(data.problems.length, 0);
 	assert.deepEqual(data.findings, [{id: `.:dependencies:${name}`, status: 'update', current: '1.0.0', target: '1.1.0', latest: '2.0.0'}]);
 	assert.match(await readFile(join(root, 'report.html'), 'utf8'), /1\.0\.0.*2\.0\.0.*1\.1\.0/);
+	const explanation = await run(root, 'explain', `.:dependencies:${name}`);
+	assert.equal(explanation.code, 0, explanation.stderr);
+	assert.match(explanation.stdout, /1\.0\.0 → 2\.0\.0 \[candidate: 1\.1\.0\]/);
+	assert.match(explanation.stdout, /1 outdated, 1 eligible/);
 	const preview = await run(root, 'update', '--all');
 	assert.equal(preview.code, 0, preview.stderr);
 	assert.match(preview.stdout, /1\.0\.0 → 1\.1\.0/);
@@ -348,4 +347,37 @@ test('incomplete checks write reports and refuse batch application', async (cont
 	const applied = await run(root, 'update', '--all', '--apply');
 	assert.equal(applied.code, 2);
 	assert.match(applied.stderr, /scan was incomplete/);
+	const explanation = await run(root, 'explain', 'missing');
+	assert.equal(explanation.code, 2);
+	assert.match(explanation.stdout, /No supported lockfile/);
+	const missing = await run(root, 'update', 'missing');
+	assert.equal(missing.code, 2);
+	assert.match(missing.stderr, /No current finding/);
+	assert.match(missing.stdout, /No supported lockfile/);
+});
+
+test('linked and unsupported findings stay out of update eligibility', async (context) => {
+	const root = await temporary(context);
+	await writeFile(
+		join(root, 'package.json'),
+		JSON.stringify({
+			packageManager: 'npm@12',
+			dependencies: {local: 'file:../lib'},
+			peerDependencies: {peer: '^1'},
+		}),
+	);
+	const inventory = await run(root, 'discover');
+	assert.match(inventory.stdout, /no lockfile · no verification/);
+	const checked = await run(root, 'check', '--html', join(root, 'report.html'));
+	assert.equal(checked.code, 0, checked.stderr);
+	assert.match(checked.stdout, /0 outdated, 0 eligible/);
+	assert.match(checked.stdout, /linked  .:dependencies:local/);
+	const applied = await run(root, 'update', '.:peerDependencies:peer', '--apply');
+	assert.equal(applied.code, 1);
+	assert.match(applied.stdout, /unsupported.*peerDependencies:peer/);
+	for (const command of ['explain', 'update']) {
+		const missing = await run(root, command, 'missing');
+		assert.equal(missing.code, 1);
+		assert.match(missing.stderr, /No current finding/);
+	}
 });

@@ -1,7 +1,12 @@
+import {fileURLToPath} from 'node:url';
+
 import {defineConfig} from 'vitest/config';
 
 // Vite loads its configuration through the module's default export.
 export default defineConfig({
+	// Use the CLI's exact build and source maps in both processes. Mixing Vite's TS
+	// transform with tsc output counts some functions twice at different columns.
+	resolve: {alias: {'../src': fileURLToPath(new URL('./dist', import.meta.url))}},
 	test: {
 		environment: 'node',
 		include: ['test/**/*.test.ts'],

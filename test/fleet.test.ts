@@ -1,15 +1,16 @@
 import {strict as assert} from 'node:assert';
 import {execFile} from 'node:child_process';
-import {mkdir, mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {createServer, type Server as HttpServer} from 'node:http';
 import {createServer as createNetServer} from 'node:net';
-import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
 
 import {test, type TestContext} from 'vitest';
 import {z} from 'zod';
+
+import {temporary} from './temporary.js';
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
@@ -30,12 +31,6 @@ const fleetReport = z.object({
 		}),
 	),
 });
-
-async function temporary(context: TestContext): Promise<string> {
-	const root = await mkdtemp(join(tmpdir(), 'dependency-maintainer-fleet-'));
-	context.onTestFinished(() => rm(root, {force: true, recursive: true}));
-	return root;
-}
 
 async function run(root: string, env: Record<string, string>, ...args: string[]): Promise<{stdout: string; stderr: string; code: number}> {
 	try {
@@ -341,7 +336,7 @@ test('--open launches the saved report as one argument only on an interactive te
 	for (const path of ['report.html', 'custom report #1.html']) {
 		const checked = await run(root, tty, ...args, ...(path === 'report.html' ? [] : ['--html', path]));
 		assert.equal(checked.code, 0, checked.stderr);
-		assert.equal((await readFile(join(root, 'opened'), 'utf8')).trim(), await realpath(join(root, path)));
+		assert.equal((await readFile(join(root, 'opened'), 'utf8')).trim(), join(root, path));
 	}
 	await rm(launcher);
 	const failed = await run(root, tty, ...args);
