@@ -526,7 +526,8 @@ function repositoryCard(repository: FleetRepository): string {
 		<details${local ? ' open' : ''}>
 			<summary>
 				<span class="repo-heading"><strong>${escapeHtml(repository.name)}</strong><span class="status status-${escapeHtml(repository.status)}">${escapeHtml(statusLabels[repository.status])}</span></span>
-				<span class="repo-summary"><span>${escapeHtml(counts || statusLabels[repository.status])}</span><span class="muted">${meta.join(' · ')}</span></span>
+				<span class="repo-counts">${escapeHtml(counts || statusLabels[repository.status])}</span>
+				<span class="repo-meta muted">${meta.join(' · ')}</span>
 			</summary>
 			<div class="repo-body">${body}</div>
 		</details>
@@ -561,11 +562,15 @@ h4 { margin: 0; font-size: .95rem; }
 .search-label { flex: 1 1 260px; }
 .search-label input { width: 100%; padding: 6px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; font-size: .84rem; }
 .repository { margin: 10px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
-.repository > details > summary { cursor: pointer; padding: 12px 14px; }
+.repository > details > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; list-style: none; cursor: pointer; padding: 12px 14px; }
+.repository > details > summary::-webkit-details-marker { display: none; }
+.repository > details > summary::before { content: '▸'; flex: none; color: var(--muted); line-height: 1; transition: transform .15s; }
+.repository > details[open] > summary::before { transform: rotate(90deg); }
 .repository > details[open] > summary { border-bottom: 1px solid var(--line); }
 .repo-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .repo-heading strong { font-size: 1rem; }
-.repo-summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; margin-top: 4px; font-size: .84rem; }
+.repo-counts { font-size: .84rem; }
+.repo-meta { margin-left: auto; font-size: .84rem; text-align: right; }
 .status { display: inline-block; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: .72rem; font-weight: 600; color: var(--muted); }
 .status-updates, .status-review { color: var(--warn); }
 .status-clean { color: var(--good); }
@@ -603,7 +608,7 @@ thead th { color: var(--muted); font-weight: 500; }
 input[type='checkbox'] { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
 [hidden] { display: none !important; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-@media (max-width: 760px) { body { padding: 12px; } .selection-toolbar { grid-template-columns: minmax(0, 1fr); } .selection-actions { justify-content: flex-start; } .selection-toolbar { position: static; } }`;
+@media (max-width: 760px) { body { padding: 12px; } .selection-toolbar { grid-template-columns: minmax(0, 1fr); } .selection-actions { justify-content: flex-start; } .selection-toolbar { position: static; } .repo-meta { margin-left: 0; text-align: left; } }`;
 
 /** Renders the interactive dashboard for a single-checkout `check --html` report. */
 export function renderLocalDashboard(report: Report, root: string): string {
