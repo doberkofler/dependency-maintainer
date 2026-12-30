@@ -915,7 +915,9 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 		className: '',
 		value: '',
 		disabled: false,
+		scrollTop: 0,
 		addEventListener() {},
+		focus() {},
 		querySelectorAll() {
 			return [];
 		},
@@ -940,14 +942,19 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 		'globalThis.dashboardTest = { ' +
 			'renderRepository: function(repo) { state = {repositories: [repo]}; return renderRepository(repo); }, ' +
 			'renderRepositoryRow: function(repo) { state = {repositories: [repo]}; return renderRepositoryRow(repo); }, ' +
+			'openRepository: function(repo) { state = {repositories: [repo], jobs: []}; openRepositoryDetails(repo.name); }, ' +
+			'selectRepository: function(repo, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "repo-select"; }}; input.dataset = {repository: repo.name}; handleRepositoryChange({target: input}); }, ' +
+			'selectDependency: function(repo, id, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "update-select"; }}; input.dataset = {repository: repo.name, id: id}; handleRepositoryChange({target: input}); }, ' +
 			'orderRepositories: function(repos, jobs) { state = {repositories: repos, jobs: jobs || []}; statusFilter.value = "all"; sortSelect.value = "attention"; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
 			'setShowLinked: function(value) { showLinkedInput.checked = value; }, ' +
 			'renderProgress: function(job) { state = {repositories: [], jobs: [job]}; renderOperationProgress(); return operationProgressEl.innerHTML; } ' +
 			'};',
 	);
+	class FakeInput {}
 	const context = {
 		document,
 		window: {scrollY: 0, scrollTo() {}},
+		HTMLInputElement: FakeInput,
 		setInterval() {
 			return 0;
 		},
@@ -958,6 +965,9 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 			dashboardTest?: {
 				renderRepository: (repo: unknown) => string;
 				renderRepositoryRow: (repo: unknown) => string;
+				openRepository: (repo: unknown) => void;
+				selectRepository: (repo: unknown, checked: boolean) => void;
+				selectDependency: (repo: unknown, id: string, checked: boolean) => void;
 				orderRepositories: (repos: readonly unknown[], jobs?: readonly unknown[]) => string[];
 				setShowLinked: (value: boolean) => void;
 				renderProgress: (job: unknown) => string;
@@ -1071,6 +1081,35 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	assert.doesNotMatch(multiProjectHtml, /class="project-select"/);
 	assert.doesNotMatch(multiProjectHtml, /Update project/);
 	assert.match(multiProjectHtml, /Update repository/);
+	const repositoryInputs = elements.get('#repositories');
+	const drawerInputs = elements.get('#drawer-body');
+	assert(repositoryInputs && drawerInputs);
+	type InputStub = {dataset: Record<string, string>; checked: boolean; indeterminate: boolean; disabled: boolean};
+	const inputStub = (dataset: Record<string, string>): InputStub => ({dataset, checked: false, indeterminate: false, disabled: false});
+	const rowSelect = inputStub({repository: 'sample'});
+	const drawerSelect = inputStub({repository: 'sample'});
+	const updateSelect = inputStub({repository: 'sample', id: '.:dependencies:ready-package'});
+	const manualSelect = inputStub({repository: 'sample', id: '.:dependencies:manual-package'});
+	repositoryInputs['querySelectorAll'] = (selector: string) => (selector === '.repo-select' ? [rowSelect] : []);
+	drawerInputs['querySelectorAll'] = (selector: string) =>
+		selector === '.repo-select' ? [drawerSelect] : selector === '.update-select' ? [updateSelect, manualSelect] : [];
+	dashboardTest.openRepository(dashboardRepo);
+	dashboardTest.selectRepository(dashboardRepo, true);
+	assert.equal(updateSelect.checked, true);
+	assert.equal(manualSelect.checked, true);
+	assert.equal(rowSelect.checked, true);
+	assert.equal(drawerSelect.checked, true);
+	assert.equal(rowSelect.indeterminate, false);
+	dashboardTest.selectRepository(dashboardRepo, false);
+	assert.equal(updateSelect.checked, false);
+	assert.equal(manualSelect.checked, false);
+	assert.equal(rowSelect.checked, false);
+	dashboardTest.selectDependency(dashboardRepo, '.:dependencies:ready-package', true);
+	assert.equal(updateSelect.checked, true);
+	assert.equal(manualSelect.checked, false);
+	assert.equal(rowSelect.checked, false);
+	assert.equal(rowSelect.indeterminate, true);
+	assert.equal(drawerSelect.indeterminate, true);
 	const orderedRepos = [
 		{...dashboardRepo, name: 'alpha-clean', report: {...dashboardRepo.report, status: 'clean'}},
 		{...dashboardRepo, name: 'beta-error', report: {...dashboardRepo.report, status: 'error'}},

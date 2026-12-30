@@ -1132,6 +1132,14 @@ const clientScript = `<script>
 			input.indeterminate = count > 0 && count < findings.length;
 			input.disabled = findings.length === 0;
 		};
+		forEachRepositoryElement('.update-select', (input) => {
+			const repo = repoByName(input.dataset.repository);
+			const finding = repo ? findingFor(repo.name, input.dataset.id) : undefined;
+			if (repo && finding) {
+				input.checked = selected.has(selectionKey(repo.name, finding.id, finding.target || null));
+				input.indeterminate = false;
+			}
+		});
 		forEachRepositoryElement('.repo-select', (input) => {
 			const repo = repoByName(input.dataset.repository);
 			if (repo) {
@@ -1432,7 +1440,6 @@ const clientScript = `<script>
 				}
 			}
 		}
-		renderRepositories();
 		syncSelection();
 	});
 	selectAll.addEventListener('change', () => {
@@ -1443,7 +1450,6 @@ const clientScript = `<script>
 		} else {
 			selected = new Map();
 		}
-		renderRepositories();
 		syncSelection();
 	});
 	searchInput.addEventListener('input', renderRepositories);
@@ -1488,7 +1494,6 @@ const clientScript = `<script>
 			const repo = repoByName(target.dataset.repository);
 			if (repo) {
 				setFindingsSelection(repo, selectableFindings(repo), target.checked);
-				renderRepositories();
 				syncSelection();
 			}
 		}
