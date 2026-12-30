@@ -81,7 +81,7 @@ The server binds only to `127.0.0.1`, prints its URL, and starts scanning every 
 - Persisting repository-specific defer rules and directory exclusions in `dependency-maintainer.fleet.json`. Scan problems are grouped by cause and can be excluded directly from the dashboard.
 - Verification discovery: `verify` is preferred, `ci` is used as a warned fallback, and missing verification is shown explicitly.
 - Hiding linked local dependencies by default, with a toggle to display them; workspace packages are still scanned as projects in their own right.
-- Filtering by repository status and text, with attention-priority ordering (alphabetical within each status).
+- Filtering by repository status and text, with repositories always sorted alphabetically by name.
 
 Working copies are resolved in this order: an explicit `localPaths` entry, a sibling directory whose Git remote matches the repository, or a managed checkout under `.dependency-maintainer/workspaces/<owner>/<repository>`. Existing local working copies are used without pulling, resetting, or discarding local changes. A missing managed checkout is created on demand when an update starts; existing managed checkouts are reused and never cleaned automatically. Configured checkouts that are missing are reported and disabled. Refreshing a repository scans its current working directory again after a managed copy exists, or the scan cache before then. The dashboard shows whether a working copy was configured, discovered, or managed. Because Refresh changed compares repository inputs, it does not discover new dependency releases when the repository itself is unchanged; use Refresh all for that.
 

@@ -1330,14 +1330,14 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 		{...dashboardRepo, name: 'hotel-pending', report: null},
 	];
 	const expectedOrder = [
+		'alpha-clean',
+		'beta-error',
 		'charlie-updates',
 		'delta-review',
-		'beta-error',
-		'hotel-pending',
 		'echo-deferred',
-		'alpha-clean',
-		'golf-unsupported',
 		'foxtrot-skipped',
+		'golf-unsupported',
+		'hotel-pending',
 	];
 	assert.deepEqual(dashboardTest.orderRepositories(orderedRepos), expectedOrder);
 	assert.deepEqual(
