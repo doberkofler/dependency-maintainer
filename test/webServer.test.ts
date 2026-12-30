@@ -899,6 +899,9 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	assert.match(html, /Select CLI-compatible updates/);
 	assert.match(html, /data-action="copy-repo-ai"/);
 	assert.match(html, /data-action="copy-repo-cli"/);
+	assert.match(html, /id="repository-drawer"/);
+	assert.match(html, /id="drawer-title"/);
+	assert.match(html, /id="drawer-body"/);
 	const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
 	assert.doesNotThrow(() => new Script(script));
 
@@ -936,6 +939,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 		'void start();',
 		'globalThis.dashboardTest = { ' +
 			'renderRepository: function(repo) { state = {repositories: [repo]}; return renderRepository(repo); }, ' +
+			'renderRepositoryRow: function(repo) { state = {repositories: [repo]}; return renderRepositoryRow(repo); }, ' +
 			'setShowLinked: function(value) { showLinkedInput.checked = value; }, ' +
 			'renderProgress: function(job) { state = {repositories: [], jobs: [job]}; renderOperationProgress(); return operationProgressEl.innerHTML; } ' +
 			'};',
@@ -952,6 +956,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 		context as {
 			dashboardTest?: {
 				renderRepository: (repo: unknown) => string;
+				renderRepositoryRow: (repo: unknown) => string;
 				setShowLinked: (value: boolean) => void;
 				renderProgress: (job: unknown) => string;
 			};
@@ -1003,6 +1008,13 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 			],
 		}),
 	};
+	const rowHtml = dashboardTest.renderRepositoryRow(dashboardRepo);
+	assert.match(rowHtml, /class="repository-row" data-repository="sample"/);
+	assert.match(rowHtml, /class="repo-select"/);
+	assert.match(rowHtml, /data-action="details" data-repository="sample"/);
+	assert.match(rowHtml, />Details<\/button>/);
+	assert.match(rowHtml, /wc-discovered/);
+	assert.match(rowHtml, /Needs attention/);
 	const hiddenLinkedHtml = dashboardTest.renderRepository(dashboardRepo);
 	assert.doesNotMatch(hiddenLinkedHtml, /<details open>/);
 	assert.doesNotMatch(hiddenLinkedHtml, /internal-package/);

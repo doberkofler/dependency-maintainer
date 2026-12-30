@@ -4,126 +4,292 @@ function escapeHtml(text: string): string {
 	return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
-const styles = `:root { color-scheme: light dark; --bg: #f6f8fa; --surface: #ffffff; --ink: #1f2328; --muted: #57606a; --line: #d0d7de; --accent: #0969da; --accent-ink: #ffffff; --good: #1a7f37; --warn: #9a6700; --bad: #cf222e; --code: #eff1f3; }
-@media (prefers-color-scheme: dark) { :root { --bg: #0d1117; --surface: #161b22; --ink: #e6edf3; --muted: #8b949e; --line: #30363d; --accent: #388bfd; --accent-ink: #ffffff; --good: #3fb950; --warn: #d29922; --bad: #f85149; --code: #21262d; } }
+const styles = `:root {
+	color-scheme: light dark;
+	--bg: #f3f5f9;
+	--surface: #ffffff;
+	--surface-2: #f8fafc;
+	--surface-hover: #f1f5f9;
+	--ink: #0f172a;
+	--ink-2: #334155;
+	--muted: #64748b;
+	--line: #e2e8f0;
+	--line-strong: #cbd5e1;
+	--accent: #2563eb;
+	--accent-hover: #1d4ed8;
+	--accent-soft: #eff6ff;
+	--accent-ink: #ffffff;
+	--good: #15803d;
+	--good-soft: #ecfdf3;
+	--warn: #b45309;
+	--warn-soft: #fffbeb;
+	--bad: #dc2626;
+	--bad-soft: #fef2f2;
+	--code: #f1f5f9;
+	--shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 10px 30px rgba(15, 23, 42, .05);
+	--shadow-sm: 0 1px 2px rgba(15, 23, 42, .04);
+	--backdrop: rgba(15, 23, 42, .45);
+}
+@media (prefers-color-scheme: dark) {
+	:root {
+		--bg: #0b1017;
+		--surface: #121923;
+		--surface-2: #17202c;
+		--surface-hover: #1c2735;
+		--ink: #e6edf5;
+		--ink-2: #cbd5e1;
+		--muted: #8b98ab;
+		--line: #253040;
+		--line-strong: #364457;
+		--accent: #5b9cf6;
+		--accent-hover: #7ab0f8;
+		--accent-soft: rgba(91, 156, 246, .13);
+		--accent-ink: #08111f;
+		--good: #4ade80;
+		--good-soft: rgba(74, 222, 128, .12);
+		--warn: #fbbf24;
+		--warn-soft: rgba(251, 191, 36, .12);
+		--bad: #fb7185;
+		--bad-soft: rgba(251, 113, 133, .12);
+		--code: #1a2330;
+		--shadow: 0 1px 2px rgba(0, 0, 0, .24), 0 12px 34px rgba(0, 0, 0, .2);
+		--shadow-sm: 0 1px 2px rgba(0, 0, 0, .2);
+		--backdrop: rgba(2, 6, 23, .7);
+	}
+}
 * { box-sizing: border-box; }
-body { margin: 0; padding: 24px; background: var(--bg); color: var(--ink); font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; line-height: 1.45; }
-main { max-width: 1320px; margin: 0 auto; }
-h1 { margin: 0 0 4px; font-size: 1.6rem; }
-h2 { margin: 0 0 10px; font-size: 1.15rem; }
-h3 { margin: 0; font-size: 1rem; }
-h4 { margin: 0; font-size: .95rem; }
-.topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.top-actions, .selection-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+body {
+	margin: 0;
+	padding: 28px 24px 64px;
+	background: radial-gradient(900px 360px at 50% -160px, var(--accent-soft), transparent 70%), var(--bg);
+	color: var(--ink);
+	font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+	font-size: 14px;
+	line-height: 1.5;
+	-webkit-font-smoothing: antialiased;
+}
+main { max-width: 1360px; margin: 0 auto; }
+h1 { margin: 0; font-size: 1.55rem; font-weight: 750; line-height: 1.15; letter-spacing: -.03em; }
+h2 { margin: 0; font-size: 1.05rem; font-weight: 700; line-height: 1.3; letter-spacing: -.015em; }
+h3 { margin: 0; font-size: 1rem; font-weight: 650; }
+h4 { margin: 0; font-size: .92rem; font-weight: 650; }
+.topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.brand { display: flex; align-items: center; gap: 13px; min-width: 0; }
+.brand-mark { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 13px; background: linear-gradient(135deg, var(--accent), #7c3aed); color: #ffffff; box-shadow: 0 8px 20px rgba(37, 99, 235, .22); }
+.brand-copy { min-width: 0; }
+.page-status { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; margin-top: 5px; }
 .page-meta, .muted { color: var(--muted); font-size: .8rem; }
-button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; font-size: .82rem; cursor: pointer; }
-button.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 650; }
-button.danger { color: var(--bad); }
-button:hover:not(:disabled) { filter: brightness(.95); }
-button:disabled { opacity: .5; cursor: not-allowed; }
-button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.overview { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
-.metric { display: inline-flex; align-items: baseline; gap: 8px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: .82rem; }
-.metric-label { color: var(--muted); }
-.metric-count { font-size: 1.05rem; }
-.toolbar { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 14px; margin: 0 0 12px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
-.toolbar label { display: inline-flex; align-items: center; gap: 6px; font-size: .86rem; }
-#selection-count { color: var(--muted); font-size: .84rem; }
-.selection-hint { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .8rem; }
-.selection-hint:empty { display: none; }
-.filters { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-top: 8px; border-top: 1px solid var(--line); }
-.filters input[type='search'], .filters select { padding: 6px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; font-size: .84rem; }
-.filters input[type='search'] { flex: 1 1 260px; }
-.notice { min-height: 1.2em; margin: 8px 0; font-size: .86rem; }
-.notice.error { color: var(--bad); }
-.notice.ok { color: var(--good); }
-.connection { margin: 0 0 8px; color: var(--muted); font-size: .78rem; }
+.page-meta { margin: 0; overflow-wrap: anywhere; }
+.connection { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--muted); font-size: .76rem; white-space: nowrap; }
+.connection::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 3px var(--good-soft); }
+.connection.connecting::before { background: var(--muted); box-shadow: 0 0 0 3px var(--surface-2); }
 .connection.offline { color: var(--warn); }
-.operation-progress { grid-column: 1 / -1; padding-top: 8px; border-top: 1px solid var(--line); }
-.operation-row { margin: 6px 0 10px; }
+.connection.offline::before { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+.top-actions, .selection-actions, .repo-actions, .job-actions, .row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 11px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: .8rem; font-weight: 550; line-height: 1.2; white-space: nowrap; cursor: pointer; box-shadow: var(--shadow-sm); transition: background .15s, border-color .15s, color .15s, box-shadow .15s, opacity .15s; }
+button:hover:not(:disabled) { background: var(--surface-hover); }
+button.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 650; box-shadow: 0 4px 12px rgba(37, 99, 235, .18); }
+button.primary:hover:not(:disabled) { border-color: var(--accent-hover); background: var(--accent-hover); }
+button.danger { color: var(--bad); }
+button.danger:hover:not(:disabled) { border-color: var(--bad); background: var(--bad-soft); }
+button:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.overview { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1px; margin: 0 0 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--line); box-shadow: var(--shadow); overflow: hidden; }
+.metric { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 14px 16px 15px; background: var(--surface); }
+.metric-label { color: var(--muted); font-size: .69rem; font-weight: 650; line-height: 1.3; letter-spacing: .055em; text-transform: uppercase; }
+.metric-count { color: var(--ink); font-size: 1.55rem; font-weight: 750; line-height: 1.1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.toolbar { position: sticky; top: 12px; z-index: 10; margin: 0 0 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+.selection-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.selection-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.selection-summary label, .toggle-label { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); font-size: .82rem; cursor: pointer; }
+.selection-summary label { font-weight: 600; }
+#selection-count { display: inline-flex; align-items: center; min-height: 24px; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: .75rem; font-weight: 550; white-space: nowrap; }
+.selection-actions { margin-left: auto; }
+.action-divider { width: 1px; height: 24px; margin: 0 2px; background: var(--line); }
+.selection-hint { margin: 9px 0 0; padding-top: 9px; border-top: 1px solid var(--line); color: var(--muted); font-size: .78rem; line-height: 1.4; }
+.selection-hint:empty { display: none; }
+.filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-sm); }
+.search-field { position: relative; flex: 1 1 320px; min-width: 220px; }
+.search-icon { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.search-field input { width: 100%; height: 36px; padding: 0 12px 0 35px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: .82rem; }
+.search-field input::placeholder { color: var(--muted); opacity: .8; }
+.filter-field { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: .67rem; font-weight: 650; letter-spacing: .055em; text-transform: uppercase; }
+.filter-field select { height: 36px; min-width: 150px; padding: 0 30px 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: .81rem; font-weight: 400; letter-spacing: normal; text-transform: none; cursor: pointer; }
+.toggle-label { align-self: flex-end; height: 36px; padding: 0 6px; white-space: nowrap; }
+.notice { margin: 0; font-size: .82rem; }
+.notice:empty { display: none; }
+.notice.error, .notice.ok { margin-bottom: 12px; padding: 9px 12px; border: 1px solid var(--line); border-left-width: 3px; border-radius: 8px; }
+.notice.error { border-left-color: var(--bad); background: var(--bad-soft); color: var(--bad); }
+.notice.ok { border-left-color: var(--good); background: var(--good-soft); color: var(--good); }
+.operation-progress { margin: 0 0 18px; padding: 14px 16px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+.operation-row { margin: 0 0 16px; }
 .operation-row:last-child { margin-bottom: 0; }
-.operation-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .86rem; }
-.operation-row progress { width: 100%; height: 10px; margin: 6px 0 2px; accent-color: var(--accent); }
-.operation-row p { margin: 2px 0 0; color: var(--muted); font-size: .8rem; }
-.repo-blockers { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 6px; color: var(--warn); font-size: .82rem; }
-.repo-blockers strong { display: block; margin-bottom: 2px; }
+.operation-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.operation-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.operation-title strong { font-size: .92rem; font-weight: 650; }
+.operation-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-left: auto; color: var(--muted); font-size: .78rem; font-variant-numeric: tabular-nums; }
+.operation-meta .muted { font-size: inherit; }
+.operation-head button { margin-left: 2px; }
+.operation-row progress { width: 100%; height: 7px; margin: 12px 0 8px; }
+.operation-row p { margin: 0; color: var(--muted); font-size: .78rem; }
+progress { appearance: none; -webkit-appearance: none; border: 0; border-radius: 999px; background: var(--line); overflow: hidden; accent-color: var(--accent); }
+progress::-webkit-progress-bar { background: var(--line); }
+progress::-webkit-progress-value { border-radius: 999px; background: linear-gradient(90deg, var(--accent), #8b5cf6); }
+progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
+.repo-blockers, .repo-ready { margin: 12px 0 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; font-size: .79rem; }
+.repo-blockers { border-left: 3px solid var(--warn); background: var(--warn-soft); color: var(--warn); }
+.repo-ready { border-left: 3px solid var(--good); background: var(--good-soft); color: var(--good); }
+.repo-blockers strong { display: block; margin-bottom: 2px; font-weight: 650; }
 .repo-blockers ul { margin: 4px 0 0; padding-left: 20px; }
-.repo-ready { margin: 10px 0; color: var(--good); font-size: .82rem; }
-.select-label { display: inline-flex; align-items: center; gap: 5px; font-size: .82rem; cursor: pointer; }
-.verification { margin-top: 3px; color: var(--muted); font-size: .78rem; }
+.select-label { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px; color: var(--ink-2); font-size: .78rem; cursor: pointer; }
+.verification { margin-top: 4px; color: var(--muted); font-size: .76rem; }
 .verification.warn { color: var(--warn); }
-.row-blocker { margin: 4px 0 0; color: var(--warn); font-size: .76rem; }
-.problems details { margin: 6px 0; color: var(--ink); }
-.problem-group summary { cursor: pointer; color: var(--bad); }
-.problem-group li { margin: 4px 0; }
-.exclude-rules { margin-top: 8px; color: var(--muted); font-size: .8rem; }
-.repository { margin: 10px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
-.repository > details > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; list-style: none; cursor: pointer; padding: 12px 14px; }
-.repository > details > summary::-webkit-details-marker { display: none; }
-.repository > details > summary::before { content: '▸'; flex: none; color: var(--muted); line-height: 1; transition: transform .15s; }
-.repository > details[open] > summary::before { transform: rotate(90deg); }
-.repository > details[open] > summary { border-bottom: 1px solid var(--line); }
-.repo-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.repo-heading strong { font-size: 1rem; }
-.repo-counts { font-size: .84rem; }
-.repo-meta { margin-left: auto; font-size: .84rem; text-align: right; }
-.repo-body { padding: 12px 14px 14px; }
-.repo-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; }
-.repo-links { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: .84rem; }
-.status { display: inline-block; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: .72rem; font-weight: 600; color: var(--muted); }
-.status-updates, .status-review, .status-pending { color: var(--warn); }
-.status-clean, .status-succeeded { color: var(--good); }
-.status-error, .status-failed { color: var(--bad); }
-a { color: var(--accent); }
-code { padding: 1px 4px; border-radius: 4px; background: var(--code); font-size: .82em; overflow-wrap: anywhere; }
-.project { margin-top: 12px; }
-.project-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
-.project-meta { margin-bottom: 6px; }
-.table-scroll { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; font-size: .84rem; }
-th, td { padding: 7px 8px; text-align: left; vertical-align: top; border-top: 1px solid var(--line); }
-thead th { color: var(--muted); font-weight: 500; }
-.select-cell { width: 30px; }
-.package-cell { min-width: 180px; }
-.package-cell small { display: block; margin-top: 2px; color: var(--muted); font-weight: 400; }
-.versions-cell { min-width: 150px; white-space: nowrap; }
+.row-blocker { margin: 4px 0 0; color: var(--warn); font-size: .75rem; }
+.exclude-rules { margin-top: 8px; color: var(--muted); font-size: .77rem; }
+.repositories-section { margin-top: 2px; }
+.section-heading { display: flex; align-items: center; justify-content: space-between; margin: 0 0 10px; }
+.repo-table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+.repo-table { width: 100%; border-collapse: collapse; font-size: .8rem; }
+.repo-table th, .repo-table td { padding: 10px 12px; text-align: left; vertical-align: middle; border-top: 1px solid var(--line); white-space: nowrap; }
+.repo-table thead th { background: var(--surface-2); color: var(--muted); font-size: .67rem; font-weight: 650; letter-spacing: .055em; text-transform: uppercase; }
+.repo-table tbody tr:first-child th, .repo-table tbody tr:first-child td { border-top: 0; }
+.repository-row { cursor: pointer; transition: background .12s; }
+.repository-row:hover, .repository-row:focus-within { background: var(--surface-2); }
+.repo-cell { min-width: 210px; font-weight: 400; white-space: normal !important; }
+.repo-open { padding: 0; border: 0; background: none; box-shadow: none; color: var(--ink); font-size: .86rem; font-weight: 650; text-align: left; white-space: normal; cursor: pointer; }
+.repo-open:hover:not(:disabled) { background: none; color: var(--accent); text-decoration: underline; }
+.repo-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.tag { display: inline-flex; padding: 1px 6px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: .65rem; font-weight: 500; letter-spacing: .02em; }
+.repo-status-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.repo-table .num-cell { width: 74px; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink-2); }
+.repo-table thead .num-cell { color: var(--muted); font-weight: 650; }
+.repo-table .num-problem { color: var(--bad); }
+.wc-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: .7rem; font-weight: 600; }
+.wc-managed { color: var(--accent); background: var(--accent-soft); }
+.wc-discovered { color: var(--good); background: var(--good-soft); }
+.wc-pending { color: var(--warn); background: var(--warn-soft); }
+.wc-missing { color: var(--bad); background: var(--bad-soft); }
+.row-detail-cell { text-align: right !important; }
+.row-detail-cell button { padding: 5px 9px; font-size: .75rem; }
+.repo-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.repo-counts { color: var(--muted); font-size: .77rem; }
+.repo-meta { color: var(--muted); font-size: .76rem; }
+.repo-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 9px 14px; }
+.repo-links { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; color: var(--muted); font-size: .78rem; }
+.repo-links .muted { font-size: inherit; }
+.repo-links a { font-weight: 600; }
+.repo-actions { justify-content: flex-end; gap: 6px; }
+.repository-detail { display: flex; flex-direction: column; }
+.repo-detail-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.repository-detail > .repo-meta { margin: 6px 0 12px; }
+.repository-detail > .repo-toolbar { padding-bottom: 2px; }
+.status { display: inline-flex; align-items: center; justify-content: center; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: .7rem; font-weight: 650; line-height: 1.45; white-space: nowrap; }
+.status-updates, .status-review { color: var(--warn); background: var(--warn-soft); }
+.status-pending, .status-queued, .status-running { color: var(--accent); background: var(--accent-soft); }
+.status-clean, .status-succeeded { color: var(--good); background: var(--good-soft); }
+.status-error, .status-failed { color: var(--bad); background: var(--bad-soft); }
+a { color: var(--accent); text-decoration: none; font-weight: 550; }
+a:hover { text-decoration: underline; }
+code { padding: 1px 5px; border-radius: 5px; background: var(--code); color: var(--ink-2); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .78em; overflow-wrap: anywhere; }
+.project { margin-top: 14px; }
+.project-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 7px; }
+.project-meta { margin-bottom: 7px; }
+.table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+th, td { padding: 9px 10px; text-align: left; vertical-align: top; border-top: 1px solid var(--line); }
+thead th { background: var(--surface-2); color: var(--muted); font-size: .69rem; font-weight: 650; letter-spacing: .045em; text-transform: uppercase; }
+tbody tr:first-child th, tbody tr:first-child td { border-top: 0; }
+tbody tr:hover { background: var(--surface-2); }
+.select-cell { width: 34px; }
+.package-cell { min-width: 190px; font-weight: 600; }
+.package-cell small { display: block; margin-top: 2px; color: var(--muted); font-size: .72rem; font-weight: 400; }
+.versions-cell { min-width: 150px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .version { font-variant-numeric: tabular-nums; }
-.candidate { display: block; color: var(--muted); font-size: .78rem; }
-.action-cell { min-width: 260px; }
-.action { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: .72rem; font-weight: 650; border: 1px solid var(--line); }
-.action-update { color: var(--good); }
-.action-manual { color: var(--warn); }
-.action-blocked { color: var(--bad); }
-.reason { margin: 4px 0 0; color: var(--muted); font-size: .78rem; }
-.row-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
-.technical { margin-top: 6px; color: var(--muted); font-size: .78rem; }
-.technical summary { cursor: pointer; }
-.technical dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; margin: 6px 0; }
+.candidate { display: block; color: var(--muted); font-size: .72rem; }
+.action-cell { min-width: 280px; }
+.action { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: .69rem; font-weight: 700; letter-spacing: .02em; }
+.action-update { color: var(--good); background: var(--good-soft); }
+.action-manual { color: var(--warn); background: var(--warn-soft); }
+.action-blocked { color: var(--bad); background: var(--bad-soft); }
+.reason { margin: 5px 0 0; color: var(--muted); font-size: .77rem; }
+.row-actions { gap: 5px; margin-top: 8px; }
+.row-actions button { padding: 5px 8px; font-size: .75rem; }
+.technical { margin-top: 7px; color: var(--muted); font-size: .77rem; }
+.technical summary { cursor: pointer; user-select: none; }
+.technical summary:hover { color: var(--ink-2); }
+.technical dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 8px 0 2px; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); }
 .technical dt { color: var(--muted); }
 .technical dd { margin: 0; overflow-wrap: anywhere; }
-.problems { margin-top: 12px; color: var(--bad); }
+.problems { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-left: 3px solid var(--bad); border-radius: 10px; background: var(--bad-soft); color: var(--ink); }
+.problems h4 { margin-bottom: 4px; color: var(--bad); }
+.problems > p { margin: 0 0 8px; }
+.problems details { margin: 8px 0 0; color: var(--ink); }
 .problems ul, .technical ul, .defer-rules ul { margin: 6px 0; padding-left: 20px; }
-.defer-rules { margin-top: 10px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 6px; font-size: .8rem; }
+.problem-group summary { cursor: pointer; color: var(--bad); }
+.problem-group li { margin: 4px 0; }
+.problem-group button { margin-left: 6px; }
+.defer-rules { margin-top: 10px; padding: 10px 12px; border: 1px dashed var(--line-strong); border-radius: 9px; background: var(--surface-2); color: var(--muted); font-size: .79rem; }
+.defer-rules strong { color: var(--ink-2); }
 .defer-rules li { margin: 4px 0; }
-.jobs-section { margin-top: 26px; }
-.job { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.jobs-section { margin-top: 34px; }
+.job { margin: 10px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-sm); }
 .job-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
-.job-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.job progress { width: 100%; height: 8px; margin: 8px 0 2px; }
-.job p { margin: 4px 0; font-size: .82rem; }
-.job pre, .modal pre { max-height: 420px; overflow: auto; padding: 10px; border-radius: 6px; background: var(--code); font-size: .78rem; white-space: pre; }
-.modal { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(0, 0, 0, .5); }
-.modal-card { width: min(760px, 100%); max-height: 90vh; overflow: auto; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: 0 12px 40px rgba(0, 0, 0, .3); }
-.modal-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
-.modal-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 12px; }
-.modal label { display: block; margin: 8px 0 2px; font-size: .84rem; }
-.modal input[type='text'] { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; }
-.modal-error { color: var(--bad); font-size: .84rem; }
-.update-preview { margin: 8px 0; padding-left: 20px; font-size: .84rem; }
-input[type='checkbox'] { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+.job-header strong { font-size: .92rem; }
+.job progress { width: 100%; height: 6px; margin: 10px 0 4px; }
+.job p { margin: 4px 0; color: var(--muted); font-size: .79rem; }
+.job pre, .modal pre { max-height: 420px; overflow: auto; margin: 10px 0 0; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--code); color: var(--ink-2); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .75rem; line-height: 1.45; white-space: pre; }
+.modal { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; padding: 20px; background: var(--backdrop); backdrop-filter: blur(4px); }
+.modal-card { width: min(760px, 100%); max-height: 90vh; overflow: auto; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: 0 24px 64px rgba(0, 0, 0, .35); }
+.modal-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.modal label { display: block; margin: 10px 0 3px; color: var(--ink-2); font-size: .82rem; font-weight: 550; }
+.modal input[type='text'] { width: 100%; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: .82rem; }
+.modal-error { margin: 10px 0 0; color: var(--bad); font-size: .82rem; }
+.update-preview { margin: 8px 0; padding-left: 20px; font-size: .82rem; }
+input[type='checkbox'] { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 [hidden] { display: none !important; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-@media (max-width: 760px) { body { padding: 12px; } .toolbar { grid-template-columns: minmax(0, 1fr); position: static; } .selection-actions { justify-content: flex-start; } .repo-meta { margin-left: 0; text-align: left; } }`;
+body.drawer-open { overflow: hidden; }
+.drawer { position: fixed; inset: 0; z-index: 25; display: flex; justify-content: flex-end; }
+.drawer-backdrop { position: absolute; inset: 0; background: var(--backdrop); backdrop-filter: blur(3px); }
+.drawer-panel { position: relative; display: flex; flex-direction: column; width: min(900px, 100vw); height: 100%; border-left: 1px solid var(--line); background: var(--bg); box-shadow: -24px 0 64px rgba(0, 0, 0, .3); animation: drawer-in .18s ease-out; }
+@keyframes drawer-in { from { transform: translateX(24px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+.drawer-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 18px 22px 15px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.drawer-eyebrow { margin: 0 0 3px; color: var(--muted); font-size: .68rem; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; }
+.drawer-header h2 { font-size: 1.25rem; }
+.drawer-header button { padding: 5px 10px; color: var(--muted); font-size: 1.05rem; line-height: 1; box-shadow: none; }
+.drawer-body { flex: 1; overflow-y: auto; padding: 18px 22px 28px; }
+@media (max-width: 1050px) {
+	.overview { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+	body { padding: 16px 12px 40px; }
+	.topbar { align-items: flex-start; }
+	.top-actions { width: 100%; }
+	.top-actions button { flex: 1; }
+	.toolbar { position: static; }
+	.selection-actions { width: 100%; margin-left: 0; }
+	.action-divider { display: none; }
+	.filters { align-items: stretch; }
+	.search-field { flex-basis: 100%; }
+	.filter-field { flex: 1 1 140px; }
+	.filter-field select { width: 100%; min-width: 0; }
+	.toggle-label { align-self: center; height: auto; padding: 6px 0; }
+	.repo-meta { flex-basis: 100%; margin-left: 0; text-align: left; }
+	.operation-meta { margin-left: 0; }
+	.operation-head button { margin-left: auto; }
+	.drawer-header { padding: 14px 16px; }
+	.drawer-body { padding: 14px 16px 24px; }
+	.jobs-section { margin-top: 26px; }
+}
+@media (max-width: 600px) {
+	.overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.brand-mark { width: 38px; height: 38px; border-radius: 11px; }
+	h1 { font-size: 1.3rem; }
+	.metric { padding: 12px 13px; }
+	.metric-count { font-size: 1.35rem; }
+	.selection-actions button { flex: 1 1 auto; }
+}`;
 
 const clientScript = `<script>
 (() => {
@@ -141,6 +307,11 @@ const clientScript = `<script>
 	const connectionEl = document.querySelector('#connection');
 	const operationProgressEl = document.querySelector('#operation-progress');
 	const showLinkedInput = document.querySelector('#show-linked');
+	const drawer = document.querySelector('#repository-drawer');
+	const drawerTitle = document.querySelector('#drawer-title');
+	const drawerBody = document.querySelector('#drawer-body');
+	const drawerClose = document.querySelector('#drawer-close');
+	const drawerBackdrop = document.querySelector('#drawer-backdrop');
 	const modal = document.querySelector('#modal');
 	const modalTitle = document.querySelector('#modal-title');
 	const modalBody = document.querySelector('#modal-body');
@@ -161,8 +332,20 @@ const clientScript = `<script>
 	const copyCommands = document.querySelector('#copy-cli-commands');
 	let state = null;
 	let selected = new Map();
-	const openRepos = new Map();
+	let drawerRepositoryName = null;
+	let drawerReturnFocus = null;
 	let modalAction = null;
+
+	function forEachRepositoryElement(selector, callback) {
+		for (const element of repositoriesEl.querySelectorAll(selector)) {
+			callback(element);
+		}
+		if (drawerRepositoryName !== null) {
+			for (const element of drawerBody.querySelectorAll(selector)) {
+				callback(element);
+			}
+		}
+	}
 
 	function esc(value) {
 		return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -675,11 +858,59 @@ const clientScript = `<script>
 		return '<span class="muted">Local path: ' + code + '</span>';
 	}
 
+	function workingCopyCell(repo) {
+		if (!repo.localPath) {
+			return {label: 'None', kind: 'muted', title: 'No working copy available'};
+		}
+		if (repo.localKind === 'managed') {
+			return {label: repo.localReady ? 'Managed' : 'Pending', kind: repo.localReady ? 'managed' : 'pending', title: repo.localPath};
+		}
+		if (repo.localKind === 'discovered') {
+			return {label: 'Discovered', kind: 'discovered', title: repo.localPath};
+		}
+		if (repo.localKind === 'configured' && !repo.localReady) {
+			return {label: 'Missing', kind: 'missing', title: repo.localPath};
+		}
+		return {label: 'Local', kind: 'local', title: repo.localPath};
+	}
+
+	function renderRepositoryRow(repo) {
+		const report = repo.report;
+		const status = report ? report.status : 'pending';
+		const activity = activityLabel(repo);
+		const selectableCount = selectableFindings(repo).length;
+		const review = report ? report.findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked').length : 0;
+		const updates = report ? report.totals.eligible : 0;
+		const problems = report ? report.problems.length : 0;
+		const numberCell = (value) => (value > 0 ? String(value) : '<span class="muted">—</span>');
+		const tags = [
+			...(repo.private ? ['private'] : []),
+			...(repo.archived ? ['archived'] : []),
+			...(repo.fork ? ['fork'] : []),
+		];
+		const tagHtml = tags.length ? ' <span class="repo-tags">' + tags.map((tag) => '<span class="tag">' + esc(tag) + '</span>').join('') + '</span>' : '';
+		const selector = selectableCount > 0
+			? '<label class="select-box"><input type="checkbox" class="repo-select" aria-label="Select updates in ' + esc(repo.name) + '" data-repository="' + esc(repo.name) + '"><span class="visually-hidden">Select</span></label>'
+			: '<span class="muted">—</span>';
+		const workingCopy = workingCopyCell(repo);
+		return '<tr class="repository-row" data-repository="' + esc(repo.name) + '">'
+			+ '<td class="select-cell">' + selector + '</td>'
+			+ '<th scope="row" class="repo-cell"><button type="button" class="repo-open" data-action="details" data-repository="' + esc(repo.name) + '">' + esc(repo.name) + '</button>' + tagHtml + '</th>'
+			+ '<td><div class="repo-status-cell"><span class="status status-' + esc(status) + '">' + esc(report ? statusLabels[status] : (activity || 'Not scanned')) + '</span>'
+			+ (repo.busy && activity ? '<span class="status status-pending">' + esc(activity) + '</span>' : '') + '</div></td>'
+			+ '<td class="num-cell">' + numberCell(updates) + '</td>'
+			+ '<td class="num-cell">' + numberCell(review) + '</td>'
+			+ '<td class="num-cell' + (problems > 0 ? ' num-problem' : '') + '">' + numberCell(problems) + '</td>'
+			+ '<td>' + (report && report.defaultBranch ? esc(report.defaultBranch) : '<span class="muted">—</span>') + '</td>'
+			+ '<td>' + (report && report.checks !== 'none' ? esc(report.checks) : '<span class="muted">—</span>') + '</td>'
+			+ '<td><span class="wc-badge wc-' + workingCopy.kind + '" title="' + esc(workingCopy.title) + '">' + esc(workingCopy.label) + '</span></td>'
+			+ '<td class="row-detail-cell"><button type="button" data-action="details" data-repository="' + esc(repo.name) + '">Details</button></td></tr>';
+	}
+
 	function renderRepository(repo) {
 		const report = repo.report;
 		const status = report ? report.status : 'pending';
 		const activity = activityLabel(repo);
-		const isOpen = openRepos.get(repo.name) === true;
 		const eligible = updateSelections(repo);
 		const blockers = updateBlockers(repo);
 		const selectableCount = selectableFindings(repo).length;
@@ -705,19 +936,19 @@ const clientScript = `<script>
 			? '<details class="technical"><summary>Metadata warnings (' + report.warnings.length + ')</summary><ul>' + report.warnings.map((warning) => '<li>' + esc(warning) + '</li>').join('') + '</ul></details>'
 			: '';
 		const updateTitle = canUpdateRepo ? '' : ' title="' + esc(blockers[0] || 'No eligible automatic updates.') + '"';
-		return '<section id="repo-' + esc(repo.name) + '" class="repository" data-repository="' + esc(repo.name) + '">'
-			+ '<details' + (isOpen ? ' open' : '') + '><summary><span class="repo-heading"><strong>' + esc(repo.name) + '</strong><span class="status status-' + esc(status) + '">' + esc(report ? statusLabels[status] : (activity || 'Not scanned')) + '</span>'
-			+ (repo.busy && activity ? '<span class="status status-pending">' + esc(activity) + '</span>' : '') + '</span>'
-			+ '<span class="repo-counts">' + esc(counts(repo)) + '</span>'
-			+ '<span class="repo-meta muted">' + meta.join(' · ') + '</span></summary>'
-			+ '<div class="repo-body">'
+		return '<section class="repository-detail" data-repository="' + esc(repo.name) + '">'
+			+ '<div class="repo-detail-head"><div class="repo-heading"><span class="status status-' + esc(status) + '">' + esc(report ? statusLabels[status] : (activity || 'Not scanned')) + '</span>'
+			+ (repo.busy && activity ? '<span class="status status-pending">' + esc(activity) + '</span>' : '') + '</div>'
+			+ '<span class="repo-counts">' + esc(counts(repo)) + '</span></div>'
+			+ '<p class="repo-meta muted">' + meta.join(' · ') + '</p>'
 			+ '<div class="repo-toolbar"><div class="repo-links">' + (repo.url ? '<a href="' + esc(repo.url) + '" rel="noreferrer">View on GitHub</a>' : '')
 			+ (repo.writable
 				? '<span class="muted">' + (repo.localReady ? 'Local updates enabled' : 'Working copy will be created on update') + '</span>'
 				: '<span class="muted">Read-only</span>')
 			+ (repo.scannedAt ? '<span class="muted">Scanned ' + esc(formatTime(repo.scannedAt)) + '</span>' : '')
+			+ '</div><div class="repo-actions">'
 			+ (selectableCount > 0 ? '<label class="select-label"><input type="checkbox" class="repo-select" data-repository="' + esc(repo.name) + '"> Select repository</label>' : '')
-			+ '</div><div class="repo-toolbar"><button type="button" data-action="refresh" data-repository="' + esc(repo.name) + '"' + (!canRefresh || repo.busy ? ' disabled' : '') + '>Refresh</button>'
+			+ '<button type="button" data-action="refresh" data-repository="' + esc(repo.name) + '"' + (!canRefresh || repo.busy ? ' disabled' : '') + '>Refresh</button>'
 			+ '<button type="button" class="primary" data-action="update-repo" data-repository="' + esc(repo.name) + '"' + (!canUpdateRepo ? ' disabled' : '') + updateTitle + '>Update repository</button>'
 			+ '<button type="button" data-action="changes" data-repository="' + esc(repo.name) + '"' + (!canInspect ? ' disabled' : '') + '>View changes</button>'
 			+ '<button type="button" data-action="copy-repo-ai" data-repository="' + esc(repo.name) + '"' + (repoPayload.length ? '' : ' disabled') + '>Copy AI prompt</button>'
@@ -729,7 +960,7 @@ const clientScript = `<script>
 			+ renderProjects(repo)
 			+ (report ? renderProblems(report, repo) : '')
 			+ warnings + renderMetadata(repo)
-			+ '</div></details></section>';
+			+ '</section>';
 	}
 
 	function renderRepositories() {
@@ -739,9 +970,49 @@ const clientScript = `<script>
 		}
 		const scrollY = window.scrollY;
 		repositoriesEl.innerHTML = visible.length
-			? visible.map(renderRepository).join('')
+			? '<div class="repo-table-scroll"><table class="repo-table"><thead><tr><th class="select-cell"><span class="visually-hidden">Select</span></th><th>Repository</th><th>Status</th><th class="num-cell">Updates</th><th class="num-cell">Review</th><th class="num-cell">Problems</th><th>Branch</th><th>CI</th><th>Working copy</th><th><span class="visually-hidden">Actions</span></th></tr></thead><tbody>'
+				+ visible.map(renderRepositoryRow).join('')
+				+ '</tbody></table></div>'
 			: '<p class="muted">No repositories match the current filters.</p>';
 		window.scrollTo(0, scrollY);
+	}
+
+	function renderRepositoryDetails(repo) {
+		drawerTitle.textContent = repo.name;
+		drawerBody.innerHTML = renderRepository(repo);
+	}
+
+	function openRepositoryDetails(name, trigger) {
+		const repo = repoByName(name);
+		if (!repo) {
+			return;
+		}
+		drawerRepositoryName = name;
+		drawerReturnFocus = trigger || document.activeElement || null;
+		drawer.hidden = false;
+		if (document.body) {
+			document.body.classList.add('drawer-open');
+		}
+		renderRepositoryDetails(repo);
+		syncSelection();
+		drawerClose.focus();
+	}
+
+	function closeRepositoryDetails() {
+		if (drawer.hidden) {
+			return;
+		}
+		drawer.hidden = true;
+		drawerRepositoryName = null;
+		drawerBody.innerHTML = '';
+		if (document.body) {
+			document.body.classList.remove('drawer-open');
+		}
+		const returnFocus = drawerReturnFocus;
+		drawerReturnFocus = null;
+		if (returnFocus && typeof returnFocus.focus === 'function') {
+			returnFocus.focus();
+		}
 	}
 
 	function formatElapsed(milliseconds) {
@@ -777,10 +1048,12 @@ const clientScript = `<script>
 			const started = Date.parse(job.startedAt || job.createdAt) || now;
 			const elapsed = now - started;
 			return '<div class="operation-row">'
-				+ '<div class="operation-head"><strong>' + esc(job.label) + '</strong><span class="status status-' + esc(job.status) + '">' + esc(jobStatusLabels[job.status]) + '</span>'
+				+ '<div class="operation-head"><div class="operation-title"><strong>' + esc(job.label) + '</strong><span class="status status-' + esc(job.status) + '">' + esc(jobStatusLabels[job.status]) + '</span></div>'
+				+ '<div class="operation-meta">'
 				+ '<span class="muted">' + completed + ' / ' + total + ' repositories · ' + percent + '%</span>'
 				+ '<span class="muted">Elapsed <span class="elapsed" data-started="' + started + '">' + esc(formatElapsed(elapsed)) + '</span></span>'
 				+ '<span class="muted">ETA <span class="eta" data-started="' + started + '" data-completed="' + completed + '" data-total="' + total + '">' + esc(formatEta(elapsed, completed, total)) + '</span></span>'
+				+ '</div>'
 				+ '<button type="button" class="danger" data-action="cancel-job" data-job="' + esc(job.id) + '">Cancel</button></div>'
 				+ '<progress max="' + total + '" value="' + Math.min(completed, total) + '" aria-label="' + esc(job.label) + ' progress"></progress>'
 				+ '<p>' + (activeNames.length ? 'Currently scanning: ' + esc(activeNames.join(', ')) : esc(job.message || jobStatusLabels[job.status])) + '</p>'
@@ -862,17 +1135,17 @@ const clientScript = `<script>
 			input.indeterminate = count > 0 && count < findings.length;
 			input.disabled = findings.length === 0;
 		};
-		for (const input of repositoriesEl.querySelectorAll('.repo-select')) {
+		forEachRepositoryElement('.repo-select', (input) => {
 			const repo = repoByName(input.dataset.repository);
 			if (repo) {
 				syncInput(input, repo, selectableFindings(repo));
 			}
-		}
-		for (const button of repositoriesEl.querySelectorAll('[data-action="copy-repo-ai"], [data-action="copy-repo-cli"]')) {
+		});
+		forEachRepositoryElement('[data-action="copy-repo-ai"], [data-action="copy-repo-cli"]', (button) => {
 			const repoPayload = payload.filter((item) => item.repository === button.dataset.repository);
 			button.disabled =
 				!repoPayload.length || (button.dataset.action === 'copy-repo-cli' && dashboardCliBlockReason(repoPayload) !== '');
-		}
+		});
 		if (selectionHint) {
 			const hints = [];
 			if (blockedReason) {
@@ -881,9 +1154,7 @@ const clientScript = `<script>
 			if (list.some((item) => item.status !== 'update')) {
 				hints.push('Manual-review and blocked selections are included in AI prompts but are not applied by Update selected.');
 			}
-			selectionHint.textContent = list.length
-				? hints.join(' ')
-				: 'Select compatible updates to apply verified changes, or select any review items to generate an AI prompt.';
+			selectionHint.textContent = list.length ? hints.join(' ') : '';
 		}
 	}
 
@@ -925,6 +1196,14 @@ const clientScript = `<script>
 		const updates = updateSelections();
 		updateAll.disabled = updates.length === 0;
 		renderRepositories();
+		if (drawerRepositoryName !== null) {
+			const repo = repoByName(drawerRepositoryName);
+			if (repo) {
+				renderRepositoryDetails(repo);
+			} else {
+				closeRepositoryDetails();
+			}
+		}
 		renderJobs();
 		syncSelection();
 	}
@@ -1184,11 +1463,18 @@ const clientScript = `<script>
 		}
 	});
 	document.addEventListener('keydown', (event) => {
-		if (event.key === 'Escape' && !modal.hidden) {
+		if (event.key !== 'Escape') {
+			return;
+		}
+		if (!modal.hidden) {
 			closeModal();
+		} else if (!drawer.hidden) {
+			closeRepositoryDetails();
 		}
 	});
-	repositoriesEl.addEventListener('change', (event) => {
+	drawerClose.addEventListener('click', closeRepositoryDetails);
+	drawerBackdrop.addEventListener('click', closeRepositoryDetails);
+	function handleRepositoryChange(event) {
 		const target = event.target;
 		if (!(target instanceof HTMLInputElement) || !state) {
 			return;
@@ -1209,15 +1495,25 @@ const clientScript = `<script>
 				syncSelection();
 			}
 		}
-	});
-	repositoriesEl.addEventListener('click', (event) => {
-		const target = event.target instanceof Element ? event.target.closest('button[data-action]') : null;
-		if (!target || !state) {
+	}
+	function handleRepositoryClick(event) {
+		const element = event.target instanceof Element ? event.target : null;
+		if (!element || !state) {
+			return;
+		}
+		const target = element.closest('button[data-action]');
+		if (!target) {
+			const row = element.closest('tr.repository-row');
+			if (row && !element.closest('input, label, a, select')) {
+				openRepositoryDetails(row.dataset.repository, element);
+			}
 			return;
 		}
 		const action = target.dataset.action;
 		const repoName = target.dataset.repository;
-		if (action === 'refresh' && repoName) {
+		if (action === 'details' && repoName) {
+			openRepositoryDetails(repoName, target);
+		} else if (action === 'refresh' && repoName) {
 			void refreshRepository(repoName);
 		} else if (action === 'update-repo' && repoName) {
 			openUpdateConfirmation(updateSelections(repoByName(repoName)));
@@ -1254,17 +1550,11 @@ const clientScript = `<script>
 				},
 			});
 		}
-	});
-	repositoriesEl.addEventListener('toggle', (event) => {
-		const target = event.target;
-		if (!(target instanceof HTMLDetailsElement)) {
-			return;
-		}
-		const repository = target.closest('.repository');
-		if (repository) {
-			openRepos.set(repository.dataset.repository, target.open);
-		}
-	}, true);
+	}
+	repositoriesEl.addEventListener('change', handleRepositoryChange);
+	drawerBody.addEventListener('change', handleRepositoryChange);
+	repositoriesEl.addEventListener('click', handleRepositoryClick);
+	drawerBody.addEventListener('click', handleRepositoryClick);
 	jobsEl.addEventListener('click', (event) => {
 		const target = event.target instanceof Element ? event.target.closest('button[data-action]') : null;
 		if (!target || !target.dataset.job) {
@@ -1340,9 +1630,17 @@ export function renderWebDashboard(token: string): string {
 <body>
 <main>
 <header class="topbar">
-	<div>
-		<h1>Dependency maintainer</h1>
-		<p id="page-meta" class="page-meta">Loading repositories…</p>
+	<div class="brand">
+		<span class="brand-mark" aria-hidden="true">
+			<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 7.5l9 4.5 9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>
+		</span>
+		<div class="brand-copy">
+			<h1>Dependency maintainer</h1>
+			<div class="page-status">
+				<p id="page-meta" class="page-meta">Loading repositories…</p>
+				<p id="connection" class="connection connecting">Connecting…</p>
+			</div>
+		</div>
 	</div>
 	<div class="top-actions">
 		<button type="button" id="refresh-all">Refresh all</button>
@@ -1358,47 +1656,67 @@ export function renderWebDashboard(token: string): string {
 	<span class="metric"><span class="metric-label">Active operations</span><strong id="metric-active" class="metric-count">0</strong></span>
 </section>
 <section class="toolbar" aria-label="Update selection">
-	<label><input type="checkbox" id="select-all-updates" disabled> Select all</label>
-	<p id="selection-count" role="status" aria-live="polite">0 selected</p>
-	<div class="selection-actions">
-		<button type="button" id="select-cli-compatible" disabled>Select CLI-compatible updates</button>
-		<button type="button" id="update-selected" class="primary" disabled>Update selected</button>
-		<button type="button" id="copy-ai-prompt" disabled>Copy AI prompt</button>
-		<button type="button" id="copy-cli-commands" disabled>Copy CLI commands</button>
+	<div class="selection-row">
+		<div class="selection-summary">
+			<label><input type="checkbox" id="select-all-updates" disabled> Select all</label>
+			<span id="selection-count" role="status" aria-live="polite">0 selected</span>
+		</div>
+		<div class="selection-actions">
+			<button type="button" id="select-cli-compatible" disabled>Select CLI-compatible updates</button>
+			<button type="button" id="update-selected" class="primary" disabled>Update selected</button>
+			<span class="action-divider" aria-hidden="true"></span>
+			<button type="button" id="copy-ai-prompt" disabled>Copy AI prompt</button>
+			<button type="button" id="copy-cli-commands" disabled>Copy CLI commands</button>
+		</div>
 	</div>
 	<p id="selection-hint" class="selection-hint" role="status" aria-live="polite"></p>
-	<div class="filters">
-		<label>Search repositories or packages <input type="search" id="repo-search" placeholder="Filter by repository, project, or package"></label>
-		<label><input type="checkbox" id="show-linked"> Show linked dependencies</label>
-		<label>Status <select id="repo-status">
-			<option value="all">All repositories</option>
-			<option value="attention">Requiring attention</option>
-			<option value="updates">Updates available</option>
-			<option value="review">Needs review</option>
-			<option value="deferred">Postponed</option>
-			<option value="error">Scan errors</option>
-			<option value="clean">Up to date</option>
-			<option value="unsupported">No npm/pnpm project</option>
-			<option value="skipped">Skipped</option>
-		</select></label>
-		<label>Sort <select id="repo-sort">
-			<option value="attention">Requiring attention first</option>
-			<option value="name">Name</option>
-			<option value="updates">Most updates</option>
-			<option value="recent">Recently scanned</option>
-			<option value="problems">Most problems</option>
-		</select></label>
-	</div>
-	<div id="operation-progress" class="operation-progress" role="status" aria-live="polite" hidden></div>
 </section>
-<p id="connection" class="connection">Connecting…</p>
+<section class="filters" aria-label="Repository filters">
+	<label class="search-field">
+		<svg class="search-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+		<input type="search" id="repo-search" placeholder="Search repositories, projects, or packages…" aria-label="Search repositories, projects, or packages">
+	</label>
+	<label class="filter-field"><span>Status</span><select id="repo-status">
+		<option value="all">All repositories</option>
+		<option value="attention">Requiring attention</option>
+		<option value="updates">Updates available</option>
+		<option value="review">Needs review</option>
+		<option value="deferred">Postponed</option>
+		<option value="error">Scan errors</option>
+		<option value="clean">Up to date</option>
+		<option value="unsupported">No npm/pnpm project</option>
+		<option value="skipped">Skipped</option>
+	</select></label>
+	<label class="filter-field"><span>Sort</span><select id="repo-sort">
+		<option value="attention">Requiring attention first</option>
+		<option value="name">Name</option>
+		<option value="updates">Most updates</option>
+		<option value="recent">Recently scanned</option>
+		<option value="problems">Most problems</option>
+	</select></label>
+	<label class="toggle-label"><input type="checkbox" id="show-linked"> <span>Show linked dependencies</span></label>
+</section>
+<section id="operation-progress" class="operation-progress" role="status" aria-live="polite" hidden></section>
 <div id="notice" class="notice" role="status" aria-live="polite"></div>
-<section id="repositories" aria-label="Repositories"><p class="muted">Loading repositories…</p></section>
+<section class="repositories-section" aria-labelledby="repositories-title">
+	<div class="section-heading"><h2 id="repositories-title">Repositories</h2></div>
+	<div id="repositories" aria-label="Repositories"><p class="muted">Loading repositories…</p></div>
+</section>
 <section class="jobs-section" aria-labelledby="operations-title">
 	<h2 id="operations-title">Operations</h2>
 	<div id="jobs"><p class="muted">No operations yet.</p></div>
 </section>
 </main>
+<div id="repository-drawer" class="drawer" hidden>
+	<div id="drawer-backdrop" class="drawer-backdrop"></div>
+	<aside class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+		<header class="drawer-header">
+			<div><p class="drawer-eyebrow">Repository details</p><h2 id="drawer-title"></h2></div>
+			<button type="button" id="drawer-close" aria-label="Close repository details">×</button>
+		</header>
+		<div id="drawer-body" class="drawer-body"></div>
+	</aside>
+</div>
 <div id="modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" hidden>
 	<div class="modal-card">
 		<div class="modal-header"><h2 id="modal-title"></h2><button type="button" id="modal-cancel">Close</button></div>

@@ -70,6 +70,7 @@ node dist/cli.js fleet serve --root ../fleet-config --port 8080 --owner doberkof
 
 The server binds only to `127.0.0.1`, prints its URL, and starts scanning every selected repository immediately. Results arrive incrementally while the page is open through server-sent events. The dashboard supports:
 
+- A compact repository table showing status, update, review, problem, branch, CI, and working-copy columns. Opening a repository shows its full details in a slide-over pane.
 - Refreshing all repositories or one repository.
 - Updating all eligible dependencies, one repository, a repository selection, or an individual dependency.
 - Selecting updates at fleet, repository, and dependency level, including manual-review items for AI prompts, selecting only CLI-compatible updates, and copying consolidated or repository-scoped prompts and commands.
