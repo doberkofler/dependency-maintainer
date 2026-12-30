@@ -5,7 +5,7 @@ import {createServer as createNetServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {type TestContext, test} from 'node:test';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
 import assert from 'node:assert/strict';
 
@@ -162,8 +162,14 @@ async function githubServer(context: TestContext, cloneUrl: string): Promise<str
 	];
 	const server = createServer((request, response) => {
 		const path = (request.url ?? '').split('?')[0];
-		if (path === '/user') {
+		if (request.headers.authorization !== 'Bearer test-token') {
+			response.writeHead(401).end();
+		} else if (path === '/user') {
 			response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({login: 'fleet-owner'}));
+		} else if (path === '/users/other-org') {
+			response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({type: 'Organization'}));
+		} else if (path === '/orgs/other-org/repos') {
+			response.writeHead(200, {'content-type': 'application/json'}).end('[]');
 		} else if (path === '/users/fleet-owner') {
 			response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({type: 'User'}));
 		} else if (path === '/user/repos') {
@@ -241,6 +247,7 @@ async function smtpServer(): Promise<Mailbox> {
 }
 
 type FleetOptions = {
+	readonly withConfig?: boolean;
 	readonly mail?: {readonly port: number};
 	readonly brokenManifest?: boolean;
 	readonly scanOverrides?: Readonly<Record<string, {readonly exclude: readonly string[]}>>;
@@ -267,8 +274,10 @@ async function fleetFixture(context: TestContext, options: FleetOptions = {}): P
 					},
 				}),
 	};
-	await writeFile(join(root, 'dependency-maintainer.fleet.json'), JSON.stringify(config));
-	await mkdir(join(root, 'checkouts'), {recursive: true});
+	if (options.withConfig !== false) {
+		await writeFile(join(root, 'dependency-maintainer.fleet.json'), JSON.stringify(config));
+		await mkdir(join(root, 'checkouts'), {recursive: true});
+	}
 	return {
 		root,
 		env: {
@@ -279,8 +288,8 @@ async function fleetFixture(context: TestContext, options: FleetOptions = {}): P
 	};
 }
 
-await test('fleet check inventories GitHub repositories, scans clones, and renders an HTML digest', async (context) => {
-	const {root, env} = await fleetFixture(context);
+await test('fleet check defaults to the authenticated owner and renders a digest without a config file', async (context) => {
+	const {root, env} = await fleetFixture(context, {withConfig: false});
 	const htmlPath = join(root, 'reports', 'digest.html');
 	const checked = await run(root, env, 'fleet', 'check', '--json', '--html', htmlPath);
 	assert.equal(checked.code, 0, checked.stderr || checked.stdout);
@@ -316,6 +325,83 @@ await test('fleet check inventories GitHub repositories, scans clones, and rende
 	assert.match(html, /<section id="repo-private-repo"/);
 	assert.match(html, /View on GitHub/);
 	assert.match(html, />Prod</);
+});
+
+await test('fleet refreshes a reused checkout from the current account even if its cached origin differs', async (context) => {
+	const {root, env} = await fleetFixture(context);
+	const cached = join(root, 'checkouts', 'sample-repo');
+	await exec('git', ['init', '-b', 'main', cached]);
+	await exec('git', ['remote', 'add', 'origin', join(root, 'previous-owner')], {cwd: cached});
+	const checked = await run(root, env, 'fleet', 'check', '--json');
+	assert.equal(checked.code, 0, checked.stderr || checked.stdout);
+	const report = fleetReport.parse(JSON.parse(checked.stdout));
+	assert.equal(report.repositories.find(({name}) => name === 'sample-repo')?.status, 'updates');
+});
+
+await test('fleet inventory uses the GitHub CLI login when no token or config is supplied', async (context) => {
+	const root = await temporary(context);
+	const api = await githubServer(context, 'unused');
+	await writeFile(join(root, 'gh'), '#!/bin/sh\n[ "$*" = "auth token --hostname github.com" ] || exit 1\necho test-token\n', {mode: 0o700});
+	// Redirect only the test process's fetch calls so the production host check stays in place.
+	const preload = join(root, 'redirect.mjs');
+	await writeFile(
+		preload,
+		`const fetch = globalThis.fetch;
+globalThis.fetch = (url, options) => fetch(${JSON.stringify(api)} + new URL(url).pathname, options);
+`,
+	);
+	const env = {
+		PATH: root,
+		GITHUB_API_URL: 'https://api.github.com',
+		GITHUB_TOKEN: '',
+		NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`,
+	};
+	const listed = await run(root, env, 'fleet', 'inventory');
+	assert.equal(listed.code, 0, listed.stderr);
+	assert.match(listed.stdout, /3 repository\(ies\) for fleet-owner/);
+	assert.doesNotMatch(listed.stdout + listed.stderr, /test-token/);
+});
+
+await test('fleet reports login instructions without exposing gh output and protects custom API endpoints', async (context) => {
+	const root = await temporary(context);
+	await writeFile(join(root, 'gh'), '#!/bin/sh\necho sensitive-output >&2\nexit 1\n', {mode: 0o700});
+	const env = {PATH: root, GITHUB_API_URL: 'https://api.github.com', GITHUB_TOKEN: ''};
+	const failed = await run(root, env, 'fleet', 'inventory');
+	assert.equal(failed.code, 1);
+	assert.match(failed.stderr, /gh auth login.*GITHUB_TOKEN/);
+	assert.doesNotMatch(failed.stderr + failed.stdout, /sensitive-output/);
+	const custom = await run(root, {...env, GITHUB_API_URL: 'https://api.github.com.example.org'}, 'fleet', 'check');
+	assert.equal(custom.code, 1);
+	assert.match(custom.stderr, /GITHUB_TOKEN.*custom GITHUB_API_URL/);
+});
+
+await test('fleet uses the explicit token and resolves owner from the CLI, configuration, then GitHub', async (context) => {
+	const root = await temporary(context);
+	const env = {PATH: root, GITHUB_API_URL: await githubServer(context, 'unused'), GITHUB_TOKEN: 'test-token'};
+	const config = join(root, 'dependency-maintainer.fleet.json');
+	await writeFile(config, '{"owner":"other-org"}');
+	const configured = await run(root, env, 'fleet', 'inventory');
+	assert.equal(configured.code, 0, configured.stderr);
+	assert.match(configured.stdout, /0 repository\(ies\) for other-org/);
+	const override = await run(root, env, 'fleet', 'inventory', '--owner', 'fleet-owner');
+	assert.equal(override.code, 0, override.stderr);
+	assert.match(override.stdout, /3 repository\(ies\) for fleet-owner/);
+	await writeFile(config, '{}');
+	const inferred = await run(root, env, 'fleet', 'inventory');
+	assert.equal(inferred.code, 0, inferred.stderr);
+	assert.match(inferred.stdout, /3 repository\(ies\) for fleet-owner/);
+});
+
+await test('fleet rejects missing explicit files and invalid default configuration before authentication', async (context) => {
+	const root = await temporary(context);
+	const env = {PATH: root, GITHUB_TOKEN: ''};
+	const missing = await run(root, env, 'fleet', 'check', '--config', join(root, 'missing.json'));
+	assert.equal(missing.code, 1);
+	assert.match(missing.stderr, /ENOENT.*missing\.json/);
+	await writeFile(join(root, 'dependency-maintainer.fleet.json'), '{"owner":""}');
+	const invalid = await run(root, env, 'fleet', 'inventory');
+	assert.equal(invalid.code, 1);
+	assert.match(invalid.stderr, /Invalid fleet configuration/);
 });
 
 await test('fleet check emails the HTML digest over SMTP', async (context) => {

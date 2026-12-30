@@ -191,13 +191,13 @@ async function pool<T, R>(items: readonly T[], limit: number, worker: (item: T) 
 
 /** Inventories every owned repository from GitHub and scans the supported ones. */
 export async function runFleet(options: FleetRun): Promise<FleetReport> {
-	const repositories = await listRepositories({...options, owner: options.config.owner});
+	const {owner, repositories} = await listRepositories({...options, owner: options.config.owner});
 	const entries = await pool(repositories, options.config.concurrency, (repository) => inspect(repository, options));
 	options.signal.throwIfAborted();
 	return {
 		version: 1,
 		generatedAt: new Date().toISOString(),
-		owner: options.config.owner,
+		owner,
 		repositories: entries.sort((left, right) => left.name.localeCompare(right.name, 'en')),
 	};
 }

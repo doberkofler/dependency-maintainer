@@ -15,7 +15,7 @@ const scanOverrideSchema = z.strictObject({
 });
 
 const fleetSchema = z.strictObject({
-	owner: z.string().min(1),
+	owner: z.string().trim().min(1).optional(),
 	repositories: z
 		.strictObject({
 			include: z.array(z.string().min(1)).default(['*']),
@@ -88,7 +88,7 @@ export async function readFleetConfig(root: string, explicitPath: string | undef
 		text = await readFile(path, 'utf8');
 	} catch (error) {
 		if (explicitPath === undefined && isMissing(error)) {
-			throw new Error(`Fleet configuration not found: ${path}`);
+			return fleetSchema.parse({});
 		}
 		throw error;
 	}

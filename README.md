@@ -40,14 +40,17 @@ To keep the decision across runs, put the same rule in the configuration with a 
 
 ### Fleet digest
 
+If you're signed in to GitHub CLI (`gh auth login`), run these commands from the built `dependency-maintainer` checkout without a configuration file or an exported token:
+
 ```sh
-export GITHUB_TOKEN=$(gh auth token)
-dependency-maintainer fleet inventory
-dependency-maintainer fleet check --html reports/digest.html
-dependency-maintainer fleet check --json --html reports/digest.html --mail
+node dist/cli.js fleet inventory
+node dist/cli.js fleet check --html reports/digest.html
 ```
 
-- `fleet inventory` lists every repository owned by the configured account, including private repositories. GitHub is the source of truth, so a repository that was never cloned locally is still reported.
+Open `reports/digest.html` in a browser. Keep the report private if it contains private repository details. The first run creates a dedicated cache in `.dependency-maintainer/checkouts` under the scan root.
+
+- `fleet inventory` lists repositories owned by the signed-in account, including private repositories the token can read. GitHub is the source of truth, so a repository that was never cloned locally is still reported.
+- Both commands accept `--owner <login>` to select another user or organization. This overrides `owner` in the fleet configuration. For another user's personal account, GitHub lists public repositories only.
 - `fleet check` clones or refreshes each selected repository in a local cache, scans its npm/pnpm lockfiles, and renders one digest. Repositories without an npm/pnpm project, forks, and archived repositories stay visible with a status instead of disappearing.
 - For each repository the digest includes the checked commit, latest release, latest check-run result, latest deployment state, outdated dependencies, and scan problems. Metadata lookups are best effort and appear as warnings rather than hiding the dependency result.
 - `--mail` sends the digest itself as the HTML email body. No attachment, tracker, or remote image is added. SMTP settings come from the environment (see below).
@@ -86,7 +89,7 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 
 ### Fleet configuration
 
-`fleet` reads `dependency-maintainer.fleet.json` from the root, or `--config <path>`. The scan section accepts the same keys as `dependency-maintainer.config.json`.
+`fleet` uses `dependency-maintainer.fleet.json` at the scan root if present. An explicit `--config <path>` must exist. By default, `fleet check` includes all repository names, skips forks, archived and disabled repositories, and scans two repositories at a time. The scan section accepts the same keys as `dependency-maintainer.config.json`.
 
 ```json
 {
@@ -117,24 +120,26 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 }
 ```
 
-- `owner` is a user or organization account. The authenticated token must be able to read every repository that should appear; use a fine-grained token with contents, checks, and deployments read access, or a GitHub App installation token.
+- `owner` is an optional user or organization login. The authenticated token must be able to read every repository that should appear. For a fine-grained token, grant read access to contents, checks, and deployments.
 - `repositories.include` and `exclude` match repository names. Forks, archived, and disabled repositories are listed but skipped unless enabled here.
 - `repositories.scanOverrides` maps a repository name to scan settings that apply only to that repository. `exclude` and `defer` entries append to `scan`; `verify` and `verifyByProject` replace it. Use it to ignore fixture trees that the repository itself does not treat as projects.
 - `checkout` holds shallow clones. Every run fetches the default branch and discards untracked files, so the directory must be dedicated to this tool. Keep it out of version control, for example by adding `.dependency-maintainer/` to `.gitignore`.
 - `scan` is used only for reporting; fleet mode never applies updates. Verification is not required to mark an upgrade as eligible.
 - `mail.from` falls back to `SMTP_FROM`. Only recipients configured here receive the digest.
 
-### Mail environment
+### Fleet authentication and mail
 
-| Variable                 | Purpose                                                                  |
-| ------------------------ | ------------------------------------------------------------------------ |
-| `GITHUB_TOKEN`           | Required for `fleet`; determines which private repositories are visible. |
-| `GITHUB_API_URL`         | Optional API base for tests; defaults to `https://api.github.com`.       |
-| `SMTP_HOST`              | Required with `--mail`.                                                  |
-| `SMTP_PORT`              | Defaults to `587`.                                                       |
-| `SMTP_SECURE`            | Set to `true` for implicit TLS.                                          |
-| `SMTP_USER`, `SMTP_PASS` | Optional SMTP authentication.                                            |
-| `SMTP_FROM`              | Default sender when `mail.from` is absent.                               |
+`GITHUB_TOKEN` takes precedence. If it is unset or empty, the CLI runs `gh auth token --hostname github.com` for the GitHub.com API. Other API origins require an explicit token.
+
+| Variable                 | Purpose                                                            |
+| ------------------------ | ------------------------------------------------------------------ |
+| `GITHUB_TOKEN`           | Explicit token for CI or to override the GitHub CLI login.         |
+| `GITHUB_API_URL`         | Optional API base for tests; defaults to `https://api.github.com`. |
+| `SMTP_HOST`              | Required with `--mail`.                                            |
+| `SMTP_PORT`              | Defaults to `587`.                                                 |
+| `SMTP_SECURE`            | Set to `true` for implicit TLS.                                    |
+| `SMTP_USER`, `SMTP_PASS` | Optional SMTP authentication.                                      |
+| `SMTP_FROM`              | Default sender when `mail.from` is absent.                         |
 
 The digest is generated locally and sent directly over SMTP. It uses inline styles, contains no remote images or scripts, and includes a plain-text alternative.
 

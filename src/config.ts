@@ -82,6 +82,7 @@ const cliOptions = {
 	options: {
 		root: {type: 'string'},
 		config: {type: 'string'},
+		owner: {type: 'string'},
 		project: {type: 'string'},
 		json: {type: 'boolean'},
 		html: {type: 'string'},

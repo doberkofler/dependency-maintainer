@@ -42,11 +42,15 @@ export async function syncCheckout(options: {
 	const git = authorization(repository, token);
 	await mkdir(dirname(directory), {recursive: true});
 	if (await exists(join(directory, '.git'))) {
-		await runCommand(['git', '-C', directory, ...git, 'fetch', '--depth', '1', '--no-tags', 'origin', repository.defaultBranch], {
-			cwd: directory,
-			signal,
-			timeoutMs: CHECKOUT_TIMEOUT_MS,
-		});
+		// A different owner can have a repository with the same cache name.
+		await runCommand(
+			['git', '-C', directory, ...git, 'fetch', '--depth', '1', '--no-tags', repository.cloneUrl, repository.defaultBranch],
+			{
+				cwd: directory,
+				signal,
+				timeoutMs: CHECKOUT_TIMEOUT_MS,
+			},
+		);
 		await runCommand(['git', '-C', directory, 'reset', '--hard', '--quiet', 'FETCH_HEAD'], {cwd: directory, signal});
 		await runCommand(['git', '-C', directory, 'clean', '-fdxq'], {cwd: directory, signal});
 	} else {

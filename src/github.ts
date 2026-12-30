@@ -24,7 +24,7 @@ export type RepositoryMetadata = {
 export type MetadataResult = {readonly metadata: RepositoryMetadata; readonly warnings: readonly string[]};
 
 const accountSchema = z.object({type: z.enum(['User', 'Organization'])});
-const viewerSchema = z.object({login: z.string()});
+const viewerSchema = z.object({login: z.string().min(1)});
 const repositorySchema = z.object({
 	name: z.string(),
 	full_name: z.string(),
@@ -100,24 +100,28 @@ function classifyChecks(runs: readonly z.output<typeof checkRunSchema>[]): Repos
  * `/user/repos` endpoint, not by `/users/{owner}/repos`. The token determines
  * visibility, so callers require one instead of risking a silent gap.
  */
-export async function listRepositories(options: ApiOptions & {readonly owner: string}): Promise<Repository[]> {
+export async function listRepositories(
+	options: ApiOptions & {readonly owner: string | undefined},
+): Promise<{readonly owner: string; readonly repositories: readonly Repository[]}> {
 	const viewer = viewerSchema.parse(await request(options, '/user'));
+	const owner = options.owner ?? viewer.login;
 	let base: string;
-	if (options.owner.toLowerCase() === viewer.login.toLowerCase()) {
+	if (owner.toLowerCase() === viewer.login.toLowerCase()) {
 		base = '/user/repos?type=owner';
 	} else {
-		const account = await request(options, `/users/${options.owner}`);
+		const login = encodeURIComponent(owner);
+		const account = await request(options, `/users/${login}`);
 		if (account === null) {
-			throw new Error(`GitHub account not found: ${options.owner}`);
+			throw new Error(`GitHub account not found: ${owner}`);
 		}
-		base = accountSchema.parse(account).type === 'Organization' ? `/orgs/${options.owner}/repos` : `/users/${options.owner}/repos`;
+		base = accountSchema.parse(account).type === 'Organization' ? `/orgs/${login}/repos` : `/users/${login}/repos`;
 	}
 	const repositories: Repository[] = [];
 	const separator = base.includes('?') ? '&' : '?';
 	for (let page = 1; ; page++) {
 		const body = await request(options, `${base}${separator}per_page=100&sort=full_name&page=${page}`);
 		if (body === null) {
-			throw new Error(`GitHub account not found: ${options.owner}`);
+			throw new Error(`GitHub account not found: ${owner}`);
 		}
 		const batch = repositoryListSchema.parse(body);
 		repositories.push(
@@ -135,7 +139,7 @@ export async function listRepositories(options: ApiOptions & {readonly owner: st
 			})),
 		);
 		if (batch.length < 100) {
-			return repositories;
+			return {owner, repositories};
 		}
 	}
 }

@@ -7,7 +7,7 @@ import {z} from 'zod';
 
 import {apply} from './apply.js';
 import {errorMessage, parseCli, parseDefer, readConfig, type Config, type DeferRule} from './config.js';
-import {environment, type Environment} from './environment.js';
+import {environment, githubToken, type Environment} from './environment.js';
 import {fleetProblems, runFleet, type FleetReport} from './fleet.js';
 import {readFleetConfig, type FleetConfig} from './fleetConfig.js';
 import {listRepositories} from './github.js';
@@ -23,11 +23,12 @@ const HELP = `Usage: dependency-maintainer <command> [options]
   check                        Report outdated dependencies found in lockfiles
   explain <id>                 Explain a finding from a fresh scan
   update <id> | --all          Preview eligible updates; --apply verifies and applies them
-  fleet inventory              Inventory every repository owned by the configured GitHub account
+  fleet inventory              Inventory repositories owned by the signed-in or selected GitHub account
   fleet check                  Clone, scan, and report every selected repository
 
   --root <path>                Scan directory (default: current directory)
   --config <path>              Config file (default: dependency-maintainer.config.json or dependency-maintainer.fleet.json)
+  --owner <login>              Fleet account (overrides config; defaults to the signed-in user)
   --project <path>             Limit check, explain, or update to a project relative to the root
   --json                       Write machine-readable output to stdout
   --html <path>                Write an HTML report (check or fleet check)
@@ -38,6 +39,7 @@ const HELP = `Usage: dependency-maintainer <command> [options]
   -h, --help                   Show this help
   -v, --version                Show the version
 
+Fleet authentication: GITHUB_TOKEN, then GitHub CLI (gh auth login) for github.com.
 Exit codes: 0 complete, 1 command or verification failure, 2 incomplete scan.`;
 
 async function updateCommand(
@@ -149,25 +151,27 @@ async function fleetCommand(
 	root: string,
 	signal: AbortSignal,
 ): Promise<number> {
-	const config = await readFleetConfig(root, values.config);
+	const settings = await readFleetConfig(root, values.config);
+	const config = {...settings, owner: values.owner?.trim() ?? settings.owner};
+	if (config.owner === '') {
+		throw new Error('--owner requires a GitHub user or organization login.');
+	}
 	const defer = deferRules(values);
 	const effective = defer.length === 0 ? config : {...config, scan: {...config.scan, defer: [...config.scan.defer, ...defer]}};
 	const source = environment();
-	if (source.GITHUB_TOKEN === undefined) {
-		throw new Error('GITHUB_TOKEN is required to inventory repositories, including private ones.');
-	}
+	const token = await githubToken(source, signal);
 	if (subcommand === 'inventory') {
-		const repositories = await listRepositories({
+		const {owner, repositories} = await listRepositories({
 			owner: config.owner,
 			apiUrl: source.GITHUB_API_URL,
-			token: source.GITHUB_TOKEN,
+			token,
 			signal,
 		});
 		print(
-			{version: 1, owner: config.owner, repositories},
+			{version: 1, owner, repositories},
 			values.json ?? false,
 			() =>
-				`${repositories.length} repository(ies) for ${config.owner}.\n${repositories
+				`${repositories.length} repository(ies) for ${owner}.\n${repositories
 					.map(
 						(repository) =>
 							`${repository.name}  ${repository.private ? 'private' : 'public'}${repository.archived ? ' · archived' : ''}${repository.fork ? ' · fork' : ''} · ${repository.defaultBranch} · pushed ${repository.pushedAt?.slice(0, 10) ?? 'never'}`,
@@ -180,7 +184,7 @@ async function fleetCommand(
 		root,
 		config: effective,
 		apiUrl: source.GITHUB_API_URL,
-		token: source.GITHUB_TOKEN,
+		token,
 		signal,
 		...defaultReleaseAge(values),
 	});
@@ -228,6 +232,7 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 		(command !== 'update' && (values.all ?? false)) ||
 		(command !== 'check' && command !== 'fleet' && values.html !== undefined) ||
 		(command !== 'fleet' && (values.mail ?? false)) ||
+		(command !== 'fleet' && values.owner !== undefined) ||
 		(command === 'discover' && (values.project !== undefined || values['default-minimum-release-age'] !== undefined)) ||
 		(command === 'discover' && (values.defer ?? []).length > 0) ||
 		((command === 'check' || command === 'discover') && id !== undefined) ||
