@@ -254,7 +254,7 @@ pnpm verify
 
 `pnpm test` builds the CLI and runs Vitest. Use this command after source changes: unit tests and CLI subprocesses both run the same compiled modules so their coverage maps back to the same TypeScript locations. Integration tests use a temporary local registry with npm and pnpm, a GitHub API stub, and a local SMTP server.
 
-`pnpm test:coverage` prints the V8 coverage report and writes `coverage/index.html`. Coverage includes untested files under `src/**/*.ts`. The minimums apply across all source files combined: **90% statements, lines, and functions; 85% branches**. `pnpm verify` runs this check locally, in CI on macOS and Linux, and before releases. Missing any minimum fails verification.
+`pnpm test:coverage` prints the V8 coverage report and writes `coverage/index.html`. Coverage includes untested files under `src/**/*.ts`. The minimums apply across all source files combined: **90% statements, lines, and functions; 85% branches**. `pnpm verify` runs this check locally, in CI on Linux, and before releases. Missing any minimum fails verification.
 
 The repository is MIT-licensed.
 
