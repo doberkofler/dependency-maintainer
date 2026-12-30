@@ -157,6 +157,10 @@ test('npm finds a safe in-range alternative, leaves files untouched on failure, 
 	assert.match(applied.stdout, /Updated package-lock\.json/);
 	assert.match(await readFile(lock, 'utf8'), /"version": "1\.1\.0"/);
 	assert.equal(await readFile(manifest, 'utf8'), manifestText);
+
+	const missing = await run(root, 'update', '.:dependencies:missing-a', '.:dependencies:missing-b');
+	assert.equal(missing.code, 1);
+	assert.match(missing.stderr, /No current findings with IDs \.:dependencies:missing-a, \.:dependencies:missing-b\./);
 });
 
 test('--defer postpones matching updates for a single run', async (context) => {

@@ -26,7 +26,13 @@ export type Finding = Declaration & {
 export type Update = Finding & {readonly status: 'update'; readonly target: string; readonly replacement: string};
 export type Report = {
 	readonly version: 1;
-	readonly projects: readonly {readonly path: string; readonly manager: Scope['manager']; readonly workspace: string}[];
+	readonly projects: readonly {
+		readonly path: string;
+		readonly manager: Scope['manager'];
+		readonly workspace: string;
+		readonly lockfile: string | null;
+		readonly verify: readonly string[] | null;
+	}[];
 	readonly findings: readonly Finding[];
 	readonly problems: readonly Problem[];
 };
@@ -381,7 +387,13 @@ export async function scan(
 	problems.sort((left, right) => left.project.localeCompare(right.project, 'en') || left.message.localeCompare(right.message, 'en'));
 	return {
 		version: 1,
-		projects: projects.map(({path, scope}) => ({path, manager: scope.manager, workspace: scope.path})),
+		projects: projects.map(({path, scope}) => ({
+			path,
+			manager: scope.manager,
+			workspace: scope.path,
+			lockfile: scope.lockfile,
+			verify: scope.verify === undefined ? null : [...scope.verify],
+		})),
 		findings,
 		problems,
 	};

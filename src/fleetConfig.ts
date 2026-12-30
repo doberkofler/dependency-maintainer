@@ -27,6 +27,7 @@ const fleetSchema = z.strictObject({
 		})
 		.prefault({}),
 	checkout: z.string().min(1).default('.dependency-maintainer/checkouts'),
+	localPaths: z.record(z.string().min(1), z.string().min(1)).default({}),
 	concurrency: z.number().int().min(1).max(8).default(2),
 	scan: configSchema.prefault({}),
 	mail: z
@@ -49,6 +50,12 @@ export function checkoutDirectory(root: string, configured: string): string {
 		return join(homedir(), configured.slice(2));
 	}
 	return resolve(root, configured);
+}
+
+/** Returns the configured local working copy for a repository, when one is mapped. */
+export function localRepositoryPath(root: string, config: FleetConfig, repository: string): string | null {
+	const configured = config.localPaths[repository];
+	return configured === undefined ? null : checkoutDirectory(root, configured);
 }
 
 export function selectedByFleetConfig(name: string, config: FleetConfig['repositories']): boolean {

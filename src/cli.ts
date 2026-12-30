@@ -12,6 +12,7 @@ import {fleetProblems, runFleet, type FleetReport} from './fleet.js';
 import {readFleetConfig, type FleetConfig} from './fleetConfig.js';
 import {FleetProgress} from './fleetProgress.js';
 import {renderFleetSummary} from './fleetSummary.js';
+import {renderFleetDashboard} from './dashboard.js';
 import {listRepositories} from './github.js';
 import {renderFleetReport, renderFleetText} from './html.js';
 import {sendMail} from './mail.js';
@@ -25,7 +26,7 @@ const HELP = `Usage: dependency-maintainer <command> [options]
   discover                     List supported projects and workspace ownership
   check                        Report outdated dependencies found in lockfiles
   explain <id>                 Explain a finding from a fresh scan
-  update <id> | --all          Preview eligible updates; --apply verifies and applies them
+  update <id>... | --all       Preview eligible updates; --apply verifies and applies them
   fleet inventory              Inventory repositories owned by the signed-in or selected GitHub account
   fleet check                  Clone, scan, and report every selected repository
 
@@ -52,20 +53,26 @@ async function updateCommand(
 	root: string,
 	inventory: Inventory,
 	report: Report,
-	id: string | undefined,
+	ids: readonly string[],
 	options: ReturnType<typeof parseCli>['values'],
 	signal: AbortSignal,
 ): Promise<number> {
-	const selected = id === undefined ? report.findings : report.findings.filter((item) => item.id === id);
-	if (id !== undefined && selected.length === 0) {
-		const message = `No current finding with ID ${id}. Run check for current IDs.`;
+	const requested = new Set(ids);
+	const selected = ids.length === 0 ? report.findings : report.findings.filter((item) => requested.has(item.id));
+	const missing = ids.filter((id) => !report.findings.some((item) => item.id === id));
+	if (missing.length > 0) {
+		const message =
+			missing.length === 1
+				? `No current finding with ID ${missing[0]}. Run check for current IDs.`
+				: `No current findings with IDs ${missing.join(', ')}. Run check for current IDs.`;
 		if (!report.problems.length) {
 			throw new Error(message);
 		}
 		console.error(plain(message));
 	}
+	const specific = ids.length > 0;
 	const updates = selected.filter(isUpdate);
-	const excluded = selected.filter((item) => !isUpdate(item) && (id !== undefined || item.status !== 'unsupported'));
+	const excluded = selected.filter((item) => !isUpdate(item) && (specific || item.status !== 'unsupported'));
 	const canApply = report.problems.length === 0;
 	if (options.apply && !canApply) {
 		console.error('Updates were not applied because the scan was incomplete.');
@@ -82,7 +89,7 @@ async function updateCommand(
 			...(changed.length > 0 ? ['Refresh installed dependencies with your package manager.'] : []),
 		].join('\n'),
 	);
-	return canApply ? (options.apply && id !== undefined && !updates.length ? 1 : 0) : 2;
+	return canApply ? (options.apply && specific && !updates.length ? 1 : 0) : 2;
 }
 
 async function mailReport(config: FleetConfig, source: Environment, report: FleetReport, html: string): Promise<void> {
@@ -191,7 +198,7 @@ async function fleetCommand(
 		progress?.stop();
 	}
 	const html = renderFleetReport(report);
-	const saved = htmlPath === undefined ? undefined : await writeHtml(htmlPath, html);
+	const saved = htmlPath === undefined ? undefined : await writeHtml(htmlPath, renderFleetDashboard(report));
 	print(report, values.json ?? false, () =>
 		renderFleetSummary(report, {elapsedMilliseconds: performance.now() - startedAt, detailed: values['no-html'] ?? false}),
 	);
@@ -205,10 +212,8 @@ async function fleetCommand(
 }
 
 async function main(args: readonly string[], signal: AbortSignal): Promise<number> {
-	const {
-		values,
-		positionals: [command, id, ...extra],
-	} = parseCli(args);
+	const {values, positionals} = parseCli(args);
+	const [command, ...commandArguments] = positionals;
 	if (values.version) {
 		const text = await readFile(new URL('../package.json', import.meta.url), 'utf8');
 		console.log(z.object({version: z.string()}).parse(JSON.parse(text)).version);
@@ -218,23 +223,28 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 		console.log(HELP);
 		return 0;
 	}
-	if (values['no-html'] && (command !== 'fleet' || id !== 'check' || values.html !== undefined)) {
+	const fleetSubcommand = command === 'fleet' ? commandArguments[0] : undefined;
+	const fleetExtra = command === 'fleet' ? commandArguments.slice(1) : [];
+	const ids = command === 'update' ? commandArguments : [];
+	if (values['no-html'] && (command !== 'fleet' || fleetSubcommand !== 'check' || fleetExtra.length > 0 || values.html !== undefined)) {
 		throw new Error('Use --no-html only with fleet check and without --html.');
 	}
 	const fleetInvalid =
-		extra.length > 0 ||
-		(id !== 'inventory' && id !== 'check') ||
+		fleetExtra.length > 0 ||
+		(fleetSubcommand !== 'inventory' && fleetSubcommand !== 'check') ||
 		(values.apply ?? false) ||
 		(values.all ?? false) ||
 		values.project !== undefined ||
-		(id === 'inventory' &&
+		(fleetSubcommand === 'inventory' &&
 			(values.html !== undefined ||
 				(values.mail ?? false) ||
 				values['default-minimum-release-age'] !== undefined ||
 				(values.defer ?? []).length > 0));
+	const unexpectedArguments =
+		command === 'fleet' ? fleetExtra.length > 0 : command === 'update' ? false : commandArguments.length > (command === 'explain' ? 1 : 0);
 	if (
 		(command === 'fleet' && fleetInvalid) ||
-		extra.length > 0 ||
+		unexpectedArguments ||
 		(command !== 'discover' && command !== 'check' && command !== 'explain' && command !== 'update' && command !== 'fleet') ||
 		(command !== 'update' && (values.apply ?? false)) ||
 		(command !== 'update' && (values.all ?? false)) ||
@@ -243,23 +253,22 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 		(command !== 'fleet' && values.owner !== undefined) ||
 		(command === 'discover' && (values.project !== undefined || values['default-minimum-release-age'] !== undefined)) ||
 		(command === 'discover' && (values.defer ?? []).length > 0) ||
-		((command === 'check' || command === 'discover') && id !== undefined) ||
-		(command === 'explain' && id === undefined) ||
-		(command === 'update' && (id === undefined) === !values.all)
+		(command === 'explain' && commandArguments.length !== 1) ||
+		(command === 'update' && (ids.length === 0) === !values.all)
 	) {
 		throw new Error(HELP);
 	}
 	if (process.platform !== 'darwin' && process.platform !== 'linux') {
 		throw new Error('Supported platforms: macOS and Linux.');
 	}
-	const defaultHtml = command === 'fleet' && id === 'check' && !values.json && !values.mail && !values['no-html'];
+	const defaultHtml = command === 'fleet' && fleetSubcommand === 'check' && !values.json && !values.mail && !values['no-html'];
 	const htmlPath = values.html ?? (defaultHtml ? 'report.html' : undefined);
 	if (values.open && htmlPath === undefined) {
 		throw new Error('--open requires a local HTML report. Use fleet check or specify --html <path> with check or fleet check.');
 	}
 	const root = await realpath(resolve(values.root ?? '.'));
 	if (command === 'fleet') {
-		return fleetCommand(id, values, htmlPath, root, signal);
+		return fleetCommand(fleetSubcommand, values, htmlPath, root, signal);
 	}
 	const config = withDefer(await readConfig(root, values.config), deferRules(values));
 	const inventory = await discover(root, config);
@@ -271,9 +280,10 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 	const project = values.project === undefined ? undefined : portablePath(root, resolve(root, values.project));
 	const report = await scan(inventory, project, config, signal, defaultReleaseAge(values));
 	if (command === 'update') {
-		return updateCommand(root, inventory, report, id, values, signal);
+		return updateCommand(root, inventory, report, ids, values, signal);
 	}
 	if (command === 'explain') {
+		const id = commandArguments[0];
 		const finding = report.findings.find((item) => item.id === id);
 		if (!finding && !report.problems.length) {
 			throw new Error(`No current finding with ID ${id}. Run check for current IDs.`);
@@ -281,7 +291,7 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 		showReport({...report, findings: finding ? [finding] : []}, values.json ?? false);
 		return report.problems.length ? 2 : 0;
 	}
-	const saved = htmlPath === undefined ? undefined : await writeReport(htmlPath, report);
+	const saved = htmlPath === undefined ? undefined : await writeReport(htmlPath, report, root);
 	showReport(report, values.json ?? false);
 	if (saved !== undefined) {
 		await announceReport(saved, values.open ?? false, signal);

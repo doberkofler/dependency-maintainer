@@ -8,6 +8,7 @@ import {formatElapsed, renderFleetSummary} from '../src/fleetSummary.js';
 function repository(overrides: Partial<FleetRepository> & Pick<FleetRepository, 'name' | 'status'>): FleetRepository {
 	return {
 		url: `https://github.example/fleet-owner/${overrides.name}`,
+		localPath: null,
 		private: false,
 		archived: false,
 		fork: false,
@@ -19,6 +20,7 @@ function repository(overrides: Partial<FleetRepository> & Pick<FleetRepository, 
 		deployment: null,
 		reason: null,
 		totals: {projects: 0, outdated: 0, eligible: 0, review: 0, deferred: 0, linked: 0, unsupported: 0, problems: 0},
+		projects: [],
 		findings: [],
 		problems: [],
 		warnings: [],

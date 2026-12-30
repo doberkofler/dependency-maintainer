@@ -2,9 +2,9 @@ import {join} from 'node:path';
 
 import {syncCheckout} from './checkout.js';
 import {errorMessage} from './config.js';
-import {type FleetConfig, checkoutDirectory, scanConfigFor, selectedByFleetConfig} from './fleetConfig.js';
+import {type FleetConfig, checkoutDirectory, localRepositoryPath, scanConfigFor, selectedByFleetConfig} from './fleetConfig.js';
 import {listRepositories, repositoryMetadata, type Repository, type RepositoryMetadata} from './github.js';
-import {discover, type Problem} from './project.js';
+import {discover, type Manager, type Problem} from './project.js';
 import {scan, type Finding} from './scan.js';
 
 export type FleetStatus = 'updates' | 'review' | 'deferred' | 'clean' | 'unsupported' | 'skipped' | 'error';
@@ -20,9 +20,18 @@ export type FleetTotals = {
 	readonly problems: number;
 };
 
+export type FleetProject = {
+	readonly path: string;
+	readonly manager: Manager;
+	readonly workspace: string;
+	readonly lockfile: string | null;
+	readonly verify: readonly string[] | null;
+};
+
 export type FleetRepository = {
 	readonly name: string;
 	readonly url: string;
+	readonly localPath: string | null;
 	readonly private: boolean;
 	readonly archived: boolean;
 	readonly fork: boolean;
@@ -35,6 +44,7 @@ export type FleetRepository = {
 	readonly status: FleetStatus;
 	readonly reason: string | null;
 	readonly totals: FleetTotals;
+	readonly projects: readonly FleetProject[];
 	readonly findings: readonly Finding[];
 	readonly problems: readonly Problem[];
 	readonly warnings: readonly string[];
@@ -93,10 +103,14 @@ function skipReason(repository: Repository, config: FleetConfig['repositories'])
 	return null;
 }
 
-function base(repository: Repository): Omit<FleetRepository, 'status' | 'reason' | 'totals' | 'findings' | 'problems' | 'warnings'> {
+function base(
+	repository: Repository,
+	localPath: string | null,
+): Omit<FleetRepository, 'status' | 'reason' | 'totals' | 'projects' | 'findings' | 'problems' | 'warnings'> {
 	return {
 		name: repository.name,
 		url: repository.url,
+		localPath,
 		private: repository.private,
 		archived: repository.archived,
 		fork: repository.fork,
@@ -112,6 +126,7 @@ function base(repository: Repository): Omit<FleetRepository, 'status' | 'reason'
 async function inspect(repository: Repository, options: FleetRun): Promise<FleetRepository> {
 	options.onProgress?.({type: 'checkout', name: repository.name});
 	const directory = join(checkoutDirectory(options.root, options.config.checkout), repository.name);
+	const localPath = localRepositoryPath(options.root, options.config, repository.name);
 	const scanConfig = scanConfigFor(options.config, repository.name);
 	try {
 		const [metadata, checkout] = await Promise.all([
@@ -145,7 +160,7 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 								? 'deferred'
 								: 'clean';
 		return {
-			...base(repository),
+			...base(repository, localPath),
 			commit: checkout.commit,
 			...metadata.metadata,
 			status,
@@ -156,6 +171,13 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 						? 'No supported npm/pnpm project.'
 						: null,
 			totals: summary,
+			projects: inventory.projects.map(({path, scope}) => ({
+				path,
+				manager: scope.manager,
+				workspace: scope.path,
+				lockfile: scope.lockfile,
+				verify: scope.verify === undefined ? null : [...scope.verify],
+			})),
 			findings: report.findings,
 			problems,
 			warnings: metadata.warnings,
@@ -164,10 +186,11 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 		options.signal.throwIfAborted();
 		const message = errorMessage(error);
 		return {
-			...base(repository),
+			...base(repository, localPath),
 			status: 'error',
 			reason: message,
 			totals: {...emptyTotals, problems: 1},
+			projects: [],
 			findings: [],
 			problems: [{project: '.', message}],
 			warnings: [],
@@ -202,7 +225,16 @@ export async function runFleet(options: FleetRun): Promise<FleetReport> {
 		if (reason === null) {
 			active.push(repository);
 		} else {
-			skipped.push({...base(repository), status: 'skipped', reason, totals: emptyTotals, findings: [], problems: [], warnings: []});
+			skipped.push({
+				...base(repository, localRepositoryPath(options.root, options.config, repository.name)),
+				status: 'skipped',
+				reason,
+				totals: emptyTotals,
+				projects: [],
+				findings: [],
+				problems: [],
+				warnings: [],
+			});
 		}
 	}
 	options.onProgress?.({type: 'inventory', owner, total: repositories.length, active: active.length});

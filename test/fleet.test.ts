@@ -252,6 +252,8 @@ type FleetOptions = {
 	readonly mail?: {readonly port: number};
 	readonly brokenManifest?: boolean;
 	readonly scanOverrides?: Readonly<Record<string, {readonly exclude: readonly string[]}>>;
+	readonly localPaths?: Readonly<Record<string, string>>;
+	readonly verify?: readonly string[];
 };
 
 async function fleetFixture(context: TestContext, options: FleetOptions = {}): Promise<{root: string; env: Record<string, string>}> {
@@ -264,7 +266,8 @@ async function fleetFixture(context: TestContext, options: FleetOptions = {}): P
 		owner: 'fleet-owner',
 		concurrency: 1,
 		checkout: join(root, 'checkouts'),
-		scan: {},
+		...(options.localPaths === undefined ? {} : {localPaths: options.localPaths}),
+		scan: options.verify === undefined ? {} : {verify: options.verify},
 		...(options.scanOverrides === undefined ? {} : {repositories: {scanOverrides: options.scanOverrides}}),
 		...(options.mail === undefined
 			? {}
@@ -299,7 +302,7 @@ test('fleet check writes report.html in the working directory and preserves it w
 	const checked = await run(cwd, env, 'fleet', 'check', '--root', root);
 	assert.equal(checked.code, 0, checked.stderr);
 	assert.match(checked.stderr, /HTML report: .*report\.html/);
-	assert.match(await readFile(path, 'utf8'), /Dependency maintenance digest/);
+	assert.match(await readFile(path, 'utf8'), /Dependency maintenance dashboard/);
 	await assert.rejects(readFile(join(root, 'report.html')), {code: 'ENOENT'});
 
 	await writeFile(path, 'keep this report');
@@ -346,7 +349,7 @@ test('--open launches the saved report as one argument only on an interactive te
 	const failed = await run(root, tty, ...args);
 	assert.equal(failed.code, 0, failed.stderr);
 	assert.match(failed.stderr, /could not open the saved report/);
-	assert.match(await readFile(join(root, 'report.html'), 'utf8'), /Dependency maintenance digest/);
+	assert.match(await readFile(join(root, 'report.html'), 'utf8'), /Dependency maintenance dashboard/);
 });
 
 test('--open requires a local report before scanning', async (context) => {
@@ -447,16 +450,45 @@ test('fleet check defaults to the authenticated owner and renders a digest witho
 	assert.equal(sample.totals.outdated, 1);
 	assert.equal(sample.totals.eligible, 1);
 	const html = await readFile(htmlPath, 'utf8');
-	assert.match(html, /Dependency maintenance digest/);
+	assert.match(html, /Dependency maintenance dashboard/);
 	assert.match(html, /sample-repo/);
 	assert.match(html, /Updates available/);
 	assert.match(html, new RegExp(packageName));
-	assert.match(html, /href="#repo-sample-repo"/);
 	assert.match(html, /<section id="repo-sample-repo"/);
 	assert.match(html, /<section id="repo-archived-repo"/);
 	assert.match(html, /<section id="repo-private-repo"/);
 	assert.match(html, /View on GitHub/);
-	assert.match(html, />Prod</);
+	assert.match(html, /Copy AI prompt/);
+	assert.match(html, /Prod · \./);
+});
+
+test('fleet report maps local working copies and verification for dashboard commands', async (context) => {
+	const {root, env} = await fleetFixture(context, {
+		localPaths: {'sample-repo': 'local/sample-repo'},
+		verify: ['npm', 'run', 'verify'],
+	});
+	const htmlPath = join(root, 'reports', 'dashboard.html');
+	const checked = await run(root, env, 'fleet', 'check', '--json', '--html', htmlPath);
+	assert.equal(checked.code, 0, checked.stderr || checked.stdout);
+	const report = z
+		.object({
+			repositories: z.array(
+				z.object({
+					name: z.string(),
+					localPath: z.string().nullable(),
+					projects: z.array(z.object({path: z.string(), verify: z.array(z.string()).nullable()})),
+				}),
+			),
+		})
+		.parse(JSON.parse(checked.stdout));
+	const sample = report.repositories.find(({name}) => name === 'sample-repo');
+	assert(sample);
+	assert.equal(sample.localPath, join(root, 'local/sample-repo'));
+	assert.deepEqual(sample.projects, [{path: '.', verify: ['npm', 'run', 'verify']}]);
+	const html = await readFile(htmlPath, 'utf8');
+	assert.ok(html.includes(join(root, 'local/sample-repo')));
+	assert.match(html, /&quot;cliEligible&quot;:true/);
+	assert.match(html, /- &#39;npm&#39; &#39;run&#39; &#39;verify&#39;/);
 });
 
 test('fleet refreshes a reused checkout from the current account even if its cached origin differs', async (context) => {
@@ -567,8 +599,8 @@ test('fleet check postpones deferred dependencies without demanding attention', 
 		],
 	);
 	const html = await readFile(htmlPath, 'utf8');
-	assert.match(html, /Postponed/);
-	assert.match(html, /Nothing needs attention\./);
+	assert.match(html, /Postponed<\/span><strong class="metric-count">2<\/strong>/);
+	assert.equal([...html.matchAll(/1 postponed/g)].length, 2);
 });
 
 test('fleet applies repository scan overrides and reports each problem once', async (context) => {

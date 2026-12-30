@@ -54,8 +54,8 @@ export function showReport(report: Report, json: boolean): void {
 	print(report, json, () => [totals(report), ...report.findings.map(describe), ...problemText(report.problems)].join('\n'));
 }
 
-export function writeReport(path: string, report: Report): Promise<string> {
-	return writeHtml(path, renderReport(report));
+export function writeReport(path: string, report: Report, root: string): Promise<string> {
+	return writeHtml(path, renderReport(report, root));
 }
 
 export function writeHtml(path: string, content: string): Promise<string> {

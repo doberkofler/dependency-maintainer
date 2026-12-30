@@ -24,10 +24,10 @@ dependency-maintainer check --json --html reports/dependencies.html > dependency
 dependency-maintainer explain '.:devDependencies:typescript'
 dependency-maintainer update --all
 dependency-maintainer update --all --project apps/web --apply
-dependency-maintainer update '.:devDependencies:typescript' --apply
+dependency-maintainer update '.:devDependencies:typescript' '.:devDependencies:eslint' --apply
 ```
 
-The scan root defaults to the current directory; use `--root` to scan elsewhere. `--project` selects a manifest directory relative to that root, using `.` for the root itself. JSON includes stable finding IDs and separate scan problems. The HTML report opens directly in a browser. Schedule `check` in your CI system and retain the generated reports as artifacts. `--default-minimum-release-age <minutes>` sets the pnpm release-age fallback for `check`, `explain`, `update`, and `fleet check`.
+The scan root defaults to the current directory; use `--root` to scan elsewhere. `--project` selects a manifest directory relative to that root, using `.` for the root itself. JSON includes stable finding IDs and separate scan problems. The HTML report opens directly in a browser as an interactive dashboard for selecting updates and copying an AI prompt or local CLI commands. Schedule `check` in your CI system and retain the generated reports as artifacts. `--default-minimum-release-age <minutes>` sets the pnpm release-age fallback for `check`, `explain`, `update`, and `fleet check`.
 
 `--defer <package[@range]>` postpones matching updates for one run and can be repeated. A bare name postpones every update of that package; `typescript@7` postpones the 7.x line while an eligible older release can still be selected. Use `check --json` or `explain <id>` to confirm the result:
 
@@ -47,7 +47,9 @@ node dist/cli.js fleet inventory
 node dist/cli.js fleet check
 ```
 
-Open `report.html` in a browser. Each `fleet check` replaces this file in the current working directory, even when `--root` points elsewhere. Keep the report private if it contains private repository details. The first run creates a dedicated cache in `.dependency-maintainer/checkouts` under the scan root.
+Open `report.html` in a browser. It is an interactive dashboard with repository and dependency counts, search, and a filter for repositories requiring attention. Expand a repository to select individual updates, project updates, or all updates, then copy a consolidated AI prompt or update commands for the selected compatible findings. CLI commands are generated only for compatible updates in repositories mapped with `localPaths`. Email delivery keeps the compact inline-styled digest.
+
+Each `fleet check` replaces `report.html` in the current working directory, even when `--root` points elsewhere. Keep the report private if it contains private repository details. The first run creates a dedicated cache in `.dependency-maintainer/checkouts` under the scan root. The cache is refreshed and reset for every scan; use `localPaths` to direct copied commands at your real working copies.
 
 Use `--no-html` for terminal output only. `--json` and `--mail` also skip the default file. Add `--html <path>` to either option to save a local copy. For example, `fleet check --json --html reports/digest.html` writes JSON to stdout and saves the HTML report at the specified path.
 
@@ -115,6 +117,9 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 		}
 	},
 	"checkout": ".dependency-maintainer/checkouts",
+	"localPaths": {
+		"my-repository": "../my-repository"
+	},
 	"concurrency": 2,
 	"scan": {
 		"verify": ["pnpm", "verify"],
@@ -132,6 +137,7 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 - `repositories.include` and `exclude` match repository names. Forks, archived, and disabled repositories are listed but skipped unless enabled here.
 - `repositories.scanOverrides` maps a repository name to scan settings that apply only to that repository. `exclude` and `defer` entries append to `scan`; `verify` and `verifyByProject` replace it. Use it to ignore fixture trees that the repository itself does not treat as projects.
 - `checkout` holds shallow clones. Every run fetches the default branch and discards untracked files, so the directory must be dedicated to this tool. Keep it out of version control, for example by adding `.dependency-maintainer/` to `.gitignore`.
+- `localPaths` optionally maps repository names to local working copies, resolved relative to the scan root. The dashboard includes the path in AI prompts and uses it as `--root` for copied update commands. Configure verification in the local repository or in `scan.verify` so those selected updates can be applied.
 - `scan` is used only for reporting; fleet mode never applies updates. Verification is not required to mark an upgrade as eligible.
 - `mail.from` falls back to `SMTP_FROM`. Only recipients configured here receive the digest.
 
