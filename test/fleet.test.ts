@@ -377,6 +377,30 @@ await test('report links encode the file URL and keep the readable path in plain
 	}
 });
 
+await test('interactive fleet checks show live stages, active counts, and a final summary without changing JSON', async (context) => {
+	const {root, env} = await fleetFixture(context, {withConfig: false});
+	const checked = await run(root, {...env, ...(await terminalEnv(root))}, 'fleet', 'check', '--json');
+	assert.equal(checked.code, 0, checked.stderr);
+	assert.equal(fleetReport.parse(JSON.parse(checked.stdout)).repositories.length, 3);
+	assert.match(checked.stderr, /Authenticating with GitHub.*Discovering repositories.*Found 3 repositories.*2 active, 1 skipped/s);
+	assert.match(checked.stderr, /0\/2.*private-repo.*Refreshing checkout/s);
+	assert.match(checked.stderr, /sample-repo.*Checking dependencies/s);
+	assert.match(checked.stderr, /2\/2.*100%/);
+	assert.match(checked.stderr, /Scan completed in .*2 updates available.*1 skipped/s);
+	assert.doesNotMatch(checked.stderr, /archived-repo|test-token/);
+});
+
+await test('fleet progress stays out of CI and redirected output', async (context) => {
+	const root = await temporary(context);
+	const env = {GITHUB_API_URL: await githubServer(context, 'unused'), GITHUB_TOKEN: 'test-token', CI: ''};
+	for (const source of [env, {...env, ...(await terminalEnv(root)), CI: 'true'}]) {
+		const result = await run(root, source, 'fleet', 'check', '--owner', 'other-org', '--no-html');
+		assert.equal(result.code, 0, result.stderr);
+		assert.equal(result.stderr, '');
+		assert.match(result.stdout, /0 active/);
+	}
+});
+
 await test('fleet check defaults to the authenticated owner and renders a digest without a config file', async (context) => {
 	const {root, env} = await fleetFixture(context, {withConfig: false});
 	const htmlPath = join(root, 'reports', 'digest.html');
@@ -534,8 +558,11 @@ await test('fleet applies repository scan overrides and reports each problem onc
 		brokenManifest: true,
 		scanOverrides: {'sample-repo': {exclude: ['test/fixtures']}},
 	});
-	const checked = await run(root, env, 'fleet', 'check', '--json');
+	const checked = await run(root, {...env, ...(await terminalEnv(root)), NO_COLOR: '1'}, 'fleet', 'check', '--json');
 	assert.equal(checked.code, 2, checked.stderr || checked.stdout);
+	assert.match(checked.stderr, /Scan incomplete after .*1 with scan errors/s);
+	assert.ok(!checked.stderr.includes('\x1b[33m'));
+	assert.ok(!checked.stderr.includes('\x1b[36m'));
 	const report = fleetReport.parse(JSON.parse(checked.stdout));
 	const sample = report.repositories.find(({name}) => name === 'sample-repo');
 	const privateRepository = report.repositories.find(({name}) => name === 'private-repo');

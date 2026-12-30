@@ -55,6 +55,8 @@ Run `node dist/cli.js fleet check --open` to open the saved report with macOS `o
 
 The CLI prints the absolute report path as a clickable file link in terminals that support OSC 8. CI, redirected output, and `TERM=dumb` receive a plain path.
 
+Interactive fleet commands announce authentication and repository discovery. During `fleet check`, a live progress bar tracks active repositories, elapsed time, and which checkouts or dependency checks are running. The summary counts skipped repositories separately. Progress goes to stderr, so `--json` keeps stdout machine-readable. Set `NO_COLOR=1` to disable color or `TERM=dumb` for plain messages without live updates. CI and redirected runs omit progress entirely.
+
 - `fleet inventory` lists repositories owned by the signed-in account, including private repositories the token can read. GitHub is the source of truth, so a repository that was never cloned locally is still reported.
 - Both commands accept `--owner <login>` to select another user or organization. This overrides `owner` in the fleet configuration. For another user's personal account, GitHub lists public repositories only.
 - `fleet check` clones or refreshes each selected repository in a local cache, scans its npm/pnpm lockfiles, and renders one digest. Repositories without an npm/pnpm project, forks, and archived repositories stay visible with a status instead of disappearing.

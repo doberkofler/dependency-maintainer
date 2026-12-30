@@ -47,6 +47,10 @@ export type FleetReport = {
 	readonly repositories: readonly FleetRepository[];
 };
 
+export type FleetEvent =
+	| {readonly type: 'inventory'; readonly owner: string; readonly total: number; readonly active: number}
+	| {readonly type: 'checkout' | 'scan' | 'done'; readonly name: string};
+
 export type FleetRun = {
 	readonly root: string;
 	readonly config: FleetConfig;
@@ -54,6 +58,7 @@ export type FleetRun = {
 	readonly apiUrl: string;
 	readonly signal: AbortSignal;
 	readonly defaultMinimumReleaseAge?: number;
+	readonly onProgress?: (event: FleetEvent) => void;
 };
 
 const emptyTotals: FleetTotals = {projects: 0, outdated: 0, eligible: 0, review: 0, deferred: 0, linked: 0, unsupported: 0, problems: 0};
@@ -105,10 +110,7 @@ function base(repository: Repository): Omit<FleetRepository, 'status' | 'reason'
 }
 
 async function inspect(repository: Repository, options: FleetRun): Promise<FleetRepository> {
-	const reason = skipReason(repository, options.config.repositories);
-	if (reason !== null) {
-		return {...base(repository), status: 'skipped', reason, totals: emptyTotals, findings: [], problems: [], warnings: []};
-	}
+	options.onProgress?.({type: 'checkout', name: repository.name});
 	const directory = join(checkoutDirectory(options.root, options.config.checkout), repository.name);
 	const scanConfig = scanConfigFor(options.config, repository.name);
 	try {
@@ -122,6 +124,7 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 			}),
 			syncCheckout({repository, directory, token: options.token, signal: options.signal}),
 		]);
+		options.onProgress?.({type: 'scan', name: repository.name});
 		const inventory = await discover(checkout.directory, scanConfig);
 		const report = await scan(inventory, undefined, scanConfig, options.signal, {
 			requireVerification: false,
@@ -192,13 +195,28 @@ async function pool<T, R>(items: readonly T[], limit: number, worker: (item: T) 
 /** Inventories every owned repository from GitHub and scans the supported ones. */
 export async function runFleet(options: FleetRun): Promise<FleetReport> {
 	const {owner, repositories} = await listRepositories({...options, owner: options.config.owner});
-	const entries = await pool(repositories, options.config.concurrency, (repository) => inspect(repository, options));
+	const active: Repository[] = [];
+	const skipped: FleetRepository[] = [];
+	for (const repository of repositories) {
+		const reason = skipReason(repository, options.config.repositories);
+		if (reason === null) {
+			active.push(repository);
+		} else {
+			skipped.push({...base(repository), status: 'skipped', reason, totals: emptyTotals, findings: [], problems: [], warnings: []});
+		}
+	}
+	options.onProgress?.({type: 'inventory', owner, total: repositories.length, active: active.length});
+	const entries = await pool(active, options.config.concurrency, async (repository) => {
+		const entry = await inspect(repository, options);
+		options.onProgress?.({type: 'done', name: repository.name});
+		return entry;
+	});
 	options.signal.throwIfAborted();
 	return {
 		version: 1,
 		generatedAt: new Date().toISOString(),
 		owner,
-		repositories: entries.sort((left, right) => left.name.localeCompare(right.name, 'en')),
+		repositories: entries.concat(skipped).sort((left, right) => left.name.localeCompare(right.name, 'en')),
 	};
 }
 

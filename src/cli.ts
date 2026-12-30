@@ -7,9 +7,10 @@ import {z} from 'zod';
 
 import {apply} from './apply.js';
 import {errorMessage, parseCli, parseDefer, readConfig, type Config, type DeferRule} from './config.js';
-import {environment, githubToken, type Environment} from './environment.js';
+import {environment, githubToken, isInteractive, type Environment} from './environment.js';
 import {fleetProblems, runFleet, type FleetReport} from './fleet.js';
 import {readFleetConfig, type FleetConfig} from './fleetConfig.js';
+import {FleetProgress} from './fleetProgress.js';
 import {listRepositories} from './github.js';
 import {renderFleetReport, renderFleetText} from './html.js';
 import {sendMail} from './mail.js';
@@ -164,7 +165,14 @@ async function fleetCommand(
 	const defer = deferRules(values);
 	const effective = defer.length === 0 ? config : {...config, scan: {...config.scan, defer: [...config.scan.defer, ...defer]}};
 	const source = environment();
+	const progress = isInteractive() ? new FleetProgress() : undefined;
+	if (progress) {
+		console.error('Authenticating with GitHub…');
+	}
 	const token = await githubToken(source, signal);
+	if (progress) {
+		console.error('Discovering repositories…');
+	}
 	if (subcommand === 'inventory') {
 		const {owner, repositories} = await listRepositories({
 			owner: config.owner,
@@ -185,17 +193,24 @@ async function fleetCommand(
 		);
 		return 0;
 	}
-	const report = await runFleet({
-		root,
-		config: effective,
-		apiUrl: source.GITHUB_API_URL,
-		token,
-		signal,
-		...defaultReleaseAge(values),
-	});
+	let report: FleetReport;
+	try {
+		report = await runFleet({
+			root,
+			config: effective,
+			apiUrl: source.GITHUB_API_URL,
+			token,
+			signal,
+			...(progress && {onProgress: progress.update}),
+			...defaultReleaseAge(values),
+		});
+	} finally {
+		progress?.stop();
+	}
 	const html = renderFleetReport(report);
 	const saved = htmlPath === undefined ? undefined : await writeHtml(htmlPath, html);
 	print(report, values.json ?? false, () => fleetText(report));
+	progress?.summary(report);
 	if (saved !== undefined) {
 		await announceReport(saved, values.open ?? false, signal);
 	}

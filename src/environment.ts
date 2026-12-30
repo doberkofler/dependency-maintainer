@@ -4,7 +4,7 @@ import {runCommand} from './command.js';
 
 const GITHUB_API_URL = 'https://api.github.com';
 
-const terminal = z.object({CI: z.string().optional(), TERM: z.string().optional()}).parse(process.env);
+const terminal = z.object({CI: z.string().optional(), TERM: z.string().optional(), NO_COLOR: z.string().optional()}).parse(process.env);
 
 /** Leave pipelines, redirected logs, and CI jobs free of interactive side effects. */
 export function isInteractive(): boolean {
@@ -13,6 +13,10 @@ export function isInteractive(): boolean {
 
 export function supportsTerminalControls(): boolean {
 	return isInteractive() && terminal.TERM !== 'dumb';
+}
+
+export function useTerminalColor(): boolean {
+	return supportsTerminalControls() && !terminal.NO_COLOR;
 }
 
 /** Treats an empty CI variable as unset instead of failing validation. */

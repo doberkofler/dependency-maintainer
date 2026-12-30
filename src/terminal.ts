@@ -4,9 +4,13 @@ import {pathToFileURL} from 'node:url';
 import {isInteractive, supportsTerminalControls} from './environment.js';
 import {plain} from './output.js';
 
+/** Prevent external labels from adding terminal controls or extra rows. */
+export function terminalLabel(text: string): string {
+	return plain(text).replace(/\p{Cc}/gu, '�');
+}
+
 function reportLink(path: string): string {
-	// Only the surrounding OSC 8 sequences may contain terminal controls.
-	const label = plain(path).replace(/\p{Cc}/gu, '�');
+	const label = terminalLabel(path);
 	if (!supportsTerminalControls()) {
 		return label;
 	}
