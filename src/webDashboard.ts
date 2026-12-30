@@ -86,6 +86,13 @@ h4 { margin: 0; font-size: .92rem; font-weight: 650; }
 .connection.offline { color: var(--warn); }
 .connection.offline::before { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
 .top-actions, .selection-actions, .repo-actions, .job-actions, .row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.refresh-split { position: relative; display: inline-flex; align-items: center; }
+.refresh-split #refresh-changed { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.refresh-split #refresh-toggle { padding: 7px 8px; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.refresh-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; display: grid; gap: 2px; width: max-content; max-width: min(320px, calc(100vw - 32px)); padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
+.refresh-menu[hidden] { display: none; }
+.refresh-menu button { display: block; width: 100%; border: 0; text-align: left; box-shadow: none; }
+.refresh-menu small { display: block; padding: 4px 8px 5px; color: var(--muted); font-size: .72rem; line-height: 1.35; white-space: normal; }
 button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 11px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: .8rem; font-weight: 550; line-height: 1.2; white-space: nowrap; cursor: pointer; box-shadow: var(--shadow-sm); transition: background .15s, border-color .15s, color .15s, box-shadow .15s, opacity .15s; }
 button:hover:not(:disabled) { background: var(--surface-hover); }
 button.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 650; box-shadow: 0 4px 12px rgba(37, 99, 235, .18); }
@@ -294,6 +301,10 @@ body.drawer-open { overflow: hidden; }
 	.topbar { align-items: flex-start; }
 	.top-actions { width: 100%; }
 	.top-actions button { flex: 1; }
+	.refresh-split { flex: 1 1 auto; }
+	.refresh-split #refresh-changed { flex: 1; }
+	.refresh-split #refresh-toggle { flex: 0 0 auto; }
+	.refresh-menu { left: 0; right: auto; }
 	body.has-selection { padding-bottom: 156px; }
 	.toolbar-slot { min-height: 0; }
 	.toolbar { padding: 10px; }
@@ -360,6 +371,10 @@ const clientScript = `<script>
 	const selectionHint = document.querySelector('#selection-hint');
 	const updateSelected = document.querySelector('#update-selected');
 	const updateAll = document.querySelector('#update-all');
+	const refreshSplit = document.querySelector('.refresh-split');
+	const refreshChanged = document.querySelector('#refresh-changed');
+	const refreshToggle = document.querySelector('#refresh-toggle');
+	const refreshMenu = document.querySelector('#refresh-menu');
 	const refreshAll = document.querySelector('#refresh-all');
 	const copyPrompt = document.querySelector('#copy-ai-prompt');
 	const copyCommands = document.querySelector('#copy-cli-commands');
@@ -1309,7 +1324,12 @@ const clientScript = `<script>
 		renderMetrics();
 		renderOperationProgress();
 		const refreshBusy = state.jobs.some((job) => (job.status === 'queued' || job.status === 'running') && job.kind === 'refresh' && job.repositoryNames.length > 1);
+		refreshChanged.disabled = refreshBusy;
+		refreshToggle.disabled = refreshBusy;
 		refreshAll.disabled = refreshBusy;
+		if (refreshBusy) {
+			closeRefreshMenu();
+		}
 		const updates = updateSelections();
 		updateAll.disabled = updates.length === 0;
 		renderRepositories();
@@ -1498,12 +1518,34 @@ const clientScript = `<script>
 		}
 	}
 
-	async function refreshRepository(name) {
+	function closeRefreshMenu() {
+		if (!refreshMenu.hidden) {
+			refreshMenu.hidden = true;
+			refreshToggle.setAttribute('aria-expanded', 'false');
+		}
+	}
+
+	function toggleRefreshMenu() {
+		const open = refreshMenu.hidden;
+		refreshMenu.hidden = !open;
+		refreshToggle.setAttribute('aria-expanded', String(open));
+		if (open) {
+			refreshAll.focus();
+		}
+	}
+
+	async function refreshRepository(name, mode) {
 		setNotice('', '');
 		try {
-			const result = await api('/api/refresh', {method: 'POST', body: name ? {repository: name} : {}});
+			const body = name ? {repository: name} : {mode: mode || 'changed'};
+			const result = await api('/api/refresh', {method: 'POST', body: body});
 			acceptQueuedJob(result);
-			setNotice(name ? 'Refresh queued for ' + name + '.' : 'Refresh queued for all repositories.', 'ok');
+			const message = name
+				? 'Refresh queued for ' + name + '.'
+				: body.mode === 'all'
+					? 'Full refresh queued for all repositories.'
+					: 'Changed-repository check queued.';
+			setNotice(message, 'ok');
 		} catch (error) {
 			setNotice(error instanceof Error ? error.message : String(error), 'error');
 		}
@@ -1528,8 +1570,23 @@ const clientScript = `<script>
 		}
 	}
 
-	document.querySelector('#refresh-all').addEventListener('click', () => {
-		void refreshRepository(undefined);
+	refreshChanged.addEventListener('click', () => {
+		closeRefreshMenu();
+		void refreshRepository(undefined, 'changed');
+	});
+	refreshToggle.addEventListener('click', (event) => {
+		event.stopPropagation();
+		toggleRefreshMenu();
+	});
+	refreshAll.addEventListener('click', () => {
+		closeRefreshMenu();
+		refreshToggle.focus();
+		void refreshRepository(undefined, 'all');
+	});
+	document.addEventListener('click', (event) => {
+		if (!refreshMenu.hidden && !(event.target instanceof Node && refreshSplit.contains(event.target))) {
+			closeRefreshMenu();
+		}
 	});
 	document.querySelector('#update-all').addEventListener('click', () => {
 		openUpdateConfirmation(updateSelections());
@@ -1587,7 +1644,10 @@ const clientScript = `<script>
 		if (event.key !== 'Escape') {
 			return;
 		}
-		if (!modal.hidden) {
+		if (!refreshMenu.hidden) {
+			closeRefreshMenu();
+			refreshToggle.focus();
+		} else if (!modal.hidden) {
 			closeModal();
 		} else if (!drawer.hidden) {
 			closeRepositoryDetails();
@@ -1772,7 +1832,14 @@ export function renderWebDashboard(token: string): string {
 		</div>
 	</div>
 	<div class="top-actions">
-		<button type="button" id="refresh-all">Refresh all</button>
+		<div class="refresh-split">
+			<button type="button" id="refresh-changed" title="Refresh only repositories with changes since their last scan">Refresh changed</button>
+			<button type="button" id="refresh-toggle" aria-label="More refresh options" aria-haspopup="menu" aria-expanded="false">▾</button>
+			<div id="refresh-menu" class="refresh-menu" role="menu" hidden>
+				<button type="button" id="refresh-all" role="menuitem">Refresh all</button>
+				<small>Rescan every repository, including remote changes and new dependency releases.</small>
+			</div>
+		</div>
 		<button type="button" id="update-all" class="primary" disabled>Update all</button>
 	</div>
 </header>

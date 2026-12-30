@@ -17,7 +17,8 @@ async function exists(path: string): Promise<boolean> {
 	}
 }
 
-function authorization(repository: Repository, token: string): string[] {
+/** Adds in-memory HTTP authorization for private HTTPS Git operations. */
+export function authorization(repository: Repository, token: string): string[] {
 	if (token.length === 0 || !repository.cloneUrl.startsWith('https://')) {
 		return [];
 	}

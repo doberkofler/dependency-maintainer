@@ -5,11 +5,13 @@ import {addFleetDeferRule, addFleetExcludeRule, type FleetConfig, removeFleetDef
 import {fleetRepositorySkipReason, type FleetRepository, scanFleetRepository, skippedFleetRepository} from './fleet.js';
 import {listRepositories, type Repository} from './github.js';
 import {repositoryChanges, type RepositoryChanges} from './repositoryChanges.js';
+import {repositoryRefreshState, type RepositoryRefreshProbe, type RepositoryRefreshProbeOptions} from './repositoryRefresh.js';
 import {updateRepository, type RepositoryUpdateResult} from './repositoryUpdate.js';
 import {ensureWorkingCopy, resolveWorkingCopy, type WorkingCopy, type WorkingCopyKind} from './workingCopy.js';
 
 export type DashboardJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 export type DashboardJobKind = 'refresh' | 'update';
+export type DashboardRefreshMode = 'all' | 'changed';
 
 export type DashboardSelection = {
 	readonly repository: string;
@@ -48,6 +50,14 @@ export type DashboardJobResult = {
 	readonly failures: readonly {readonly repository: string; readonly message: string}[];
 };
 
+export type DashboardRefreshResult = {
+	readonly mode: DashboardRefreshMode;
+	readonly checked: number;
+	readonly refreshed: number;
+	readonly unchanged: number;
+	readonly failed: number;
+};
+
 export type DashboardJob = {
 	readonly id: string;
 	readonly kind: DashboardJobKind;
@@ -67,6 +77,7 @@ export type DashboardJob = {
 	readonly message: string | null;
 	readonly logs: readonly string[];
 	readonly result: DashboardJobResult | null;
+	readonly refresh: DashboardRefreshResult | null;
 };
 
 export type DashboardState = {
@@ -84,6 +95,7 @@ export type DashboardDependencies = {
 	readonly ensureWorkingCopy: typeof ensureWorkingCopy;
 	readonly updateRepository: typeof updateRepository;
 	readonly changes: typeof repositoryChanges;
+	readonly refreshState: (options: RepositoryRefreshProbeOptions) => Promise<RepositoryRefreshProbe>;
 };
 
 export type DashboardServiceOptions = {
@@ -109,6 +121,7 @@ export type DeferInput = {
 
 type RefreshSpec = {
 	readonly kind: 'refresh';
+	readonly mode: DashboardRefreshMode;
 	readonly repositoryNames: readonly string[];
 	readonly label: string;
 };
@@ -138,6 +151,7 @@ type JobRecord = {
 	message: string | null;
 	readonly logs: string[];
 	result: DashboardJobResult | null;
+	refresh: DashboardRefreshResult | null;
 	readonly activeRepositories: Set<string>;
 	readonly finishedRepositories: Set<string>;
 	readonly spec: JobSpec;
@@ -149,6 +163,7 @@ type RepositoryState = {
 	report: FleetRepository | null;
 	scannedAt: string | null;
 	workingCopy: WorkingCopy | null;
+	refreshFingerprint: string | null;
 };
 
 export class DashboardError extends Error {
@@ -166,6 +181,7 @@ const defaults: DashboardDependencies = {
 	ensureWorkingCopy,
 	updateRepository,
 	changes: repositoryChanges,
+	refreshState: repositoryRefreshState,
 };
 
 const HISTORY_LIMIT = 100;
@@ -202,7 +218,7 @@ export class DashboardService {
 		this.persistedConfig = options.config;
 		this.ownerName = listed.owner;
 		for (const repository of listed.repositories) {
-			this.repositories.set(repository.name, {repository, report: null, scannedAt: null, workingCopy: null});
+			this.repositories.set(repository.name, {repository, report: null, scannedAt: null, workingCopy: null, refreshFingerprint: null});
 		}
 	}
 
@@ -232,7 +248,7 @@ export class DashboardService {
 			}
 		}
 		if (!options.signal?.aborted) {
-			service.enqueue({kind: 'refresh', repositoryNames: active, label: 'Initial refresh'});
+			service.enqueue({kind: 'refresh', mode: 'all', repositoryNames: active, label: 'Initial refresh'});
 		}
 		return service;
 	}
@@ -323,6 +339,7 @@ export class DashboardService {
 							changedFiles: record.result.changedFiles.map((file) => ({...file})),
 							failures: record.result.failures.map((failure) => ({...failure})),
 						},
+			refresh: record.refresh === null ? null : {...record.refresh},
 		};
 	}
 
@@ -402,6 +419,7 @@ export class DashboardService {
 			message: null,
 			logs: [],
 			result: null,
+			refresh: null,
 			activeRepositories: new Set<string>(),
 			finishedRepositories: new Set<string>(),
 			spec,
@@ -515,13 +533,47 @@ export class DashboardService {
 		state.report = report;
 		state.scannedAt = new Date().toISOString();
 		state.workingCopy = await resolveWorkingCopy(this.root, this.persistedConfig, state.repository, signal);
+		state.refreshFingerprint = (await this.refreshProbe(name, false, signal)).fingerprint;
 		return report;
+	}
+
+	private async refreshProbe(name: string, checkRemote: boolean, signal: AbortSignal): Promise<RepositoryRefreshProbe> {
+		const state = this.requireRepository(name);
+		const workingCopy = await resolveWorkingCopy(this.root, this.persistedConfig, state.repository, signal);
+		state.workingCopy = workingCopy;
+		return this.dependencies.refreshState({
+			root: this.root,
+			checkout: this.persistedConfig.checkout,
+			repository: state.repository,
+			workingCopy,
+			config: this.configFor(name),
+			token: this.token,
+			signal,
+			checkRemote,
+			...(this.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: this.defaultMinimumReleaseAge}),
+		});
+	}
+
+	private async refreshNeeded(name: string, signal: AbortSignal): Promise<boolean> {
+		const state = this.requireRepository(name);
+		if (state.report === null || state.report.status === 'error' || state.refreshFingerprint === null) {
+			return true;
+		}
+		try {
+			const probe = await this.refreshProbe(name, true, signal);
+			return probe.remoteChanged || probe.fingerprint === null || probe.fingerprint !== state.refreshFingerprint;
+		} catch {
+			signal.throwIfAborted();
+			return true;
+		}
 	}
 
 	private async executeRefresh(record: JobRecord, spec: RefreshSpec, signal: AbortSignal): Promise<void> {
 		const names = spec.repositoryNames;
 		let next = 0;
 		let completed = 0;
+		let refreshed = 0;
+		let unchanged = 0;
 		let failures = 0;
 		const worker = async (): Promise<void> => {
 			for (;;) {
@@ -533,11 +585,20 @@ export class DashboardService {
 				}
 				record.activeRepositories.add(name);
 				record.current = [...record.activeRepositories].join(', ');
-				record.message = `Refreshing ${name}...`;
+				record.message = spec.mode === 'changed' ? `Checking ${name}...` : `Refreshing ${name}...`;
 				this.emit();
 				try {
+					if (spec.mode === 'changed' && !(await this.refreshNeeded(name, signal))) {
+						completed++;
+						unchanged++;
+						record.logs.push(`${name}: unchanged`);
+						continue;
+					}
+					record.message = `Refreshing ${name}...`;
+					this.emit();
 					const report = await this.scanOne(name, signal);
 					completed++;
+					refreshed++;
 					record.logs.push(
 						report.status === 'error'
 							? `${name}: ${report.reason ?? 'Scan incomplete.'}`
@@ -560,7 +621,13 @@ export class DashboardService {
 		await Promise.all(Array.from({length: Math.min(this.persistedConfig.concurrency, names.length)}, worker));
 		signal.throwIfAborted();
 		record.current = null;
-		if (failures > 0) {
+		record.refresh = {mode: spec.mode, checked: names.length, refreshed, unchanged, failed: failures};
+		if (spec.mode === 'changed') {
+			if (failures > 0) {
+				record.status = 'failed';
+			}
+			record.message = `${names.length} repositories checked · ${refreshed} refreshed · ${unchanged} unchanged · ${failures} failed.`;
+		} else if (failures > 0) {
 			record.status = 'failed';
 			record.message = `${failures} repository refresh failed.`;
 		} else {
@@ -631,14 +698,19 @@ export class DashboardService {
 		return `Update ${selections.length} dependencies across ${repositories.length} repositories`;
 	}
 
-	/** Queues a refresh for all active repositories or one named repository. */
-	refresh(repository?: string): DashboardJob {
+	/**
+	 * Queues a refresh for all active repositories or one named repository.
+	 *
+	 * `changed` skips repositories whose scan inputs and remote commit match their
+	 * last successful scan. A named repository always performs a full scan.
+	 */
+	refresh(repository?: string, mode: DashboardRefreshMode = 'all'): DashboardJob {
 		if (repository !== undefined) {
 			const state = this.requireRepository(repository);
 			if (fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) !== null) {
 				throw new DashboardError(`${repository} is skipped by the fleet configuration.`, 409);
 			}
-			return this.enqueue({kind: 'refresh', repositoryNames: [repository], label: `Refresh ${repository}`});
+			return this.enqueue({kind: 'refresh', mode: 'all', repositoryNames: [repository], label: `Refresh ${repository}`});
 		}
 		const names = [...this.repositories.values()]
 			.filter((state) => fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) === null)
@@ -646,7 +718,12 @@ export class DashboardService {
 		if (names.length === 0) {
 			throw new DashboardError('No repositories are selected for scanning.', 409);
 		}
-		return this.enqueue({kind: 'refresh', repositoryNames: names, label: 'Refresh all repositories'});
+		return this.enqueue({
+			kind: 'refresh',
+			mode,
+			repositoryNames: names,
+			label: mode === 'changed' ? 'Refresh changed repositories' : 'Refresh all repositories',
+		});
 	}
 
 	/** Validates a dependency selection and queues a verified update operation. */
@@ -797,6 +874,7 @@ export class DashboardService {
 		}
 		return this.enqueue({
 			kind: 'refresh',
+			mode: record.spec.mode,
 			repositoryNames: record.spec.repositoryNames,
 			label: `Retry: ${record.spec.label}`,
 		});

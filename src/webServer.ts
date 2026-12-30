@@ -26,7 +26,10 @@ export type DashboardServer = {
 };
 
 const BODY_LIMIT = 1024 * 1024;
-const refreshBody = z.strictObject({repository: z.string().min(1).optional()});
+const refreshBody = z.strictObject({
+	repository: z.string().min(1).optional(),
+	mode: z.enum(['all', 'changed']).optional(),
+});
 const selectionSchema = z.strictObject({
 	repository: z.string().min(1),
 	id: z.string().min(1),
@@ -223,7 +226,7 @@ export async function startDashboardServer(options: DashboardServerOptions): Pro
 		}
 		if (method === 'POST' && path === '/api/refresh') {
 			const body = parseSchema(refreshBody, await readJson(request));
-			const job = service.refresh(body.repository);
+			const job = service.refresh(body.repository, body.mode);
 			sendJson(response, 202, {job});
 			return;
 		}

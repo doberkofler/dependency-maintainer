@@ -13,6 +13,7 @@ import {readFleetConfig, scanConfigFor} from '../src/fleetConfig.js';
 import {type Repository} from '../src/github.js';
 import {renderWebDashboard} from '../src/webDashboard.js';
 import {type RepositoryChanges} from '../src/repositoryChanges.js';
+import {type RepositoryRefreshProbe, type RepositoryRefreshProbeOptions, repositoryRefreshState} from '../src/repositoryRefresh.js';
 import {type RepositoryUpdateOptions, type RepositoryUpdateResult} from '../src/repositoryUpdate.js';
 import {isUpdate, type Finding, type Update} from '../src/scan.js';
 import {startDashboardServer, type DashboardServer} from '../src/webServer.js';
@@ -110,6 +111,10 @@ type Fixture = {
 		string,
 		(localPath: string, repository: FleetRepository) => Promise<RepositoryChanges> | RepositoryChanges
 	>;
+	readonly refreshOverrides: Map<
+		string,
+		(options: RepositoryRefreshProbeOptions) => Promise<RepositoryRefreshProbe> | RepositoryRefreshProbe
+	>;
 };
 
 async function http(
@@ -203,6 +208,7 @@ async function fixture(
 	const scanOverrides: Fixture['scanOverrides'] = new Map();
 	const updateOverrides: Fixture['updateOverrides'] = new Map();
 	const changesOverrides: Fixture['changesOverrides'] = new Map();
+	const refreshOverrides: Fixture['refreshOverrides'] = new Map();
 	const server = await startDashboardServer({
 		root,
 		config,
@@ -286,6 +292,20 @@ async function fixture(
 					diff: 'diff --git a/package-lock.json b/package-lock.json\n+updated',
 				};
 			},
+			refreshState: async (probeOptions) => {
+				const override = refreshOverrides.get(probeOptions.repository.name);
+				if (override) {
+					return override(probeOptions);
+				}
+				if (!probeOptions.workingCopy.ready && probeOptions.workingCopy.kind === 'managed') {
+					return {
+						fingerprint: `managed:${probeOptions.repository.name}`,
+						remoteChanged: false,
+						reason: null,
+					};
+				}
+				return repositoryRefreshState(probeOptions);
+			},
 		},
 	});
 	context.onTestFinished(async () => {
@@ -296,7 +316,19 @@ async function fixture(
 	const html = await page.text();
 	const token = /<meta name="dashboard-token" content="([^"]+)">/u.exec(html)?.[1];
 	assert(token);
-	return {server, base: server.url, token, root, reports, scanCalls, updateCalls, scanOverrides, updateOverrides, changesOverrides};
+	return {
+		server,
+		base: server.url,
+		token,
+		root,
+		reports,
+		scanCalls,
+		updateCalls,
+		scanOverrides,
+		updateOverrides,
+		changesOverrides,
+		refreshOverrides,
+	};
 }
 
 function jobFrom(response: {readonly data: unknown}): {readonly id: string; readonly status: string; readonly label: string} {
@@ -317,6 +349,9 @@ test('live server serves the shell, protects API requests, and reports increment
 	assert.equal(htmlResponse.status, 200);
 	const html = await htmlResponse.text();
 	assert.match(html, /<title>Dependency maintainer<\/title>/);
+	assert.match(html, /id="refresh-changed"/);
+	assert.match(html, /id="refresh-toggle"/);
+	assert.match(html, /id="refresh-menu"[^>]*role="menu"/);
 	assert.match(html, /id="refresh-all"/);
 	assert.match(html, /id="update-all"/);
 	assert.match(html, /id="repo-status"/);
@@ -552,6 +587,75 @@ test('refresh queues all repositories, supports cancellation, and retries failed
 	const unknownCancel = await http(fixtureValue.base, '/api/jobs/missing/cancel', {method: 'POST', token: fixtureValue.token, body: {}});
 	assert.equal(unknownCancel.status, 404);
 	assert.ok((await state(fixtureValue.base, fixtureValue.token)).jobs.length > before);
+});
+
+test('changed refresh skips repositories whose scan inputs and remote branch are unchanged', async (context) => {
+	const fixtureValue = await fixture(context);
+	await fixtureValue.server.whenIdle();
+	const initialScans = fixtureValue.scanCalls.length;
+	await writeFile(join(fixtureValue.root, 'alpha', 'package.json'), JSON.stringify({dependencies: {example: '^1.0.0'}}));
+	const changed = await http(fixtureValue.base, '/api/refresh', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {mode: 'changed'},
+	});
+	assert.equal(changed.status, 202);
+	const changedJob = jobFrom(changed);
+	assert.equal(changedJob.label, 'Refresh changed repositories');
+	await fixtureValue.server.whenIdle();
+	const first = (await state(fixtureValue.base, fixtureValue.token)).jobs.find((job) => job.id === changedJob.id);
+	assert.deepEqual(first?.refresh, {mode: 'changed', checked: 5, refreshed: 3, unchanged: 2, failed: 0});
+	assert.match(first?.message ?? '', /5 repositories checked · 3 refreshed · 2 unchanged · 0 failed/);
+	assert.equal(first?.logs.filter((line) => line === 'beta: unchanged' || line === 'gamma: unchanged').length, 2);
+	assert.equal(fixtureValue.scanCalls.length - initialScans, 3);
+	assert.equal(fixtureValue.scanCalls.filter((call) => call.name === 'alpha').length, 2);
+	assert.equal(fixtureValue.scanCalls.filter((call) => call.name === 'beta').length, 1);
+	assert.equal(fixtureValue.scanCalls.filter((call) => call.name === 'gamma').length, 1);
+
+	const unchanged = await http(fixtureValue.base, '/api/refresh', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {mode: 'changed'},
+	});
+	assert.equal(unchanged.status, 202);
+	await fixtureValue.server.whenIdle();
+	const second = (await state(fixtureValue.base, fixtureValue.token)).jobs.find((job) => job.id === jobFrom(unchanged).id);
+	assert.deepEqual(second?.refresh, {mode: 'changed', checked: 5, refreshed: 2, unchanged: 3, failed: 0});
+	assert.equal(fixtureValue.scanCalls.filter((call) => call.name === 'alpha').length, 2);
+	assert.equal(fixtureValue.scanCalls.filter((call) => call.name === 'beta').length, 1);
+
+	fixtureValue.refreshOverrides.set('gamma', () => ({
+		fingerprint: 'managed:gamma',
+		remoteChanged: true,
+		reason: 'remote branch changed',
+	}));
+	const remote = await http(fixtureValue.base, '/api/refresh', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {mode: 'changed'},
+	});
+	assert.equal(remote.status, 202);
+	await fixtureValue.server.whenIdle();
+	const remoteJob = (await state(fixtureValue.base, fixtureValue.token)).jobs.find((job) => job.id === jobFrom(remote).id);
+	assert.deepEqual(remoteJob?.refresh, {mode: 'changed', checked: 5, refreshed: 3, unchanged: 2, failed: 0});
+	assert.equal(fixtureValue.scanCalls.filter((call) => call.name === 'gamma').length, 2);
+
+	const all = await http(fixtureValue.base, '/api/refresh', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {mode: 'all'},
+	});
+	assert.equal(all.status, 202);
+	assert.equal(jobFrom(all).label, 'Refresh all repositories');
+	await fixtureValue.server.whenIdle();
+	assert.equal(fixtureValue.scanCalls.filter((call) => call.name === 'beta').length, 2);
+
+	const invalidMode = await http(fixtureValue.base, '/api/refresh', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {mode: 'unknown'},
+	});
+	assert.equal(invalidMode.status, 400);
 });
 
 test('fleet refresh releases completed repositories and reports currently active repositories', async (context) => {
@@ -894,6 +998,8 @@ test('server shutdown cancels operations, aborts through its signal, and handles
 test('renderWebDashboard escapes its token and embeds a valid browser script', () => {
 	const html = renderWebDashboard('abc<&"');
 	assert.match(html, /<meta name="dashboard-token" content="abc&lt;&amp;&quot;">/);
+	assert.match(html, /Refresh changed/);
+	assert.match(html, /Refresh all/);
 	assert.match(html, /Copy AI prompt/);
 	assert.match(html, /Update selected/);
 	assert.match(html, /Select CLI-compatible updates/);
