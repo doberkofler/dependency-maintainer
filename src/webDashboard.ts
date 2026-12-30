@@ -298,7 +298,7 @@ const clientScript = `<script>
 	const dashboardCommands = ${dashboardCommands.toString()};
 	const dashboardCliBlockReason = ${dashboardCliBlockReason.toString()};
 	const statusLabels = {updates: 'Updates available', review: 'Needs review', deferred: 'Postponed', clean: 'Up to date', unsupported: 'No npm/pnpm project', skipped: 'Skipped', error: 'Needs attention'};
-	const statusRank = {error: 0, updates: 1, review: 2, deferred: 3, clean: 4, unsupported: 5, skipped: 6};
+	const statusRank = {updates: 0, review: 1, error: 2, pending: 3, deferred: 4, clean: 5, unsupported: 6, skipped: 7};
 	const sectionLabels = {dependencies: 'Prod', devDependencies: 'Dev', optionalDependencies: 'Optional', peerDependencies: 'Peer'};
 	const jobStatusLabels = {queued: 'Queued', running: 'Running', succeeded: 'Succeeded', failed: 'Failed', cancelled: 'Cancelled'};
 	const repositoriesEl = document.querySelector('#repositories');
@@ -668,10 +668,7 @@ const clientScript = `<script>
 		}
 		const query = (searchInput.value || '').trim().toLowerCase();
 		const filter = statusFilter.value;
-		let sort = sortSelect.value;
-		if (sort === 'attention' && activeJobs().length > 0) {
-			sort = 'name';
-		}
+		const sort = sortSelect.value;
 		const visible = state.repositories.filter((repo) => {
 			const report = repo.report;
 			const status = report ? report.status : 'pending';
@@ -711,7 +708,7 @@ const clientScript = `<script>
 			if (sort === 'problems') {
 				return ((right.report ? right.report.problems.length : 0) - (left.report ? left.report.problems.length : 0)) || left.name.localeCompare(right.name);
 			}
-			const difference = (statusRank[leftStatus] === undefined ? 7 : statusRank[leftStatus]) - (statusRank[rightStatus] === undefined ? 7 : statusRank[rightStatus]);
+			const difference = (statusRank[leftStatus] ?? 8) - (statusRank[rightStatus] ?? 8);
 			return difference || left.name.localeCompare(right.name);
 		});
 		return visible;

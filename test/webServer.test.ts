@@ -940,6 +940,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 		'globalThis.dashboardTest = { ' +
 			'renderRepository: function(repo) { state = {repositories: [repo]}; return renderRepository(repo); }, ' +
 			'renderRepositoryRow: function(repo) { state = {repositories: [repo]}; return renderRepositoryRow(repo); }, ' +
+			'orderRepositories: function(repos, jobs) { state = {repositories: repos, jobs: jobs || []}; statusFilter.value = "all"; sortSelect.value = "attention"; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
 			'setShowLinked: function(value) { showLinkedInput.checked = value; }, ' +
 			'renderProgress: function(job) { state = {repositories: [], jobs: [job]}; renderOperationProgress(); return operationProgressEl.innerHTML; } ' +
 			'};',
@@ -957,6 +958,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 			dashboardTest?: {
 				renderRepository: (repo: unknown) => string;
 				renderRepositoryRow: (repo: unknown) => string;
+				orderRepositories: (repos: readonly unknown[], jobs?: readonly unknown[]) => string[];
 				setShowLinked: (value: boolean) => void;
 				renderProgress: (job: unknown) => string;
 			};
@@ -1069,6 +1071,31 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	assert.doesNotMatch(multiProjectHtml, /class="project-select"/);
 	assert.doesNotMatch(multiProjectHtml, /Update project/);
 	assert.match(multiProjectHtml, /Update repository/);
+	const orderedRepos = [
+		{...dashboardRepo, name: 'alpha-clean', report: {...dashboardRepo.report, status: 'clean'}},
+		{...dashboardRepo, name: 'beta-error', report: {...dashboardRepo.report, status: 'error'}},
+		{...dashboardRepo, name: 'charlie-updates', report: {...dashboardRepo.report, status: 'updates'}},
+		{...dashboardRepo, name: 'delta-review', report: {...dashboardRepo.report, status: 'review'}},
+		{...dashboardRepo, name: 'echo-deferred', report: {...dashboardRepo.report, status: 'deferred'}},
+		{...dashboardRepo, name: 'foxtrot-skipped', report: {...dashboardRepo.report, status: 'skipped'}},
+		{...dashboardRepo, name: 'golf-unsupported', report: {...dashboardRepo.report, status: 'unsupported'}},
+		{...dashboardRepo, name: 'hotel-pending', report: null},
+	];
+	const expectedOrder = [
+		'charlie-updates',
+		'delta-review',
+		'beta-error',
+		'hotel-pending',
+		'echo-deferred',
+		'alpha-clean',
+		'golf-unsupported',
+		'foxtrot-skipped',
+	];
+	assert.deepEqual(dashboardTest.orderRepositories(orderedRepos), expectedOrder);
+	assert.deepEqual(
+		dashboardTest.orderRepositories(orderedRepos, [{id: 'active', kind: 'refresh', status: 'running', repositoryNames: ['alpha-clean']}]),
+		expectedOrder,
+	);
 	const startedAt = new Date(Date.now() - 12_000).toISOString();
 	const progressJob = {
 		id: 'job-1',
