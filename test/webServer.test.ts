@@ -942,6 +942,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 		'globalThis.dashboardTest = { ' +
 			'renderRepository: function(repo) { state = {repositories: [repo]}; return renderRepository(repo); }, ' +
 			'renderRepositoryRow: function(repo) { state = {repositories: [repo]}; return renderRepositoryRow(repo); }, ' +
+			'renderRepositoryDetails: function(repo, jobs) { state = {repositories: [repo], jobs: jobs || []}; renderRepositoryDetails(repo); return drawerBody.innerHTML; }, ' +
 			'openRepository: function(repo) { state = {repositories: [repo], jobs: []}; openRepositoryDetails(repo.name); }, ' +
 			'selectRepository: function(repo, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "repo-select"; }}; input.dataset = {repository: repo.name}; handleRepositoryChange({target: input}); }, ' +
 			'selectDependency: function(repo, id, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "update-select"; }}; input.dataset = {repository: repo.name, id: id}; handleRepositoryChange({target: input}); }, ' +
@@ -965,6 +966,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 			dashboardTest?: {
 				renderRepository: (repo: unknown) => string;
 				renderRepositoryRow: (repo: unknown) => string;
+				renderRepositoryDetails: (repo: unknown, jobs?: readonly unknown[]) => string;
 				openRepository: (repo: unknown) => void;
 				selectRepository: (repo: unknown, checked: boolean) => void;
 				selectDependency: (repo: unknown, id: string, checked: boolean) => void;
@@ -1081,6 +1083,50 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	assert.doesNotMatch(multiProjectHtml, /class="project-select"/);
 	assert.doesNotMatch(multiProjectHtml, /Update project/);
 	assert.match(multiProjectHtml, /Update repository/);
+	const operationBase = {
+		id: 'job-failed',
+		kind: 'update',
+		label: 'Update 1 dependency in sample',
+		status: 'failed',
+		repositoryNames: ['sample'],
+		findingIds: ['.:dependencies:ready-package'],
+		createdAt: '2026-12-30T08:00:00.000Z',
+		startedAt: '2026-12-30T08:00:01.000Z',
+		finishedAt: '2026-12-30T08:00:02.000Z',
+		progress: {completed: 1, total: 1, current: null, active: []},
+		message: 'Updated 0 dependencies; 1 repository(ies) failed.',
+		logs: ['! sample: Verification rejected the update.'],
+		result: {updated: 0, changedFiles: [], failures: [{repository: 'sample', message: 'Verification rejected the update.'}]},
+	};
+	const failedDetails = dashboardTest.renderRepositoryDetails(dashboardRepo, [operationBase]);
+	assert.match(failedDetails, /class="repository-operation operation-failed"/);
+	assert.match(failedDetails, /Verification rejected the update\./);
+	assert.match(failedDetails, /data-action="retry-job" data-job="job-failed"/);
+	assert.match(failedDetails, /Operation logs \(1\)/);
+	const succeededDetails = dashboardTest.renderRepositoryDetails(dashboardRepo, [
+		{
+			...operationBase,
+			id: 'job-succeeded',
+			status: 'succeeded',
+			message: 'Updated 1 dependencies in 1 repository(ies).',
+			logs: ['sample: updated ready-package 1.0.0 -> 1.1.0'],
+			result: {updated: 1, changedFiles: [{repository: 'sample', path: 'package-lock.json'}], failures: []},
+		},
+	]);
+	assert.match(succeededDetails, /class="repository-operation operation-succeeded"/);
+	assert.match(succeededDetails, /Changed: <code>package-lock\.json<\/code>/);
+	assert.doesNotMatch(succeededDetails, /data-action="retry-job"/);
+	const activeDetails = dashboardTest.renderRepositoryDetails(dashboardRepo, [
+		{...operationBase, id: 'job-active', status: 'running', result: null, finishedAt: null, message: 'Updating sample...'},
+	]);
+	assert.match(activeDetails, /<progress max="1" value="1"/);
+	assert.match(activeDetails, /data-action="cancel-job" data-job="job-active"/);
+	assert.doesNotMatch(
+		dashboardTest.renderRepositoryDetails(dashboardRepo, [
+			{...operationBase, id: 'initial', kind: 'refresh', label: 'Initial refresh', status: 'succeeded', result: null},
+		]),
+		/class="repository-operation/,
+	);
 	const repositoryInputs = elements.get('#repositories');
 	const drawerInputs = elements.get('#drawer-body');
 	assert(repositoryInputs && drawerInputs);

@@ -136,6 +136,19 @@ progress { appearance: none; -webkit-appearance: none; border: 0; border-radius:
 progress::-webkit-progress-bar { background: var(--line); }
 progress::-webkit-progress-value { border-radius: 999px; background: linear-gradient(90deg, var(--accent), #8b5cf6); }
 progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
+.repository-operation { margin: 0 0 14px; padding: 11px 13px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow-sm); font-size: .8rem; }
+.repository-operation.operation-succeeded { border-left-color: var(--good); }
+.repository-operation.operation-failed { border-left-color: var(--bad); }
+.repository-operation.operation-cancelled { border-left-color: var(--warn); }
+.repo-operation-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.repo-operation-head strong { font-size: .86rem; font-weight: 650; }
+.repo-operation-actions { margin-left: auto; }
+.repo-operation-actions button { padding: 4px 9px; font-size: .74rem; }
+.repository-operation progress { width: 100%; height: 6px; margin: 9px 0 0; }
+.repo-operation-message { margin: 6px 0 0; color: var(--ink-2); }
+.repo-operation-failures { margin: 7px 0 0; padding-left: 18px; color: var(--bad); }
+.repo-operation-failures li { margin: 3px 0; }
+.repo-operation-changed { margin: 7px 0 0; color: var(--muted); font-size: .77rem; }
 .repo-blockers, .repo-ready { margin: 12px 0 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; font-size: .79rem; }
 .repo-blockers { border-left: 3px solid var(--warn); background: var(--warn-soft); color: var(--warn); }
 .repo-ready { border-left: 3px solid var(--good); background: var(--good-soft); color: var(--good); }
@@ -237,7 +250,7 @@ tbody tr:hover { background: var(--surface-2); }
 .job-header strong { font-size: .92rem; }
 .job progress { width: 100%; height: 6px; margin: 10px 0 4px; }
 .job p { margin: 4px 0; color: var(--muted); font-size: .79rem; }
-.job pre, .modal pre { max-height: 420px; overflow: auto; margin: 10px 0 0; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--code); color: var(--ink-2); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .75rem; line-height: 1.45; white-space: pre; }
+.job pre, .modal pre, .repository-operation pre { max-height: 420px; overflow: auto; margin: 10px 0 0; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--code); color: var(--ink-2); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .75rem; line-height: 1.45; white-space: pre; }
 .modal { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; padding: 20px; background: var(--backdrop); backdrop-filter: blur(4px); }
 .modal-card { width: min(760px, 100%); max-height: 90vh; overflow: auto; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: 0 24px 64px rgba(0, 0, 0, .35); }
 .modal-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
@@ -502,6 +515,15 @@ const clientScript = `<script>
 
 	function selectedPayloads() {
 		return selectedList().map(payloadFor).filter(Boolean);
+	}
+
+	function acceptQueuedJob(result) {
+		if (!state || !result || !result.job) {
+			return;
+		}
+		const job = result.job;
+		state = {...state, jobs: [job, ...state.jobs.filter((item) => item.id !== job.id)]};
+		render();
 	}
 
 	function activeJobs() {
@@ -974,9 +996,50 @@ const clientScript = `<script>
 		window.scrollTo(0, scrollY);
 	}
 
+	function renderRepositoryOperation(repo) {
+		const jobs = state && Array.isArray(state.jobs) ? state.jobs : [];
+		const job = jobs.find(
+			(candidate) => candidate.repositoryNames.includes(repo.name) && !(candidate.kind === 'refresh' && candidate.label === 'Initial refresh'),
+		);
+		if (!job) {
+			return '';
+		}
+		const active = job.status === 'queued' || job.status === 'running';
+		const failures = job.result && Array.isArray(job.result.failures) ? job.result.failures.filter((failure) => failure.repository === repo.name) : [];
+		const changedFiles = job.result && Array.isArray(job.result.changedFiles) ? job.result.changedFiles.filter((file) => file.repository === repo.name) : [];
+		const logs = (job.logs || []).filter((line) => line.startsWith(repo.name + ':') || line.startsWith('! ' + repo.name + ':'));
+		const actions = [];
+		if (active) {
+			actions.push('<button type="button" class="danger" data-action="cancel-job" data-job="' + esc(job.id) + '">Cancel</button>');
+		} else if (job.status === 'failed' || job.status === 'cancelled') {
+			actions.push('<button type="button" data-action="retry-job" data-job="' + esc(job.id) + '">Retry</button>');
+		}
+		const progress = active
+			? '<progress max="' + Math.max(1, job.progress.total) + '" value="' + Math.min(job.progress.completed, Math.max(1, job.progress.total)) + '" aria-label="Repository operation progress"></progress>'
+			: '';
+		const failureHtml = failures.length
+			? '<ul class="repo-operation-failures">' + failures.map((failure) => '<li><strong>Update failed</strong> ' + esc(failure.message) + '</li>').join('') + '</ul>'
+			: '';
+		const changedHtml = changedFiles.length
+			? '<p class="repo-operation-changed">Changed: ' + changedFiles.map((file) => '<code>' + esc(file.path) + '</code>').join(' ') + '</p>'
+			: '';
+		const logsHtml = logs.length
+			? '<details class="technical"><summary>Operation logs (' + logs.length + ')</summary><pre>' + esc(logs.join('\\n')) + '</pre></details>'
+			: '';
+		return '<section class="repository-operation operation-' + esc(job.status) + '" aria-label="Repository operation">'
+			+ '<div class="repo-operation-head"><span class="status status-' + esc(job.status) + '">' + esc(jobStatusLabels[job.status] || job.status) + '</span>'
+			+ '<strong>' + esc(job.label) + '</strong><div class="repo-operation-actions">' + actions.join('') + '</div></div>'
+			+ progress
+			+ '<p class="repo-operation-message">' + esc(job.message || jobStatusLabels[job.status]) + '</p>'
+			+ failureHtml + changedHtml + logsHtml
+			+ '</section>';
+	}
+
 	function renderRepositoryDetails(repo) {
+		const scrollTop = drawerBody.scrollTop || 0;
 		drawerTitle.textContent = repo.name;
-		drawerBody.innerHTML = renderRepository(repo);
+		drawerBody.innerHTML = renderRepositoryOperation(repo) + renderRepository(repo);
+		drawerBody.scrollTop = scrollTop;
 	}
 
 	function openRepositoryDetails(name, trigger) {
@@ -1295,7 +1358,8 @@ const clientScript = `<script>
 		openModal('Confirm dependency updates', '<p>Dependency-maintainer will rescan, stage each repository in a temporary copy, run the displayed verification command, and apply only successful changes. Changes remain uncommitted.</p><ul class="update-preview">' + rows + '</ul><p>Verification:</p><ul class="update-preview">' + verificationRows + '</ul>', {
 			confirmLabel: 'Update ' + valid.length + ' dependenc' + (valid.length === 1 ? 'y' : 'ies'),
 			onConfirm: async () => {
-				await api('/api/update', {method: 'POST', body: {selection: valid.map((item) => ({repository: item.repository, id: item.id, target: item.target}))}});
+				const result = await api('/api/update', {method: 'POST', body: {selection: valid.map((item) => ({repository: item.repository, id: item.id, target: item.target}))}});
+				acceptQueuedJob(result);
 				setNotice('Update queued. Progress appears under Operations.', 'ok');
 			},
 		});
@@ -1311,7 +1375,8 @@ const clientScript = `<script>
 			confirmLabel: 'Save exclusion and refresh',
 			onConfirm: async () => {
 				const value = document.querySelector('#exclude-path').value.trim();
-				await api('/api/exclude', {method: 'POST', body: {repository: repoName, path: value}});
+				const result = await api('/api/exclude', {method: 'POST', body: {repository: repoName, path: value}});
+				acceptQueuedJob(result);
 				setNotice('Exclusion saved. Refreshing ' + repoName + '.', 'ok');
 			},
 		});
@@ -1332,7 +1397,8 @@ const clientScript = `<script>
 			onConfirm: async () => {
 				const to = document.querySelector('#defer-to').value.trim() || '*';
 				const reason = document.querySelector('#defer-reason').value.trim();
-				await api('/api/defer', {method: 'POST', body: {repository: repoName, package: finding.package, project: finding.project, to, reason}});
+				const result = await api('/api/defer', {method: 'POST', body: {repository: repoName, package: finding.package, project: finding.project, to, reason}});
+				acceptQueuedJob(result);
 				setNotice('Defer rule saved. Refreshing ' + repoName + '.', 'ok');
 			},
 		});
@@ -1386,7 +1452,8 @@ const clientScript = `<script>
 	async function refreshRepository(name) {
 		setNotice('', '');
 		try {
-			await api('/api/refresh', {method: 'POST', body: name ? {repository: name} : {}});
+			const result = await api('/api/refresh', {method: 'POST', body: name ? {repository: name} : {}});
+			acceptQueuedJob(result);
 			setNotice(name ? 'Refresh queued for ' + name + '.' : 'Refresh queued for all repositories.', 'ok');
 		} catch (error) {
 			setNotice(error instanceof Error ? error.message : String(error), 'error');
@@ -1395,7 +1462,8 @@ const clientScript = `<script>
 
 	async function cancelJob(id) {
 		try {
-			await api('/api/jobs/' + encodeURIComponent(id) + '/cancel', {method: 'POST', body: {}});
+			const result = await api('/api/jobs/' + encodeURIComponent(id) + '/cancel', {method: 'POST', body: {}});
+			acceptQueuedJob(result);
 		} catch (error) {
 			setNotice(error instanceof Error ? error.message : String(error), 'error');
 		}
@@ -1403,7 +1471,8 @@ const clientScript = `<script>
 
 	async function retryJob(id) {
 		try {
-			await api('/api/jobs/' + encodeURIComponent(id) + '/retry', {method: 'POST', body: {}});
+			const result = await api('/api/jobs/' + encodeURIComponent(id) + '/retry', {method: 'POST', body: {}});
+			acceptQueuedJob(result);
 			setNotice('Operation queued again.', 'ok');
 		} catch (error) {
 			setNotice(error instanceof Error ? error.message : String(error), 'error');
@@ -1513,6 +1582,14 @@ const clientScript = `<script>
 		}
 		const action = target.dataset.action;
 		const repoName = target.dataset.repository;
+		if ((action === 'cancel-job' || action === 'retry-job') && target.dataset.job) {
+			if (action === 'cancel-job') {
+				void cancelJob(target.dataset.job);
+			} else {
+				void retryJob(target.dataset.job);
+			}
+			return;
+		}
 		if (action === 'details' && repoName) {
 			openRepositoryDetails(repoName, target);
 		} else if (action === 'refresh' && repoName) {
@@ -1547,7 +1624,8 @@ const clientScript = `<script>
 				confirmLabel: 'Remove and refresh',
 				danger: true,
 				onConfirm: async () => {
-					await api('/api/defer', {method: 'DELETE', body: {repository: repoName, index: rule.index}});
+					const result = await api('/api/defer', {method: 'DELETE', body: {repository: repoName, index: rule.index}});
+					acceptQueuedJob(result);
 					setNotice('Defer rule removed.', 'ok');
 				},
 			});
