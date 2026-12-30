@@ -1004,6 +1004,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 		}),
 	};
 	const hiddenLinkedHtml = dashboardTest.renderRepository(dashboardRepo);
+	assert.doesNotMatch(hiddenLinkedHtml, /<details open>/);
 	assert.doesNotMatch(hiddenLinkedHtml, /internal-package/);
 	assert.match(hiddenLinkedHtml, /1 linked hidden/);
 	assert.match(hiddenLinkedHtml, /class="repo-select"/);
@@ -1021,9 +1022,12 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 		...dashboardRepo,
 		report: {...dashboardRepo.report, status: 'updates', problems: []},
 	});
+	assert.doesNotMatch(readyHtml, /<details open>/);
 	assert.match(readyHtml, /Update project/);
 	assert.match(readyHtml, /1 compatible update ready to apply/);
 	assert.doesNotMatch(readyHtml, /Scan problems/);
+	const pendingHtml = dashboardTest.renderRepository({...dashboardRepo, report: null});
+	assert.doesNotMatch(pendingHtml, /<details open>/);
 	const progressHtml = dashboardTest.renderProgress({
 		id: 'job-1',
 		kind: 'refresh',

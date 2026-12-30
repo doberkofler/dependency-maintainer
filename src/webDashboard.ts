@@ -685,9 +685,7 @@ const clientScript = `<script>
 		const report = repo.report;
 		const status = report ? report.status : 'pending';
 		const activity = activityLabel(repo);
-		const attention = attentionRepo(repo);
-		const defaultOpen = status !== 'skipped' && (attention || status === 'pending');
-		const isOpen = openRepos.has(repo.name) ? openRepos.get(repo.name) : defaultOpen;
+		const isOpen = openRepos.get(repo.name) === true;
 		const eligible = updateSelections(repo);
 		const blockers = updateBlockers(repo);
 		const selectableCount = selectableFindings(repo).length;
