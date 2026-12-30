@@ -1295,13 +1295,14 @@ const clientScript = `<script>
 	function renderMetrics() {
 		const reports = state.repositories.map((repo) => repo.report).filter(Boolean);
 		const findings = reports.flatMap((report) => report.findings);
+		const activeRepositories = activeJobs().reduce((count, job) => count + (job.progress.active || []).length, 0);
 		const values = {
 			repositories: state.repositories.length,
 			updates: findings.filter((finding) => finding.status === 'update').length,
 			review: findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked').length,
 			deferred: findings.filter((finding) => finding.status === 'deferred').length,
 			errors: reports.filter((report) => report.status === 'error').length,
-			active: activeJobs().length,
+			active: activeRepositories,
 		};
 		document.querySelector('#metric-repositories').textContent = String(values.repositories);
 		document.querySelector('#metric-updates').textContent = String(values.updates);
@@ -1851,7 +1852,7 @@ export function renderWebDashboard(token: string): string {
 	<span class="metric"><span class="metric-label">Manual review</span><strong id="metric-review" class="metric-count">0</strong></span>
 	<span class="metric"><span class="metric-label">Postponed</span><strong id="metric-deferred" class="metric-count">0</strong></span>
 	<span class="metric"><span class="metric-label">Scan errors</span><strong id="metric-errors" class="metric-count">0</strong></span>
-	<span class="metric"><span class="metric-label">Active operations</span><strong id="metric-active" class="metric-count">0</strong></span>
+	<span class="metric"><span class="metric-label">Active repositories</span><strong id="metric-active" class="metric-count">0</strong></span>
 </section>
 <div class="toolbar-slot">
 <section class="toolbar" aria-label="Update selection">

@@ -1060,7 +1060,8 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 			'orderRepositories: function(repos, jobs) { state = {repositories: repos, jobs: jobs || []}; statusFilter.value = "all"; sortSelect.value = "attention"; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
 			'setShowLinked: function(value) { showLinkedInput.checked = value; }, ' +
 			'renderProgress: function(job) { state = {repositories: [], jobs: [job]}; renderOperationProgress(); return operationProgressEl.innerHTML; }, ' +
-			'renderJobs: function(jobs) { state = {repositories: [], jobs: jobs}; renderJobs(); return jobsEl.innerHTML; } ' +
+			'renderJobs: function(jobs) { state = {repositories: [], jobs: jobs}; renderJobs(); return jobsEl.innerHTML; }, ' +
+			'renderMetrics: function(jobs) { state = {repositories: [], jobs: jobs}; renderMetrics(); return document.querySelector("#metric-active").textContent; } ' +
 			'};',
 	);
 	class FakeInput {}
@@ -1086,6 +1087,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 				setShowLinked: (value: boolean) => void;
 				renderProgress: (job: unknown) => string;
 				renderJobs: (jobs: readonly unknown[]) => string;
+				renderMetrics: (jobs: readonly unknown[]) => string;
 			};
 		}
 	).dashboardTest;
@@ -1379,4 +1381,13 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	const mixedJobsHtml = dashboardTest.renderJobs([progressJob, finishedJob]);
 	assert.doesNotMatch(mixedJobsHtml, /Initial refresh/);
 	assert.match(mixedJobsHtml, /Completed refresh/);
+	assert.equal(dashboardTest.renderMetrics([progressJob]), '1');
+	assert.equal(
+		dashboardTest.renderMetrics([
+			progressJob,
+			{...progressJob, id: 'job-3', progress: {completed: 3, total: 5, current: 'gamma', active: ['gamma', 'delta']}},
+		]),
+		'3',
+	);
+	assert.equal(dashboardTest.renderMetrics([finishedJob]), '0');
 });
