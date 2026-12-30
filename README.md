@@ -47,7 +47,7 @@ node dist/cli.js fleet inventory
 node dist/cli.js fleet check
 ```
 
-Open `report.html` in a browser. It is an interactive dashboard with repository and dependency counts, search, and a filter for repositories requiring attention. Expand a repository to select individual updates, project updates, or all updates, then copy a consolidated AI prompt or update commands for the selected compatible findings. Repository-level copy buttons act on the current selection within that repository. CLI commands are generated for compatible updates with an `Update` action; manual-review findings require an AI prompt instead. A single-project repository hides the redundant project checkbox. Email delivery keeps the compact inline-styled digest.
+Open `report.html` in a browser. It is an interactive dashboard with repository and dependency counts, search, and a filter for repositories requiring attention. Expand a repository to select individual updates or the whole repository, then copy a consolidated AI prompt or update commands for the selected compatible findings. Repository-level copy buttons act on the current selection within that repository. CLI commands are generated for compatible updates with an `Update` action; manual-review findings require an AI prompt instead. Project headings appear only for multi-project repositories; single-project repositories hide the redundant heading. Email delivery keeps the compact inline-styled digest.
 
 Each `fleet check` replaces `report.html` in the current working directory, even when `--root` points elsewhere. Keep the report private if it contains private repository details. The first run creates a dedicated scan cache in `.dependency-maintainer/checkouts` under the scan root. The cache is refreshed and reset for every scan; never use it for manual edits. Working copies are resolved from `localPaths`, then from a sibling directory with a matching Git remote, and otherwise default to a managed copy under `.dependency-maintainer/workspaces/<owner>/<repository>`. Copied commands create a pending managed copy with `git clone` before updating.
 
@@ -71,8 +71,8 @@ node dist/cli.js fleet serve --root ../fleet-config --port 8080 --owner doberkof
 The server binds only to `127.0.0.1`, prints its URL, and starts scanning every selected repository immediately. Results arrive incrementally while the page is open through server-sent events. The dashboard supports:
 
 - Refreshing all repositories or one repository.
-- Updating all eligible dependencies, one repository, a project, a project selection, or an individual dependency.
-- Selecting updates at fleet, repository, and project level, including manual-review items for AI prompts, selecting only CLI-compatible updates, and copying consolidated or repository-scoped prompts and commands.
+- Updating all eligible dependencies, one repository, a repository selection, or an individual dependency.
+- Selecting updates at fleet, repository, and dependency level, including manual-review items for AI prompts, selecting only CLI-compatible updates, and copying consolidated or repository-scoped prompts and commands.
 - A persistent top progress panel showing completed repositories, active scans, elapsed time, and cancellation. Completed repositories become available immediately during a fleet refresh.
 - Clear disabled-update reasons, including missing verification, in-progress operations, read-only checkouts, scan problems, and review-only findings.
 - Confirmation with targets and the verification command before updates start, live progress, operation history, logs, and retrying failed or cancelled operations.

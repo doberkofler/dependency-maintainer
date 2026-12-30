@@ -50,7 +50,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .repo-blockers ul { margin: 4px 0 0; padding-left: 20px; }
 .repo-ready { margin: 10px 0; color: var(--good); font-size: .82rem; }
 .select-label { display: inline-flex; align-items: center; gap: 5px; font-size: .82rem; cursor: pointer; }
-.project-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .verification { margin-top: 3px; color: var(--muted); font-size: .78rem; }
 .verification.warn { color: var(--warn); }
 .row-blocker { margin: 4px 0 0; color: var(--warn); font-size: .76rem; }
@@ -79,6 +78,7 @@ a { color: var(--accent); }
 code { padding: 1px 4px; border-radius: 4px; background: var(--code); font-size: .82em; overflow-wrap: anywhere; }
 .project { margin-top: 12px; }
 .project-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.project-meta { margin-bottom: 6px; }
 .table-scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: .84rem; }
 th, td { padding: 7px 8px; text-align: left; vertical-align: top; border-top: 1px solid var(--line); }
@@ -216,11 +216,11 @@ const clientScript = `<script>
 		return finding.status === 'update' || finding.status === 'manual' || finding.status === 'blocked';
 	}
 
-	function selectableFindings(repo, projectPath) {
+	function selectableFindings(repo) {
 		if (!repo || !repo.report) {
 			return [];
 		}
-		return repo.report.findings.filter((finding) => isSelectableFinding(finding) && (projectPath === undefined || finding.project === projectPath));
+		return repo.report.findings.filter(isSelectableFinding);
 	}
 
 	function selectionFor(repo, finding) {
@@ -242,7 +242,7 @@ const clientScript = `<script>
 		return [...selected.values()];
 	}
 
-	function updateSelections(repo, projectPath) {
+	function updateSelections(repo) {
 		if (!state) {
 			return [];
 		}
@@ -251,7 +251,7 @@ const clientScript = `<script>
 			.filter((item) => item.writable && !item.busy && item.report && item.report.problems.length === 0)
 			.flatMap((item) =>
 				(item.report ? item.report.findings : [])
-					.filter((finding) => finding.status === 'update' && finding.target && (projectPath === undefined || finding.project === projectPath))
+					.filter((finding) => finding.status === 'update' && finding.target)
 					.map((finding) => ({repository: item.name, id: finding.id, target: finding.target})),
 			);
 	}
@@ -604,6 +604,7 @@ const clientScript = `<script>
 		if (groups.size === 0) {
 			return '<p class="muted">No supported projects or outdated dependencies.</p>';
 		}
+		const showHeadings = groups.size > 1;
 		return [...groups].map(([path, allFindings]) => {
 			const hiddenLinked = showLinked ? 0 : allFindings.filter((finding) => finding.status === 'linked').length;
 			const findings = showLinked ? allFindings : allFindings.filter((finding) => finding.status !== 'linked');
@@ -616,21 +617,14 @@ const clientScript = `<script>
 				details.push('workspace root ' + project.workspace);
 				details.push(project.lockfile ? (project.workspace === '.' ? project.lockfile : project.workspace + '/' + project.lockfile) : 'no lockfile');
 			}
-			const selectable = findings.filter(isSelectableFinding).length;
-			const projectUpdates = updateSelections(repo, path);
 			const rows = findings.length ? findings.map((finding) => renderFinding(repo, finding)).join('') : '<tr><td colspan="4" class="muted">No outdated dependencies.</td></tr>';
 			const heading = path === '.' ? 'Root project' : path;
-			const tools = [];
-			if (selectable > 0) {
-				tools.push('<label class="select-label"><input type="checkbox" class="project-select" data-repository="' + esc(repo.name) + '" data-project="' + esc(path) + '"> Select project</label>');
-			}
-			if (projectUpdates.length > 0) {
-				tools.push('<button type="button" class="primary" data-action="update-project" data-repository="' + esc(repo.name) + '" data-project="' + esc(path) + '">Update project</button>');
-			}
 			const linkedNote = hiddenLinked > 0 ? '<span class="muted"> · ' + hiddenLinked + ' linked hidden</span>' : '';
-			return '<section class="project" data-project="' + esc(path) + '"><header class="project-header"><div><h4>' + esc(heading) + '</h4><span class="muted">' + esc((project ? project.manager : 'unknown') + ' · ' + details.join(' · ')) + '</span>' + linkedNote + verificationHtml(project) + '</div>'
-				+ (tools.length ? '<div class="project-tools">' + tools.join('') + '</div>' : '')
-				+ '</header>'
+			const summary = '<span class="muted">' + esc((project ? project.manager : 'unknown') + ' · ' + details.join(' · ')) + '</span>' + linkedNote + verificationHtml(project);
+			const header = showHeadings
+				? '<header class="project-header"><div><h4>' + esc(heading) + '</h4>' + summary + '</div></header>'
+				: '<div class="project-meta">' + summary + '</div>';
+			return '<section class="project" data-project="' + esc(path) + '">' + header
 				+ '<div class="table-scroll"><table class="outdated"><thead><tr><th class="select-cell"><span class="visually-hidden">Select</span></th><th>Package</th><th>Versions</th><th>Action</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
 		}).join('');
 	}
@@ -861,12 +855,6 @@ const clientScript = `<script>
 			const repo = repoByName(input.dataset.repository);
 			if (repo) {
 				syncInput(input, repo, selectableFindings(repo));
-			}
-		}
-		for (const input of repositoriesEl.querySelectorAll('.project-select')) {
-			const repo = repoByName(input.dataset.repository);
-			if (repo) {
-				syncInput(input, repo, selectableFindings(repo, input.dataset.project));
 			}
 		}
 		for (const button of repositoriesEl.querySelectorAll('[data-action="copy-repo-ai"], [data-action="copy-repo-cli"]')) {
@@ -1209,13 +1197,6 @@ const clientScript = `<script>
 				renderRepositories();
 				syncSelection();
 			}
-		} else if (target.classList.contains('project-select')) {
-			const repo = repoByName(target.dataset.repository);
-			if (repo) {
-				setFindingsSelection(repo, selectableFindings(repo, target.dataset.project), target.checked);
-				renderRepositories();
-				syncSelection();
-			}
 		}
 	});
 	repositoriesEl.addEventListener('click', (event) => {
@@ -1229,8 +1210,6 @@ const clientScript = `<script>
 			void refreshRepository(repoName);
 		} else if (action === 'update-repo' && repoName) {
 			openUpdateConfirmation(updateSelections(repoByName(repoName)));
-		} else if (action === 'update-project' && repoName && target.dataset.project !== undefined) {
-			openUpdateConfirmation(updateSelections(repoByName(repoName), target.dataset.project));
 		} else if (action === 'exclude' && repoName && target.dataset.path) {
 			openExclude(repoName, target.dataset.path);
 		} else if (action === 'update-one' && repoName && target.dataset.id && target.dataset.target) {

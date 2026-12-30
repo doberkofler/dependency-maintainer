@@ -324,7 +324,7 @@ test('live server serves the shell, protects API requests, and reports increment
 	assert.match(html, /id="operation-progress"/);
 	assert.match(html, /id="show-linked"/);
 	assert.match(html, /class="repo-select"/);
-	assert.match(html, /class="project-select"/);
+	assert.doesNotMatch(html, /class="project-select"/);
 	assert.match(htmlResponse.headers.get('content-security-policy') ?? '', /default-src 'none'/);
 	assert.equal((await fetch(`${fixtureValue.base}/favicon.ico`)).status, 204);
 	assert.equal((await fetch(`${fixtureValue.base}/not-found`)).status, 404);
@@ -1008,7 +1008,9 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	assert.doesNotMatch(hiddenLinkedHtml, /internal-package/);
 	assert.match(hiddenLinkedHtml, /1 linked hidden/);
 	assert.match(hiddenLinkedHtml, /class="repo-select"/);
-	assert.match(hiddenLinkedHtml, /class="project-select"/);
+	assert.doesNotMatch(hiddenLinkedHtml, /class="project-select"/);
+	assert.doesNotMatch(hiddenLinkedHtml, /Root project/);
+	assert.match(hiddenLinkedHtml, /pnpm · workspace root \. · pnpm-lock\.yaml/);
 	assert.match(hiddenLinkedHtml, /Scan problems \(3\)/);
 	assert.match(hiddenLinkedHtml, /No npm or pnpm manager evidence\..*2 locations/);
 	assert.match(hiddenLinkedHtml, /Exclude path…/);
@@ -1023,11 +1025,38 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 		report: {...dashboardRepo.report, status: 'updates', problems: []},
 	});
 	assert.doesNotMatch(readyHtml, /<details open>/);
-	assert.match(readyHtml, /Update project/);
+	assert.match(readyHtml, /Update repository/);
+	assert.doesNotMatch(readyHtml, /Update project/);
 	assert.match(readyHtml, /1 compatible update ready to apply/);
 	assert.doesNotMatch(readyHtml, /Scan problems/);
 	const pendingHtml = dashboardTest.renderRepository({...dashboardRepo, report: null});
 	assert.doesNotMatch(pendingHtml, /<details open>/);
+	const multiProjectHtml = dashboardTest.renderRepository({
+		...dashboardRepo,
+		report: {
+			...dashboardRepo.report,
+			projects: [
+				...dashboardRepo.report.projects,
+				{
+					path: 'packages/app',
+					manager: 'pnpm',
+					workspace: '.',
+					lockfile: 'pnpm-lock.yaml',
+					verify: ['pnpm', 'run', 'verify'],
+					verifySource: 'verify',
+				},
+			],
+			findings: [
+				...dashboardRepo.report.findings,
+				{...update('app-package'), id: 'packages/app:dependencies:app-package', project: 'packages/app'},
+			],
+		},
+	});
+	assert.match(multiProjectHtml, /<h4>Root project<\/h4>/);
+	assert.match(multiProjectHtml, /<h4>packages\/app<\/h4>/);
+	assert.doesNotMatch(multiProjectHtml, /class="project-select"/);
+	assert.doesNotMatch(multiProjectHtml, /Update project/);
+	assert.match(multiProjectHtml, /Update repository/);
 	const progressHtml = dashboardTest.renderProgress({
 		id: 'job-1',
 		kind: 'refresh',

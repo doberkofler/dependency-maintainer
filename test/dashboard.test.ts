@@ -250,7 +250,8 @@ test('renderFleetDashboard summarises dependency states and renders interactive 
 	assert.doesNotMatch(html, /class="project-select"/);
 	assert.match(html, /data-copy-repository="sample-repo" data-copy-kind="ai"/);
 	assert.match(html, /data-copy-repository="sample-repo" data-copy-kind="cli"/);
-	assert.match(html, /<h4>Root project<\/h4>/);
+	assert.doesNotMatch(html, /<h4>Root project<\/h4>/);
+	assert.match(html, /<div class="project-meta">/);
 	assert.match(html, /npm · workspace root \. · package-lock\.json/);
 	assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
 	assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
@@ -288,7 +289,7 @@ test('renderFleetDashboard handles an empty repository list', () => {
 	assert.match(html, /Compatible updates<\/span><strong class="metric-count">0<\/strong>/);
 });
 
-test('renderFleetDashboard shows project selection only for multi-project repositories and labels managed working copies', () => {
+test('renderFleetDashboard shows project headings only for multi-project repositories and labels managed working copies', () => {
 	const report: FleetReport = {
 		version: 1,
 		generatedAt: '2026-12-30T08:37:21.221Z',
@@ -319,7 +320,8 @@ test('renderFleetDashboard shows project selection only for multi-project reposi
 		],
 	};
 	const html = renderFleetDashboard(report);
-	assert.equal([...html.matchAll(/class="project-select"/g)].length, 2);
+	assert.doesNotMatch(html, /class="project-select"/);
+	assert.doesNotMatch(html, /Select project updates/);
 	assert.match(html, /<h4>Root project<\/h4>/);
 	assert.match(html, /<h4>apps\/web<\/h4>/);
 	assert.match(html, /Managed working copy \(created on first update\)/);

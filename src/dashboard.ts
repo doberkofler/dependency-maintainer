@@ -279,7 +279,6 @@ const browserScript = `<script>
 	const dashboardCliBlockReason = ${dashboardCliBlockReason.toString()};
 	const selects = [...document.querySelectorAll('.update-select')];
 	const repositorySelects = [...document.querySelectorAll('.repository-select')];
-	const projectSelects = [...document.querySelectorAll('.project-select')];
 	const repoCopyButtons = [...document.querySelectorAll('[data-copy-repository]')];
 	const selectAll = document.querySelector('#select-all-updates');
 	const selectCompatible = document.querySelector('#select-cli-compatible');
@@ -295,12 +294,6 @@ const browserScript = `<script>
 	function syncSelection() {
 		for (const select of repositorySelects) {
 			const inputs = [...select.closest('.repository').querySelectorAll('.update-select')];
-			const checked = inputs.filter((input) => input.checked).length;
-			select.checked = checked > 0 && checked === inputs.length;
-			select.indeterminate = checked > 0 && checked < inputs.length;
-		}
-		for (const select of projectSelects) {
-			const inputs = [...select.closest('.project').querySelectorAll('.update-select')];
 			const checked = inputs.filter((input) => input.checked).length;
 			select.checked = checked > 0 && checked === inputs.length;
 			select.indeterminate = checked > 0 && checked < inputs.length;
@@ -413,14 +406,6 @@ const browserScript = `<script>
 			syncSelection();
 		});
 	}
-	for (const select of projectSelects) {
-		select.addEventListener('change', () => {
-			for (const input of select.closest('.project').querySelectorAll('.update-select')) {
-				input.checked = select.checked;
-			}
-			syncSelection();
-		});
-	}
 	for (const input of selects) {
 		input.addEventListener('change', syncSelection);
 	}
@@ -522,9 +507,8 @@ function projectFindings(
 	repository: FleetRepository,
 	project: FleetProject | undefined,
 	findings: readonly Finding[],
-	showProjectSelect: boolean,
+	showHeading: boolean,
 ): string {
-	const selectableCount = findings.filter(isSelectable).length;
 	const rows = findings.map((finding) => {
 		if (!isSelectable(finding)) {
 			return findingRow(finding, undefined);
@@ -546,12 +530,12 @@ function projectFindings(
 				...(project.verifyWarning ? [project.verifyWarning] : []),
 			].join(' · ')
 		: '';
+	const summary = `<span class="muted">${escapeHtml(manager)} · ${escapeHtml(details)}</span>${verification ? `<div class="muted">${escapeHtml(verification)}</div>` : ''}`;
+	const header = showHeading
+		? `<header class="project-header"><div><h4>${escapeHtml(heading)}</h4>${summary}</div></header>`
+		: `<div class="project-meta">${summary}</div>`;
 	return `<section class="project">
-		<header class="project-header"><div><h4>${escapeHtml(heading)}</h4><span class="muted">${escapeHtml(manager)} · ${escapeHtml(details)}</span>${verification ? `<div class="muted">${escapeHtml(verification)}</div>` : ''}</div>${
-			selectableCount > 0 && showProjectSelect
-				? `<label class="project-select-label"><input type="checkbox" class="project-select" aria-label="Select updates in ${escapeHtml(heading)}"> Select project updates</label>`
-				: ''
-		}</header>
+		${header}
 		<div class="table-scroll"><table class="outdated"><thead><tr><th class="select-cell"><span class="visually-hidden">Select</span></th><th>Package</th><th>Versions</th><th>Action</th></tr></thead><tbody>${rows.join('\n')}</tbody></table></div>
 	</section>`;
 }
@@ -600,13 +584,13 @@ function repositoryCard(repository: FleetRepository): string {
 		group.push(finding);
 		groups.set(finding.project, group);
 	}
-	const selectableProjects = [...groups.values()].filter((findings) => findings.some(isSelectable)).length;
+	const showProjectHeadings = repository.projects.length > 1 || groups.size > 1;
 	const projects = [...groups].map(([path, findings]) =>
 		projectFindings(
 			repository,
 			repository.projects.find((project) => project.path === path),
 			findings,
-			selectableProjects > 1,
+			showProjectHeadings,
 		),
 	);
 	const selectable = repository.findings.filter(isSelectable).length;
@@ -714,11 +698,11 @@ h4 { margin: 0; font-size: .95rem; }
 a { color: var(--accent); }
 code { padding: 1px 4px; border-radius: 4px; background: var(--code); font-size: .82em; overflow-wrap: anywhere; }
 .repo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 2px; }
-.repository-select-label, .project-select-label { display: inline-flex; align-items: center; gap: 6px; margin: 10px 0 2px; font-size: .82rem; cursor: pointer; }
+.repository-select-label { display: inline-flex; align-items: center; gap: 6px; margin: 10px 0 2px; font-size: .82rem; cursor: pointer; }
 .repo-actions .repository-select-label { margin: 0; }
 .project { margin-top: 12px; }
 .project-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
-.project-select-label { margin: 0; }
+.project-meta { margin-bottom: 6px; }
 .table-scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: .84rem; }
 th, td { padding: 7px 8px; text-align: left; vertical-align: top; border-top: 1px solid var(--line); }
