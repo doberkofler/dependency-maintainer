@@ -51,6 +51,8 @@ Open `report.html` in a browser. Each `fleet check` replaces this file in the cu
 
 Use `--no-html` for terminal output only. `--json` and `--mail` also skip the default file. Add `--html <path>` to either option to save a local copy. For example, `fleet check --json --html reports/digest.html` writes JSON to stdout and saves the HTML report at the specified path.
 
+Run `node dist/cli.js fleet check --open` to open the saved report with macOS `open` or Linux `xdg-open`. You can also use `--open` with `check --html <path>` and `fleet check --html <path>`. Opening requires a local file and is skipped in CI or when stdout or stderr is redirected. A launcher failure prints a warning and preserves the report and scan exit code.
+
 - `fleet inventory` lists repositories owned by the signed-in account, including private repositories the token can read. GitHub is the source of truth, so a repository that was never cloned locally is still reported.
 - Both commands accept `--owner <login>` to select another user or organization. This overrides `owner` in the fleet configuration. For another user's personal account, GitHub lists public repositories only.
 - `fleet check` clones or refreshes each selected repository in a local cache, scans its npm/pnpm lockfiles, and renders one digest. Repositories without an npm/pnpm project, forks, and archived repositories stay visible with a status instead of disappearing.

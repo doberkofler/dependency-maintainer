@@ -87,6 +87,7 @@ const cliOptions = {
 		json: {type: 'boolean'},
 		html: {type: 'string'},
 		'no-html': {type: 'boolean'},
+		open: {type: 'boolean'},
 		mail: {type: 'boolean'},
 		all: {type: 'boolean'},
 		apply: {type: 'boolean'},

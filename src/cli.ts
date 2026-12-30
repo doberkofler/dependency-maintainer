@@ -16,6 +16,7 @@ import {sendMail} from './mail.js';
 import {describe, plain, print, showInventory, showReport, writeHtml, writeReport} from './output.js';
 import {discover, portablePath, type Inventory} from './project.js';
 import {isUpdate, scan, type Report} from './scan.js';
+import {announceReport} from './terminal.js';
 
 const HELP = `Usage: dependency-maintainer <command> [options]
 
@@ -33,6 +34,7 @@ const HELP = `Usage: dependency-maintainer <command> [options]
   --json                       Write machine-readable output to stdout
   --html <path>                Write an HTML report (check or fleet check)
   --no-html                    Skip the default ./report.html (fleet check only)
+  --open                       Open the saved HTML report in an interactive terminal
   --mail                       Email the fleet digest (fleet check only)
   --default-minimum-release-age <minutes>
                                Fallback when pnpm reports no minimum release age
@@ -150,6 +152,7 @@ function withDefer(config: Config, rules: readonly DeferRule[]): Config {
 async function fleetCommand(
 	subcommand: string | undefined,
 	values: ReturnType<typeof parseCli>['values'],
+	htmlPath: string | undefined,
 	root: string,
 	signal: AbortSignal,
 ): Promise<number> {
@@ -190,12 +193,12 @@ async function fleetCommand(
 		signal,
 		...defaultReleaseAge(values),
 	});
-	const htmlPath = values.html ?? (values.json || values.mail || values['no-html'] ? undefined : 'report.html');
 	const html = renderFleetReport(report);
-	if (htmlPath !== undefined) {
-		console.error(plain(`HTML report: ${await writeHtml(htmlPath, html)}`));
-	}
+	const saved = htmlPath === undefined ? undefined : await writeHtml(htmlPath, html);
 	print(report, values.json ?? false, () => fleetText(report));
+	if (saved !== undefined) {
+		await announceReport(saved, values.open ?? false, signal);
+	}
 	if (values.mail ?? false) {
 		await mailReport(config, source, report, html);
 	}
@@ -250,9 +253,14 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 	if (process.platform !== 'darwin' && process.platform !== 'linux') {
 		throw new Error('Supported platforms: macOS and Linux.');
 	}
+	const defaultHtml = command === 'fleet' && id === 'check' && !values.json && !values.mail && !values['no-html'];
+	const htmlPath = values.html ?? (defaultHtml ? 'report.html' : undefined);
+	if (values.open && htmlPath === undefined) {
+		throw new Error('--open requires a local HTML report. Use fleet check or specify --html <path> with check or fleet check.');
+	}
 	const root = await realpath(resolve(values.root ?? '.'));
 	if (command === 'fleet') {
-		return fleetCommand(id, values, root, signal);
+		return fleetCommand(id, values, htmlPath, root, signal);
 	}
 	const config = withDefer(await readConfig(root, values.config), deferRules(values));
 	const inventory = await discover(root, config);
@@ -274,10 +282,11 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 		showReport({...report, findings: finding ? [finding] : []}, values.json ?? false);
 		return report.problems.length ? 2 : 0;
 	}
-	if (values.html !== undefined) {
-		console.error(plain(`HTML report: ${await writeReport(values.html, report)}`));
-	}
+	const saved = htmlPath === undefined ? undefined : await writeReport(htmlPath, report);
 	showReport(report, values.json ?? false);
+	if (saved !== undefined) {
+		await announceReport(saved, values.open ?? false, signal);
+	}
 	return report.problems.length ? 2 : 0;
 }
 

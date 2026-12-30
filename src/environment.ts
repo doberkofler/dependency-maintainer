@@ -4,6 +4,13 @@ import {runCommand} from './command.js';
 
 const GITHUB_API_URL = 'https://api.github.com';
 
+const terminal = z.object({CI: z.string().optional()}).parse(process.env);
+
+/** Leave pipelines, redirected logs, and CI jobs free of interactive side effects. */
+export function isInteractive(): boolean {
+	return Boolean(process.stdout.isTTY && process.stderr.isTTY) && /^(?:false|0)?$/i.test(terminal.CI ?? '');
+}
+
 /** Treats an empty CI variable as unset instead of failing validation. */
 function emptyAsUndefined<T extends z.ZodType>(schema: T): z.ZodType<z.output<T> | undefined> {
 	return z.preprocess((value) => (value === '' ? undefined : value), schema.optional());

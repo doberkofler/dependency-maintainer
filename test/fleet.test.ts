@@ -1,5 +1,5 @@
 import {execFile} from 'node:child_process';
-import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises';
 import {createServer, type Server as HttpServer} from 'node:http';
 import {createServer as createNetServer} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -46,6 +46,12 @@ async function run(root: string, env: Record<string, string>, ...args: string[])
 	} catch (error) {
 		return z.object({stdout: z.string(), stderr: z.string(), code: z.number()}).parse(error);
 	}
+}
+
+async function terminalEnv(root: string): Promise<Record<string, string>> {
+	const preload = join(root, 'tty.mjs');
+	await writeFile(preload, 'process.stdout.isTTY = true;\nprocess.stderr.isTTY = true;\n');
+	return {CI: '', TERM: 'xterm-256color', NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`};
 }
 
 async function listen(server: HttpServer): Promise<string> {
@@ -317,6 +323,39 @@ await test('--no-html is exclusive to fleet check and conflicts with --html', as
 		const result = await run(root, {GITHUB_TOKEN: '', PATH: root}, ...args, '--no-html');
 		assert.equal(result.code, 1);
 		assert.match(result.stderr, /Use --no-html only with fleet check and without --html/);
+	}
+});
+
+await test('--open launches the saved report as one argument only on an interactive terminal', async (context) => {
+	const root = await temporary(context);
+	const env = {PATH: root, GITHUB_API_URL: await githubServer(context, 'unused'), GITHUB_TOKEN: 'test-token', CI: ''};
+	const tty = {...env, ...(await terminalEnv(root))};
+	const launcher = join(root, process.platform === 'darwin' ? 'open' : 'xdg-open');
+	await writeFile(launcher, '#!/bin/sh\n[ "$#" = 1 ] && [ -f "$1" ] && echo "$1" > opened\n', {mode: 0o700});
+	const args = ['fleet', 'check', '--owner', 'other-org', '--open'];
+	for (const source of [env, {...tty, CI: 'true'}]) {
+		const skipped = await run(root, source, ...args);
+		assert.equal(skipped.code, 0, skipped.stderr);
+		await assert.rejects(readFile(join(root, 'opened')), {code: 'ENOENT'});
+	}
+	for (const path of ['report.html', 'custom report #1.html']) {
+		const checked = await run(root, tty, ...args, ...(path === 'report.html' ? [] : ['--html', path]));
+		assert.equal(checked.code, 0, checked.stderr);
+		assert.equal((await readFile(join(root, 'opened'), 'utf8')).trim(), await realpath(join(root, path)));
+	}
+	await rm(launcher);
+	const failed = await run(root, tty, ...args);
+	assert.equal(failed.code, 0, failed.stderr);
+	assert.match(failed.stderr, /could not open the saved report/);
+	assert.match(await readFile(join(root, 'report.html'), 'utf8'), /Dependency maintenance digest/);
+});
+
+await test('--open requires a local report before scanning', async (context) => {
+	const root = await temporary(context);
+	for (const args of [['fleet', 'check', '--no-html'], ['fleet', 'check', '--json'], ['fleet', 'inventory'], ['check']]) {
+		const result = await run(root, {GITHUB_TOKEN: '', PATH: root}, ...args, '--open');
+		assert.equal(result.code, 1);
+		assert.match(result.stderr, /--open requires a local HTML report/);
 	}
 });
 
