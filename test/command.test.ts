@@ -18,3 +18,17 @@ test('timeouts are reported separately from nonzero exits', async () => {
 		/exited with 4.*reason/s,
 	);
 });
+
+test('nonzero exits include diagnostics from both stdout and stderr', async () => {
+	const options = {cwd: process.cwd(), signal: new AbortController().signal};
+	await expect(
+		runCommand(
+			[
+				process.execPath,
+				'-e',
+				'console.log("stdout diagnostic: oxlint rule failed"); console.error("stderr diagnostic: wrapper lifecycle"); process.exitCode = 2',
+			],
+			options,
+		),
+	).rejects.toThrow(/exited with 2[\s\S]*stdout diagnostic: oxlint rule failed[\s\S]*stderr diagnostic: wrapper lifecycle/);
+});

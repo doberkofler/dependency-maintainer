@@ -4,6 +4,11 @@ import {errorMessage} from './config.js';
 
 const OUTPUT_LIMIT = 16 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 120_000;
+const FAILURE_OUTPUT_PER_STREAM = 4000;
+
+function outputTail(text: string): string {
+	return text.length > FAILURE_OUTPUT_PER_STREAM ? `…${text.slice(-FAILURE_OUTPUT_PER_STREAM)}` : text;
+}
 
 export async function runCommand(
 	[command, ...args]: readonly [string, ...string[]],
@@ -61,8 +66,9 @@ export async function runCommand(
 			if (failure) {
 				reject(failure);
 			} else if (code !== 0) {
-				const detail = Buffer.concat(stderr).toString('utf8').trim() || text.trim();
-				reject(new Error(`${command} ${args[0] ?? ''} exited with ${code ?? childSignal}.\n${detail.slice(-4000)}`));
+				const errorText = Buffer.concat(stderr).toString('utf8').trim();
+				const detail = [text.trim(), errorText].filter(Boolean).map(outputTail).join('\n');
+				reject(new Error(`${command} ${args[0] ?? ''} exited with ${code ?? childSignal}.\n${detail}`));
 			} else {
 				resolve(text);
 			}

@@ -260,7 +260,7 @@ tbody tr:hover { background: var(--surface-2); }
 .job-header strong { font-size: .92rem; }
 .job progress { width: 100%; height: 6px; margin: 10px 0 4px; }
 .job p { margin: 4px 0; color: var(--muted); font-size: .79rem; }
-.job pre, .modal pre, .repository-operation pre { max-height: 420px; overflow: auto; margin: 10px 0 0; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--code); color: var(--ink-2); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .75rem; line-height: 1.45; white-space: pre; }
+.job pre, .modal pre, .repository-operation pre, .problems pre { max-height: 420px; overflow: auto; margin: 10px 0 0; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--code); color: var(--ink-2); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .75rem; line-height: 1.45; white-space: pre; }
 .modal { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; padding: 20px; background: var(--backdrop); backdrop-filter: blur(4px); }
 .modal-card { width: min(760px, 100%); max-height: 90vh; overflow: auto; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: 0 24px 64px rgba(0, 0, 0, .35); }
 .modal-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
@@ -386,6 +386,13 @@ const clientScript = `<script>
 
 	function formatTime(value) {
 		return value ? value.replace('T', ' ').slice(0, 16) + ' UTC' : 'never';
+	}
+
+	function formatFailureMessage(message) {
+		const lines = String(message || '').split('\\n');
+		const firstLine = lines.shift() || '';
+		const detail = lines.join('\\n').trim();
+		return esc(firstLine) + (detail ? '<pre>' + esc(detail) + '</pre>' : '');
 	}
 
 	function setNotice(text, kind) {
@@ -1038,7 +1045,7 @@ const clientScript = `<script>
 			? '<progress max="' + Math.max(1, job.progress.total) + '" value="' + Math.min(job.progress.completed, Math.max(1, job.progress.total)) + '" aria-label="Repository operation progress"></progress>'
 			: '';
 		const failureHtml = failures.length
-			? '<ul class="repo-operation-failures">' + failures.map((failure) => '<li><strong>Update failed</strong> ' + esc(failure.message) + '</li>').join('') + '</ul>'
+			? '<ul class="repo-operation-failures">' + failures.map((failure) => '<li><strong>Update failed</strong> ' + formatFailureMessage(failure.message) + '</li>').join('') + '</ul>'
 			: '';
 		const changedHtml = changedFiles.length
 			? '<p class="repo-operation-changed">Changed: ' + changedFiles.map((file) => '<code>' + esc(file.path) + '</code>').join(' ') + '</p>'
@@ -1153,7 +1160,7 @@ const clientScript = `<script>
 			actions.push('<button type="button" data-action="retry-job" data-job="' + esc(job.id) + '">Retry</button>');
 		}
 		const failures = job.result && job.result.failures.length
-			? '<div class="problems"><strong>Failed repositories</strong><ul>' + job.result.failures.map((failure) => '<li><strong>' + esc(failure.repository) + '</strong>: ' + esc(failure.message) + '</li>').join('') + '</ul></div>'
+			? '<div class="problems"><strong>Failed repositories</strong><ul>' + job.result.failures.map((failure) => '<li><strong>' + esc(failure.repository) + '</strong>: ' + formatFailureMessage(failure.message) + '</li>').join('') + '</ul></div>'
 			: '';
 		const files = job.result && job.result.changedFiles.length
 			? '<p class="muted">Changed: ' + job.result.changedFiles.map((file) => '<code>' + esc(file.repository + ': ' + file.path) + '</code>').join(' ') + '</p>'

@@ -1100,12 +1100,21 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 		finishedAt: '2026-12-30T08:00:02.000Z',
 		progress: {completed: 1, total: 1, current: null, active: []},
 		message: 'Updated 0 dependencies; 1 repository(ies) failed.',
-		logs: ['! sample: Verification rejected the update.'],
-		result: {updated: 0, changedFiles: [], failures: [{repository: 'sample', message: 'Verification rejected the update.'}]},
+		logs: ['! sample: pnpm run exited with 1.\\nstdout diagnostic: oxlint rule failed'],
+		result: {
+			updated: 0,
+			changedFiles: [],
+			failures: [
+				{
+					repository: 'sample',
+					message: 'pnpm run exited with 1.\nstdout diagnostic: oxlint rule failed\nstderr diagnostic: wrapper lifecycle',
+				},
+			],
+		},
 	};
 	const failedDetails = dashboardTest.renderRepositoryDetails(dashboardRepo, [operationBase]);
 	assert.match(failedDetails, /class="repository-operation operation-failed"/);
-	assert.match(failedDetails, /Verification rejected the update\./);
+	assert.match(failedDetails, /<pre>stdout diagnostic: oxlint rule failed\nstderr diagnostic: wrapper lifecycle<\/pre>/);
 	assert.match(failedDetails, /data-action="retry-job" data-job="job-failed"/);
 	assert.match(failedDetails, /Operation logs \(1\)/);
 	const succeededDetails = dashboardTest.renderRepositoryDetails(dashboardRepo, [
