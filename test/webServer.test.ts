@@ -945,8 +945,8 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	const instrumented = script.replace(
 		'void start();',
 		'globalThis.dashboardTest = { ' +
-			'renderRepository: function(repo) { state = {repositories: [repo]}; return renderRepository(repo); }, ' +
-			'renderRepositoryRow: function(repo) { state = {repositories: [repo]}; return renderRepositoryRow(repo); }, ' +
+			'renderRepository: function(repo, jobs) { state = {repositories: [repo], jobs: jobs || []}; return renderRepository(repo); }, ' +
+			'renderRepositoryRow: function(repo, jobs) { state = {repositories: [repo], jobs: jobs || []}; return renderRepositoryRow(repo); }, ' +
 			'renderRepositoryDetails: function(repo, jobs) { state = {repositories: [repo], jobs: jobs || []}; renderRepositoryDetails(repo); return drawerBody.innerHTML; }, ' +
 			'openRepository: function(repo) { state = {repositories: [repo], jobs: []}; openRepositoryDetails(repo.name); }, ' +
 			'selectRepository: function(repo, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "repo-select"; }}; input.dataset = {repository: repo.name}; handleRepositoryChange({target: input}); }, ' +
@@ -969,8 +969,8 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	const dashboardTest = (
 		context as {
 			dashboardTest?: {
-				renderRepository: (repo: unknown) => string;
-				renderRepositoryRow: (repo: unknown) => string;
+				renderRepository: (repo: unknown, jobs?: readonly unknown[]) => string;
+				renderRepositoryRow: (repo: unknown, jobs?: readonly unknown[]) => string;
 				renderRepositoryDetails: (repo: unknown, jobs?: readonly unknown[]) => string;
 				openRepository: (repo: unknown) => void;
 				selectRepository: (repo: unknown, checked: boolean) => void;
@@ -1027,6 +1027,21 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 			],
 		}),
 	};
+	const scanningJob = {
+		id: 'refresh-1',
+		kind: 'refresh',
+		status: 'running',
+		repositoryNames: ['sample'],
+		progress: {completed: 0, total: 1, current: 'sample', active: ['sample']},
+	};
+	const scanningBadge = />Scanning…</g;
+	const pendingRowHtml = dashboardTest.renderRepositoryRow({...dashboardRepo, report: null, busy: true}, [scanningJob]);
+	assert.equal(pendingRowHtml.match(scanningBadge)?.length, 1);
+	const pendingDetailHtml = dashboardTest.renderRepository({...dashboardRepo, report: null, busy: true}, [scanningJob]);
+	assert.equal(pendingDetailHtml.match(scanningBadge)?.length, 1);
+	const busyReportRowHtml = dashboardTest.renderRepositoryRow({...dashboardRepo, busy: true}, [scanningJob]);
+	assert.equal(busyReportRowHtml.match(scanningBadge)?.length, 1);
+	assert.match(busyReportRowHtml, />Needs attention</);
 	const rowHtml = dashboardTest.renderRepositoryRow(dashboardRepo);
 	assert.match(rowHtml, /class="repository-row" data-repository="sample"/);
 	assert.match(rowHtml, /class="repo-select"/);

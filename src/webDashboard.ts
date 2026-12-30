@@ -691,7 +691,7 @@ const clientScript = `<script>
 	function counts(repo) {
 		const report = repo.report;
 		if (!report) {
-			return activityLabel(repo) || 'Not scanned yet';
+			return 'Not scanned yet';
 		}
 		const review = report.findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked').length;
 		const deferred = report.findings.filter((finding) => finding.status === 'deferred').length;
@@ -904,6 +904,14 @@ const clientScript = `<script>
 		return '<span class="muted">Local path: ' + code + '</span>';
 	}
 
+	function repositoryStatusHtml(report, status, activity, busy) {
+		if (!report) {
+			return '<span class="status status-pending">' + esc(activity || 'Not scanned') + '</span>';
+		}
+		return '<span class="status status-' + esc(status) + '">' + esc(statusLabels[status] || status) + '</span>'
+			+ (busy && activity ? '<span class="status status-pending">' + esc(activity) + '</span>' : '');
+	}
+
 	function workingCopyCell(repo) {
 		if (!repo.localPath) {
 			return {label: 'None', kind: 'muted', title: 'No working copy available'};
@@ -942,8 +950,7 @@ const clientScript = `<script>
 		return '<tr class="repository-row" data-repository="' + esc(repo.name) + '">'
 			+ '<td class="select-cell">' + selector + '</td>'
 			+ '<th scope="row" class="repo-cell"><button type="button" class="repo-open" data-action="details" data-repository="' + esc(repo.name) + '">' + esc(repo.name) + '</button>' + tagHtml + '</th>'
-			+ '<td><div class="repo-status-cell"><span class="status status-' + esc(status) + '">' + esc(report ? statusLabels[status] : (activity || 'Not scanned')) + '</span>'
-			+ (repo.busy && activity ? '<span class="status status-pending">' + esc(activity) + '</span>' : '') + '</div></td>'
+			+ '<td><div class="repo-status-cell">' + repositoryStatusHtml(report, status, activity, repo.busy) + '</div></td>'
 			+ '<td class="num-cell">' + numberCell(updates) + '</td>'
 			+ '<td class="num-cell">' + numberCell(review) + '</td>'
 			+ '<td class="num-cell' + (problems > 0 ? ' num-problem' : '') + '">' + numberCell(problems) + '</td>'
@@ -983,8 +990,7 @@ const clientScript = `<script>
 			: '';
 		const updateTitle = canUpdateRepo ? '' : ' title="' + esc(blockers[0] || 'No eligible automatic updates.') + '"';
 		return '<section class="repository-detail" data-repository="' + esc(repo.name) + '">'
-			+ '<div class="repo-detail-head"><div class="repo-heading"><span class="status status-' + esc(status) + '">' + esc(report ? statusLabels[status] : (activity || 'Not scanned')) + '</span>'
-			+ (repo.busy && activity ? '<span class="status status-pending">' + esc(activity) + '</span>' : '') + '</div>'
+			+ '<div class="repo-detail-head"><div class="repo-heading">' + repositoryStatusHtml(report, status, activity, repo.busy) + '</div>'
 			+ '<span class="repo-counts">' + esc(counts(repo)) + '</span></div>'
 			+ '<p class="repo-meta muted">' + meta.join(' · ') + '</p>'
 			+ '<div class="repo-toolbar"><div class="repo-links">' + (repo.url ? '<a href="' + esc(repo.url) + '" rel="noreferrer">View on GitHub</a>' : '')
