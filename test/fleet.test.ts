@@ -1,14 +1,14 @@
+import {strict as assert} from 'node:assert';
 import {execFile} from 'node:child_process';
 import {mkdir, mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises';
 import {createServer, type Server as HttpServer} from 'node:http';
 import {createServer as createNetServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {type TestContext, test} from 'node:test';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
-import assert from 'node:assert/strict';
 
+import {test, type TestContext} from 'vitest';
 import {z} from 'zod';
 
 const exec = promisify(execFile);
@@ -33,7 +33,7 @@ const fleetReport = z.object({
 
 async function temporary(context: TestContext): Promise<string> {
 	const root = await mkdtemp(join(tmpdir(), 'dependency-maintainer-fleet-'));
-	context.after(() => rm(root, {force: true, recursive: true}));
+	context.onTestFinished(() => rm(root, {force: true, recursive: true}));
 	return root;
 }
 
@@ -99,7 +99,7 @@ async function registryServer(context: TestContext): Promise<{url: string; publi
 		}
 	});
 	const url = await listen(server);
-	context.after(() => close(server));
+	context.onTestFinished(() => close(server));
 	return {
 		url,
 		publish: () => {
@@ -195,7 +195,7 @@ async function githubServer(context: TestContext, cloneUrl: string): Promise<str
 		}
 	});
 	const url = await listen(server);
-	context.after(() => close(server));
+	context.onTestFinished(() => close(server));
 	return url;
 }
 
@@ -294,7 +294,7 @@ async function fleetFixture(context: TestContext, options: FleetOptions = {}): P
 	};
 }
 
-await test('fleet check writes report.html in the working directory and preserves it when output is suppressed', async (context) => {
+test('fleet check writes report.html in the working directory and preserves it when output is suppressed', async (context) => {
 	const cwd = await temporary(context);
 	const root = await temporary(context);
 	const env = {GITHUB_API_URL: await githubServer(context, 'unused'), GITHUB_TOKEN: 'test-token'};
@@ -317,7 +317,7 @@ await test('fleet check writes report.html in the working directory and preserve
 	}
 });
 
-await test('--no-html is exclusive to fleet check and conflicts with --html', async (context) => {
+test('--no-html is exclusive to fleet check and conflicts with --html', async (context) => {
 	const root = await temporary(context);
 	for (const args of [['fleet', 'check', '--html', 'digest.html'], ['fleet', 'inventory'], ['check']]) {
 		const result = await run(root, {GITHUB_TOKEN: '', PATH: root}, ...args, '--no-html');
@@ -326,7 +326,7 @@ await test('--no-html is exclusive to fleet check and conflicts with --html', as
 	}
 });
 
-await test('--open launches the saved report as one argument only on an interactive terminal', async (context) => {
+test('--open launches the saved report as one argument only on an interactive terminal', async (context) => {
 	const root = await temporary(context);
 	const env = {PATH: root, GITHUB_API_URL: await githubServer(context, 'unused'), GITHUB_TOKEN: 'test-token', CI: ''};
 	const tty = {...env, ...(await terminalEnv(root))};
@@ -350,7 +350,7 @@ await test('--open launches the saved report as one argument only on an interact
 	assert.match(await readFile(join(root, 'report.html'), 'utf8'), /Dependency maintenance digest/);
 });
 
-await test('--open requires a local report before scanning', async (context) => {
+test('--open requires a local report before scanning', async (context) => {
 	const root = await temporary(context);
 	for (const args of [['fleet', 'check', '--no-html'], ['fleet', 'check', '--json'], ['fleet', 'inventory'], ['check']]) {
 		const result = await run(root, {GITHUB_TOKEN: '', PATH: root}, ...args, '--open');
@@ -359,7 +359,7 @@ await test('--open requires a local report before scanning', async (context) => 
 	}
 });
 
-await test('report links encode the file URL and keep the readable path in plain logs', async (context) => {
+test('report links encode the file URL and keep the readable path in plain logs', async (context) => {
 	const root = await temporary(context);
 	const env = {GITHUB_API_URL: await githubServer(context, 'unused'), GITHUB_TOKEN: 'test-token', CI: ''};
 	const tty = {...env, ...(await terminalEnv(root))};
@@ -377,7 +377,7 @@ await test('report links encode the file URL and keep the readable path in plain
 	}
 });
 
-await test('interactive fleet checks show live stages, active counts, and a final summary without changing JSON', async (context) => {
+test('interactive fleet checks show live stages, active counts, and a final summary without changing JSON', async (context) => {
 	const {root, env} = await fleetFixture(context, {withConfig: false});
 	const checked = await run(root, {...env, ...(await terminalEnv(root))}, 'fleet', 'check', '--json');
 	assert.equal(checked.code, 0, checked.stderr);
@@ -390,7 +390,7 @@ await test('interactive fleet checks show live stages, active counts, and a fina
 	assert.doesNotMatch(checked.stderr, /archived-repo|test-token/);
 });
 
-await test('fleet progress stays out of CI and redirected output', async (context) => {
+test('fleet progress stays out of CI and redirected output', async (context) => {
 	const root = await temporary(context);
 	const env = {GITHUB_API_URL: await githubServer(context, 'unused'), GITHUB_TOKEN: 'test-token', CI: ''};
 	for (const source of [env, {...env, ...(await terminalEnv(root)), CI: 'true'}]) {
@@ -401,7 +401,7 @@ await test('fleet progress stays out of CI and redirected output', async (contex
 	}
 });
 
-await test('fleet check defaults to the authenticated owner and renders a digest without a config file', async (context) => {
+test('fleet check defaults to the authenticated owner and renders a digest without a config file', async (context) => {
 	const {root, env} = await fleetFixture(context, {withConfig: false});
 	const htmlPath = join(root, 'reports', 'digest.html');
 	const checked = await run(root, env, 'fleet', 'check', '--json', '--html', htmlPath);
@@ -417,7 +417,6 @@ await test('fleet check defaults to the authenticated owner and renders a digest
 			{name: 'sample-repo', status: 'updates'},
 		],
 	);
-	await writeFile('/tmp/fleet-debug.json', JSON.stringify(report.repositories, null, 2));
 	const sample = report.repositories.find(({name}) => name === 'sample-repo');
 	assert(sample);
 	assert.equal(sample.checks, 'success');
@@ -441,7 +440,7 @@ await test('fleet check defaults to the authenticated owner and renders a digest
 	assert.match(html, />Prod</);
 });
 
-await test('fleet refreshes a reused checkout from the current account even if its cached origin differs', async (context) => {
+test('fleet refreshes a reused checkout from the current account even if its cached origin differs', async (context) => {
 	const {root, env} = await fleetFixture(context);
 	const cached = join(root, 'checkouts', 'sample-repo');
 	await exec('git', ['init', '-b', 'main', cached]);
@@ -452,7 +451,7 @@ await test('fleet refreshes a reused checkout from the current account even if i
 	assert.equal(report.repositories.find(({name}) => name === 'sample-repo')?.status, 'updates');
 });
 
-await test('fleet inventory uses the GitHub CLI login when no token or config is supplied', async (context) => {
+test('fleet inventory uses the GitHub CLI login when no token or config is supplied', async (context) => {
 	const root = await temporary(context);
 	const api = await githubServer(context, 'unused');
 	await writeFile(join(root, 'gh'), '#!/bin/sh\n[ "$*" = "auth token --hostname github.com" ] || exit 1\necho test-token\n', {mode: 0o700});
@@ -476,7 +475,7 @@ globalThis.fetch = (url, options) => fetch(${JSON.stringify(api)} + new URL(url)
 	assert.doesNotMatch(listed.stdout + listed.stderr, /test-token/);
 });
 
-await test('fleet reports login instructions without exposing gh output and protects custom API endpoints', async (context) => {
+test('fleet reports login instructions without exposing gh output and protects custom API endpoints', async (context) => {
 	const root = await temporary(context);
 	await writeFile(join(root, 'gh'), '#!/bin/sh\necho sensitive-output >&2\nexit 1\n', {mode: 0o700});
 	const env = {PATH: root, GITHUB_API_URL: 'https://api.github.com', GITHUB_TOKEN: ''};
@@ -489,7 +488,7 @@ await test('fleet reports login instructions without exposing gh output and prot
 	assert.match(custom.stderr, /GITHUB_TOKEN.*custom GITHUB_API_URL/);
 });
 
-await test('fleet uses the explicit token and resolves owner from the CLI, configuration, then GitHub', async (context) => {
+test('fleet uses the explicit token and resolves owner from the CLI, configuration, then GitHub', async (context) => {
 	const root = await temporary(context);
 	const env = {PATH: root, GITHUB_API_URL: await githubServer(context, 'unused'), GITHUB_TOKEN: 'test-token'};
 	const config = join(root, 'dependency-maintainer.fleet.json');
@@ -506,7 +505,7 @@ await test('fleet uses the explicit token and resolves owner from the CLI, confi
 	assert.match(inferred.stdout, /3 repository\(ies\) for fleet-owner/);
 });
 
-await test('fleet rejects missing explicit files and invalid default configuration before authentication', async (context) => {
+test('fleet rejects missing explicit files and invalid default configuration before authentication', async (context) => {
 	const root = await temporary(context);
 	const env = {PATH: root, GITHUB_TOKEN: ''};
 	const missing = await run(root, env, 'fleet', 'check', '--config', join(root, 'missing.json'));
@@ -518,9 +517,9 @@ await test('fleet rejects missing explicit files and invalid default configurati
 	assert.match(invalid.stderr, /Invalid fleet configuration/);
 });
 
-await test('fleet check emails the HTML digest over SMTP', async (context) => {
+test('fleet check emails the HTML digest over SMTP', async (context) => {
 	const mailbox = await smtpServer();
-	context.after(() => close(mailbox.server));
+	context.onTestFinished(() => close(mailbox.server));
 	const {root, env} = await fleetFixture(context, {mail: {port: mailbox.port}});
 	const checked = await run(root, env, 'fleet', 'check', '--mail');
 	assert.equal(checked.code, 0, checked.stderr || checked.stdout);
@@ -534,7 +533,7 @@ await test('fleet check emails the HTML digest over SMTP', async (context) => {
 	assert.match(message, /Dependency maintenance digest/);
 });
 
-await test('fleet check postpones deferred dependencies without demanding attention', async (context) => {
+test('fleet check postpones deferred dependencies without demanding attention', async (context) => {
 	const {root, env} = await fleetFixture(context);
 	const htmlPath = join(root, 'reports', 'deferred.html');
 	const checked = await run(root, env, 'fleet', 'check', '--json', '--html', htmlPath, '--defer', packageName);
@@ -553,7 +552,7 @@ await test('fleet check postpones deferred dependencies without demanding attent
 	assert.match(html, /Nothing needs attention\./);
 });
 
-await test('fleet applies repository scan overrides and reports each problem once', async (context) => {
+test('fleet applies repository scan overrides and reports each problem once', async (context) => {
 	const {root, env} = await fleetFixture(context, {
 		brokenManifest: true,
 		scanOverrides: {'sample-repo': {exclude: ['test/fixtures']}},
@@ -574,7 +573,7 @@ await test('fleet applies repository scan overrides and reports each problem onc
 	assert.deepEqual(privateRepository.problems, [{project: 'test/fixtures/broken', message: 'No npm or pnpm manager evidence.'}]);
 });
 
-await test('fleet inventory reports private, archived, and fork state without cloning', async (context) => {
+test('fleet inventory reports private, archived, and fork state without cloning', async (context) => {
 	const {root, env} = await fleetFixture(context);
 	const listed = await run(root, env, 'fleet', 'inventory', '--json');
 	assert.equal(listed.code, 0, listed.stderr || listed.stdout);

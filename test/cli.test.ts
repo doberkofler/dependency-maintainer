@@ -1,13 +1,13 @@
+import {strict as assert} from 'node:assert';
 import {execFile} from 'node:child_process';
 import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {type TestContext, test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import assert from 'node:assert/strict';
 
+import {test, type TestContext} from 'vitest';
 import {z} from 'zod';
 
 const exec = promisify(execFile);
@@ -20,7 +20,7 @@ const fixtureReport = z.object({
 
 async function temporary(testContext: TestContext): Promise<string> {
 	const root = await mkdtemp(join(tmpdir(), 'dependency-maintainer-test-'));
-	testContext.after(() => rm(root, {force: true, recursive: true}));
+	testContext.onTestFinished(() => rm(root, {force: true, recursive: true}));
 	return root;
 }
 
@@ -87,7 +87,7 @@ async function fixtureRegistry(
 		server.once('listening', ready);
 		server.once('error', reject);
 	});
-	testContext.after(() => {
+	testContext.onTestFinished(() => {
 		server.closeAllConnections();
 		return new Promise<void>((closed, reject) => {
 			server.close((error) => {
@@ -111,7 +111,7 @@ async function fixtureRegistry(
 	};
 }
 
-await test('npm finds a safe in-range alternative, leaves files untouched on failure, and applies a lockfile-only update', async (context) => {
+test('npm finds a safe in-range alternative, leaves files untouched on failure, and applies a lockfile-only update', async (context) => {
 	const registry = await fixtureRegistry(context);
 	const root = await temporary(context);
 	const manifest = join(root, 'package.json');
@@ -160,7 +160,7 @@ await test('npm finds a safe in-range alternative, leaves files untouched on fai
 	assert.equal(await readFile(manifest, 'utf8'), manifestText);
 });
 
-await test('--defer postpones matching updates for a single run', async (context) => {
+test('--defer postpones matching updates for a single run', async (context) => {
 	const registry = await fixtureRegistry(context);
 	const root = await temporary(context);
 	await writeFile(join(root, '.npmrc'), `registry=${registry.url}\ncache=${join(root, '.cache')}\n`);
@@ -182,7 +182,7 @@ await test('--defer postpones matching updates for a single run', async (context
 	assert.match(invalid.stderr, /Invalid --defer value/);
 });
 
-await test('workspace links are reported without requiring review', async (context) => {
+test('workspace links are reported without requiring review', async (context) => {
 	const registry = await fixtureRegistry(context);
 	const root = await temporary(context);
 	await writeFile(join(root, '.npmrc'), `registry=${registry.url}\nstore-dir=.store\n`);
@@ -213,7 +213,7 @@ await test('workspace links are reported without requiring review', async (conte
 	assert.equal(update?.status, 'update');
 });
 
-await test('pnpm applies a selected workspace member update and verifies from the lockfile owner', async (context) => {
+test('pnpm applies a selected workspace member update and verifies from the lockfile owner', async (context) => {
 	const registry = await fixtureRegistry(context);
 	const root = await temporary(context);
 	await writeFile(join(root, '.npmrc'), `registry=${registry.url}\nstore-dir=.store\n`);
@@ -244,7 +244,7 @@ await test('pnpm applies a selected workspace member update and verifies from th
 	assert.match(await readFile(join(root, 'pnpm-lock.yaml'), 'utf8'), /specifier: 1\.1\.0/);
 });
 
-await test('pnpm hides updates that are still inside the minimum release age', async (context) => {
+test('pnpm hides updates that are still inside the minimum release age', async (context) => {
 	const registry = await fixtureRegistry(context, ['1.0.0', '1.1.0', '1.2.0']);
 	const root = await temporary(context);
 	await writeFile(join(root, '.npmrc'), `registry=${registry.url}\nstore-dir=.store\n`);
@@ -291,7 +291,7 @@ await test('pnpm hides updates that are still inside the minimum release age', a
 	assert.equal(reverted.findings[0]?.target, '1.1.0');
 });
 
-await test('pnpm without a configured release age falls back to the CLI value', async (context) => {
+test('pnpm without a configured release age falls back to the CLI value', async (context) => {
 	const registry = await fixtureRegistry(context, ['1.0.0', '1.1.0', '1.2.0']);
 	const root = await temporary(context);
 	const home = await temporary(context);
@@ -338,7 +338,7 @@ await test('pnpm without a configured release age falls back to the CLI value', 
 	assert.match(rejected.stderr, /Usage: dependency-maintainer/);
 });
 
-await test('incomplete checks write reports and refuse batch application', async (context) => {
+test('incomplete checks write reports and refuse batch application', async (context) => {
 	const root = await temporary(context);
 	await writeFile(join(root, 'package.json'), '{"packageManager":"npm@12","dependencies":{"example":"1.0.0"}}');
 	const checked = await run(root, 'check', '--json', '--html', join(root, 'reports', 'dependencies.html'));

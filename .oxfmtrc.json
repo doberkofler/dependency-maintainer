@@ -3,5 +3,5 @@
 	"useTabs": true,
 	"singleQuote": true,
 	"bracketSpacing": false,
-	"ignorePatterns": ["dist/", "pnpm-lock.yaml"]
+	"ignorePatterns": ["dist/", "coverage/", "pnpm-lock.yaml"]
 }

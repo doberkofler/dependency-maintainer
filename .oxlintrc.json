@@ -34,8 +34,18 @@
 		"typescript/require-await": "error",
 		"typescript/return-await": ["error", "error-handling-correctness-only"]
 	},
-	"ignorePatterns": ["dist/"],
+	"ignorePatterns": ["dist/", "coverage/"],
 	"overrides": [
+		{
+			"files": ["test/**/*.ts", "vitest.config.ts"],
+			"plugins": ["vitest"],
+			"rules": {
+				"vitest/no-focused-tests": "error",
+				"vitest/no-disabled-tests": "error",
+				"vitest/valid-expect": "error",
+				"vitest/valid-describe-callback": "error"
+			}
+		},
 		{
 			"files": ["src/environment.ts", "test/**/*.ts"],
 			"rules": {
