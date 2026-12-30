@@ -197,7 +197,6 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .wc-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: .7rem; font-weight: 600; }
 .wc-managed { color: var(--accent); background: var(--accent-soft); }
 .wc-discovered { color: var(--good); background: var(--good-soft); }
-.wc-pending { color: var(--warn); background: var(--warn-soft); }
 .wc-missing { color: var(--bad); background: var(--bad-soft); }
 .row-detail-cell { text-align: right !important; }
 .row-detail-cell button { padding: 5px 9px; font-size: .75rem; }
@@ -932,7 +931,9 @@ const clientScript = `<script>
 			return {label: 'None', kind: 'muted', title: 'No working copy available'};
 		}
 		if (repo.localKind === 'managed') {
-			return {label: repo.localReady ? 'Managed' : 'Pending', kind: repo.localReady ? 'managed' : 'pending', title: repo.localPath};
+			return repo.localReady
+				? {label: 'Managed', kind: 'managed', title: repo.localPath}
+				: {label: 'On demand', kind: 'muted', title: 'A local working copy will be created automatically on first update. ' + repo.localPath};
 		}
 		if (repo.localKind === 'discovered') {
 			return {label: 'Discovered', kind: 'discovered', title: repo.localPath};

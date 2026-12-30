@@ -1155,6 +1155,14 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	assert.match(rowHtml, />Details<\/button>/);
 	assert.match(rowHtml, /wc-discovered/);
 	assert.match(rowHtml, /Needs attention/);
+	const onDemandRowHtml = dashboardTest.renderRepositoryRow({
+		...dashboardRepo,
+		localKind: 'managed',
+		localReady: false,
+	});
+	assert.match(onDemandRowHtml, /class="wc-badge wc-muted"[^>]*>On demand</);
+	assert.match(onDemandRowHtml, /A local working copy will be created automatically on first update\./);
+	assert.doesNotMatch(onDemandRowHtml, />Pending</);
 	const hiddenLinkedHtml = dashboardTest.renderRepository(dashboardRepo);
 	assert.doesNotMatch(hiddenLinkedHtml, /<details open>/);
 	assert.doesNotMatch(hiddenLinkedHtml, /internal-package/);
