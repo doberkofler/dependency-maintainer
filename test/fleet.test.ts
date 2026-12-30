@@ -40,7 +40,7 @@ async function temporary(context: TestContext): Promise<string> {
 async function run(root: string, env: Record<string, string>, ...args: string[]): Promise<{stdout: string; stderr: string; code: number}> {
 	try {
 		return {
-			...(await exec(process.execPath, [cli, '--root', root, ...args], {timeout: 60_000, env: {...process.env, ...env}})),
+			...(await exec(process.execPath, [cli, ...args], {cwd: root, timeout: 60_000, env: {...process.env, ...env}})),
 			code: 0,
 		};
 	} catch (error) {
@@ -288,11 +288,44 @@ async function fleetFixture(context: TestContext, options: FleetOptions = {}): P
 	};
 }
 
+await test('fleet check writes report.html in the working directory and preserves it when output is suppressed', async (context) => {
+	const cwd = await temporary(context);
+	const root = await temporary(context);
+	const env = {GITHUB_API_URL: await githubServer(context, 'unused'), GITHUB_TOKEN: 'test-token'};
+	const path = join(cwd, 'report.html');
+	await writeFile(join(root, 'dependency-maintainer.fleet.json'), '{"owner":"other-org"}');
+	await writeFile(path, 'old report');
+	const checked = await run(cwd, env, 'fleet', 'check', '--root', root);
+	assert.equal(checked.code, 0, checked.stderr);
+	assert.match(checked.stderr, /HTML report: .*report\.html/);
+	assert.match(await readFile(path, 'utf8'), /Dependency maintenance digest/);
+	await assert.rejects(readFile(join(root, 'report.html')), {code: 'ENOENT'});
+
+	await writeFile(path, 'keep this report');
+	for (const option of ['--no-html', '--json']) {
+		const result = await run(cwd, env, 'fleet', 'check', '--root', root, option);
+		assert.equal(result.code, 0, result.stderr);
+		assert.match(result.stdout, /other-org/);
+		assert.doesNotMatch(result.stderr, /HTML report:/);
+		assert.equal(await readFile(path, 'utf8'), 'keep this report');
+	}
+});
+
+await test('--no-html is exclusive to fleet check and conflicts with --html', async (context) => {
+	const root = await temporary(context);
+	for (const args of [['fleet', 'check', '--html', 'digest.html'], ['fleet', 'inventory'], ['check']]) {
+		const result = await run(root, {GITHUB_TOKEN: '', PATH: root}, ...args, '--no-html');
+		assert.equal(result.code, 1);
+		assert.match(result.stderr, /Use --no-html only with fleet check and without --html/);
+	}
+});
+
 await test('fleet check defaults to the authenticated owner and renders a digest without a config file', async (context) => {
 	const {root, env} = await fleetFixture(context, {withConfig: false});
 	const htmlPath = join(root, 'reports', 'digest.html');
 	const checked = await run(root, env, 'fleet', 'check', '--json', '--html', htmlPath);
 	assert.equal(checked.code, 0, checked.stderr || checked.stdout);
+	await assert.rejects(readFile(join(root, 'report.html')), {code: 'ENOENT'});
 	const report = fleetReport.parse(JSON.parse(checked.stdout));
 	assert.equal(report.owner, 'fleet-owner');
 	assert.deepEqual(
@@ -408,8 +441,9 @@ await test('fleet check emails the HTML digest over SMTP', async (context) => {
 	const mailbox = await smtpServer();
 	context.after(() => close(mailbox.server));
 	const {root, env} = await fleetFixture(context, {mail: {port: mailbox.port}});
-	const checked = await run(root, env, 'fleet', 'check', '--json', '--mail');
+	const checked = await run(root, env, 'fleet', 'check', '--mail');
 	assert.equal(checked.code, 0, checked.stderr || checked.stdout);
+	await assert.rejects(readFile(join(root, 'report.html')), {code: 'ENOENT'});
 	assert.equal(mailbox.messages.length, 1);
 	const message = mailbox.messages[0] ?? '';
 	assert.match(message, /To: dev@example.com/);

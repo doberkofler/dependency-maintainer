@@ -44,10 +44,12 @@ If you're signed in to GitHub CLI (`gh auth login`), run these commands from the
 
 ```sh
 node dist/cli.js fleet inventory
-node dist/cli.js fleet check --html reports/digest.html
+node dist/cli.js fleet check
 ```
 
-Open `reports/digest.html` in a browser. Keep the report private if it contains private repository details. The first run creates a dedicated cache in `.dependency-maintainer/checkouts` under the scan root.
+Open `report.html` in a browser. Each `fleet check` replaces this file in the current working directory, even when `--root` points elsewhere. Keep the report private if it contains private repository details. The first run creates a dedicated cache in `.dependency-maintainer/checkouts` under the scan root.
+
+Use `--no-html` for terminal output only. `--json` and `--mail` also skip the default file. Add `--html <path>` to either option to save a local copy. For example, `fleet check --json --html reports/digest.html` writes JSON to stdout and saves the HTML report at the specified path.
 
 - `fleet inventory` lists repositories owned by the signed-in account, including private repositories the token can read. GitHub is the source of truth, so a repository that was never cloned locally is still reported.
 - Both commands accept `--owner <login>` to select another user or organization. This overrides `owner` in the fleet configuration. For another user's personal account, GitHub lists public repositories only.

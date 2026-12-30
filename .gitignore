@@ -5,3 +5,4 @@ coverage/
 .DS_Store
 .dependency-maintainer.lock/
 .dependency-maintainer/
+/report.html

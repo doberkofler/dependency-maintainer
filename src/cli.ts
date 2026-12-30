@@ -32,6 +32,7 @@ const HELP = `Usage: dependency-maintainer <command> [options]
   --project <path>             Limit check, explain, or update to a project relative to the root
   --json                       Write machine-readable output to stdout
   --html <path>                Write an HTML report (check or fleet check)
+  --no-html                    Skip the default ./report.html (fleet check only)
   --mail                       Email the fleet digest (fleet check only)
   --default-minimum-release-age <minutes>
                                Fallback when pnpm reports no minimum release age
@@ -39,6 +40,7 @@ const HELP = `Usage: dependency-maintainer <command> [options]
   -h, --help                   Show this help
   -v, --version                Show the version
 
+Fleet check writes ./report.html by default unless --json, --mail, or --no-html is set.
 Fleet authentication: GITHUB_TOKEN, then GitHub CLI (gh auth login) for github.com.
 Exit codes: 0 complete, 1 command or verification failure, 2 incomplete scan.`;
 
@@ -188,9 +190,10 @@ async function fleetCommand(
 		signal,
 		...defaultReleaseAge(values),
 	});
+	const htmlPath = values.html ?? (values.json || values.mail || values['no-html'] ? undefined : 'report.html');
 	const html = renderFleetReport(report);
-	if (values.html !== undefined) {
-		console.error(plain(`HTML report: ${await writeHtml(values.html, html)}`));
+	if (htmlPath !== undefined) {
+		console.error(plain(`HTML report: ${await writeHtml(htmlPath, html)}`));
 	}
 	print(report, values.json ?? false, () => fleetText(report));
 	if (values.mail ?? false) {
@@ -212,6 +215,9 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 	if (values.help || command === undefined) {
 		console.log(HELP);
 		return 0;
+	}
+	if (values['no-html'] && (command !== 'fleet' || id !== 'check' || values.html !== undefined)) {
+		throw new Error('Use --no-html only with fleet check and without --html.');
 	}
 	const fleetInvalid =
 		extra.length > 0 ||
