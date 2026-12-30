@@ -359,6 +359,24 @@ await test('--open requires a local report before scanning', async (context) => 
 	}
 });
 
+await test('report links encode the file URL and keep the readable path in plain logs', async (context) => {
+	const root = await temporary(context);
+	const env = {GITHUB_API_URL: await githubServer(context, 'unused'), GITHUB_TOKEN: 'test-token', CI: ''};
+	const tty = {...env, ...(await terminalEnv(root))};
+	const path = join(root, 'a report #1%.html');
+	const args = ['fleet', 'check', '--owner', 'other-org', '--json', '--html', path];
+	const linked = await run(root, tty, ...args);
+	assert.equal(linked.code, 0, linked.stderr);
+	assert.equal(fleetReport.parse(JSON.parse(linked.stdout)).owner, 'other-org');
+	assert.ok(linked.stderr.includes(`HTML report: \x1b]8;;${pathToFileURL(path).href}\x1b\\${path}\x1b]8;;\x1b\\`));
+	for (const source of [env, {...tty, CI: 'true'}, {...tty, TERM: 'dumb'}]) {
+		const result = await run(root, source, ...args);
+		assert.equal(result.code, 0, result.stderr);
+		assert.ok(result.stderr.includes(`HTML report: ${path}`));
+		assert.ok(!result.stderr.includes('\x1b'));
+	}
+});
+
 await test('fleet check defaults to the authenticated owner and renders a digest without a config file', async (context) => {
 	const {root, env} = await fleetFixture(context, {withConfig: false});
 	const htmlPath = join(root, 'reports', 'digest.html');

@@ -1,11 +1,21 @@
 import {spawn} from 'node:child_process';
+import {pathToFileURL} from 'node:url';
 
-import {isInteractive} from './environment.js';
+import {isInteractive, supportsTerminalControls} from './environment.js';
 import {plain} from './output.js';
+
+function reportLink(path: string): string {
+	// Only the surrounding OSC 8 sequences may contain terminal controls.
+	const label = plain(path).replace(/\p{Cc}/gu, '�');
+	if (!supportsTerminalControls()) {
+		return label;
+	}
+	return `\x1b]8;;${pathToFileURL(path).href}\x1b\\${label}\x1b]8;;\x1b\\`;
+}
 
 /** Announce a successfully written report. A desktop launcher failure never changes the scan result. */
 export async function announceReport(path: string, open: boolean, signal: AbortSignal): Promise<void> {
-	console.error(plain(`HTML report: ${path}`));
+	console.error(`HTML report: ${reportLink(path)}`);
 	if (!open || !isInteractive()) {
 		return;
 	}
