@@ -1514,8 +1514,9 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.doesNotMatch(multiProjectHtml, /class="project-select"/);
 	assert.doesNotMatch(multiProjectHtml, /Update project/);
 	assert.match(multiProjectHtml, /Update repository/);
-	const projectsHtml = dashboardTest.projectRows({
+	const projectsHtml = dashboardTest.setProjectsExpanded({
 		...dashboardRepo,
+		name: 'projects-sample',
 		report: {
 			...dashboardRepo.report,
 			projects: [
@@ -1543,13 +1544,14 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 				problem({project: 'packages/legacy', code: 'unsupported-manager', message: 'No npm or pnpm manager evidence.'}),
 			],
 		},
-	});
-	assert.match(projectsHtml, /class="project-row" data-repository="sample" data-project="packages\/app"/);
-	assert.match(projectsHtml, /class="project-row" data-repository="sample" data-project="packages\/legacy"/);
+	}, true);
+	assert.match(projectsHtml, /class="project-row" data-repository="projects-sample" data-project="packages\/app"/);
+	assert.match(projectsHtml, /class="project-row" data-repository="projects-sample" data-project="packages\/legacy"/);
 	assert.match(projectsHtml, /data-project="packages\/legacy".*No npm\/pnpm project/);
 	assert.match(projectsHtml, /data-project="packages\/legacy".*No npm or pnpm manager evidence\./);
 	const multiProject = {
 		...dashboardRepo,
+		name: 'actionable-sample',
 		report: {
 			...dashboardRepo.report,
 			projects: [
@@ -1567,18 +1569,23 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 		},
 	};
 	const actionableRowHtml = dashboardTest.renderRepositoryRow(multiProject);
-	assert.match(actionableRowHtml, /class="project-toggle"[^>]*aria-expanded="true"/);
-	assert.match(actionableRowHtml, /data-action="toggle-projects" data-repository="sample"/);
+	assert.match(actionableRowHtml, /class="project-toggle"[^>]*aria-expanded="false"/);
+	assert.match(actionableRowHtml, /data-action="toggle-projects" data-repository="actionable-sample"/);
+	assert.equal(dashboardTest.projectRows(multiProject), '');
+	const expandedActionableProjects = dashboardTest.setProjectsExpanded(multiProject, true);
+	assert.match(expandedActionableProjects, /data-project="packages\/app"/);
+	assert.match(dashboardTest.renderRepositoryRow(multiProject), /class="project-toggle"[^>]*aria-expanded="true"/);
 	const cleanMultiProject = {
 		...multiProject,
+		name: 'clean-sample',
 		report: {...multiProject.report, status: 'clean', findings: [], problems: []},
 	};
 	const cleanRowHtml = dashboardTest.renderRepositoryRow(cleanMultiProject);
 	assert.match(cleanRowHtml, /class="project-toggle"[^>]*aria-expanded="false"/);
-	assert.match(cleanRowHtml, /Show projects in sample/);
+	assert.match(cleanRowHtml, /Show projects in clean-sample/);
 	assert.equal(dashboardTest.projectRows(cleanMultiProject), '');
 	const expandedCleanProjects = dashboardTest.setProjectsExpanded(cleanMultiProject, true);
-	assert.match(expandedCleanProjects, /class="project-row" data-repository="sample" data-project="packages\/app"/);
+	assert.match(expandedCleanProjects, /class="project-row" data-repository="clean-sample" data-project="packages\/app"/);
 	assert.match(dashboardTest.renderRepositoryRow(cleanMultiProject), /class="project-toggle"[^>]*aria-expanded="true"/);
 	const unsupportedDetailHtml = dashboardTest.renderRepository({
 		...dashboardRepo,

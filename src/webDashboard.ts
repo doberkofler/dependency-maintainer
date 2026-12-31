@@ -484,11 +484,7 @@ const clientScript = `<script>
 		if (projectExpansion.has(repo.name)) {
 			return projectExpansion.get(repo.name);
 		}
-		if ((searchInput.value || '').trim()) {
-			return true;
-		}
-		const status = repo.report ? repo.report.status : 'pending';
-		return status === 'updates' || status === 'review' || status === 'blocked' || status === 'error';
+		return Boolean((searchInput.value || '').trim());
 	}
 
 	function problemSeverity(problem) {
