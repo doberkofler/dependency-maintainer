@@ -198,6 +198,10 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .project-row .repo-open { font-size: .78rem; font-weight: 500; color: var(--ink-2); }
 .project-row .num-cell { font-weight: 500; }
 .repo-cell { min-width: 210px; font-weight: 400; white-space: normal !important; }
+.project-toggle { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin: 0 4px 0 0; padding: 0; border: 0; border-radius: 4px; background: none; box-shadow: none; color: var(--muted); font-size: .7rem; vertical-align: middle; }
+.project-toggle:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
+.project-toggle .chevron { display: inline-block; line-height: 1; transition: transform .12s; }
+.project-toggle[aria-expanded="true"] .chevron { transform: rotate(90deg); }
 .repo-open { padding: 0; border: 0; background: none; box-shadow: none; color: var(--ink); font-size: .86rem; font-weight: 650; text-align: left; white-space: normal; cursor: pointer; }
 .repo-open:hover:not(:disabled) { background: none; color: var(--accent); text-decoration: underline; }
 .repo-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: middle; }
@@ -412,6 +416,7 @@ const clientScript = `<script>
 	const copyCommands = document.querySelector('#copy-cli-commands');
 	let state = null;
 	let selected = new Map();
+	const projectExpansion = new Map();
 	let showLinked = false;
 	let showInactive = readShowInactivePreference();
 	showInactiveInput.checked = showInactive;
@@ -462,6 +467,25 @@ const clientScript = `<script>
 
 	function updateHiddenRepositoryCount() {
 		hiddenRepositoryCount.textContent = '(' + inactiveRepositoryCount() + ')';
+	}
+
+	function repositoryHasProjectRows(repo) {
+		const projects = repo && repo.report ? repo.report.projects : [];
+		return projects.length > 0 && !(projects.length === 1 && projects[0].path === '.');
+	}
+
+	function projectsExpanded(repo) {
+		if (!repositoryHasProjectRows(repo)) {
+			return false;
+		}
+		if (projectExpansion.has(repo.name)) {
+			return projectExpansion.get(repo.name);
+		}
+		if ((searchInput.value || '').trim()) {
+			return true;
+		}
+		const status = repo.report ? repo.report.status : 'pending';
+		return status === 'updates' || status === 'review' || status === 'blocked' || status === 'error';
 	}
 
 	function problemSeverity(problem) {
@@ -1229,9 +1253,13 @@ const clientScript = `<script>
 				? '<label class="select-box"><input type="checkbox" class="repo-select" aria-label="Select updates in ' + esc(repo.name) + '" data-repository="' + esc(repo.name) + '"><span class="visually-hidden">Select</span></label>'
 				: '<span class="muted">—</span>';
 		const workingCopy = workingCopyCell(repo);
+		const expanded = projectsExpanded(repo);
+		const projectToggle = repositoryHasProjectRows(repo)
+			? '<button type="button" class="project-toggle" data-action="toggle-projects" data-repository="' + esc(repo.name) + '" aria-expanded="' + (expanded ? 'true' : 'false') + '" aria-label="' + (expanded ? 'Hide projects in ' : 'Show projects in ') + esc(repo.name) + '" title="' + (expanded ? 'Hide projects' : 'Show projects') + '"><span class="chevron" aria-hidden="true">▸</span></button>'
+			: '';
 		return '<tr class="repository-row" data-repository="' + esc(repo.name) + '">'
 			+ '<td class="select-cell">' + selector + '</td>'
-			+ '<th scope="row" class="repo-cell"><button type="button" class="repo-open" data-action="details" data-repository="' + esc(repo.name) + '">' + esc(repo.name) + '</button>' + tagHtml + '</th>'
+			+ '<th scope="row" class="repo-cell">' + projectToggle + '<button type="button" class="repo-open" data-action="details" data-repository="' + esc(repo.name) + '">' + esc(repo.name) + '</button>' + tagHtml + '</th>'
 			+ '<td><div class="repo-status-cell">' + repositoryStatusHtml(report, status, activity, repo.busy) + gitStatusHtml(repo) + '</div></td>'
 			+ '<td class="num-cell">' + numberCell(updates) + '</td>'
 			+ '<td class="num-cell">' + numberCell(review) + '</td>'
@@ -1268,11 +1296,10 @@ const clientScript = `<script>
 	}
 
 	function projectRows(repo) {
-		const projects = repo.report ? repo.report.projects : [];
-		if (projects.length <= 1 && projects.every((project) => project.path === '.')) {
+		if (!repositoryHasProjectRows(repo) || !projectsExpanded(repo)) {
 			return '';
 		}
-		return projects.map((project) => renderProjectRow(repo, project)).join('');
+		return repo.report.projects.map((project) => renderProjectRow(repo, project)).join('');
 	}
 
 	function renderRepository(repo) {
@@ -2135,6 +2162,18 @@ const clientScript = `<script>
 		}
 		if (action === 'details' && repoName) {
 			openRepositoryDetails(repoName, target);
+		} else if (action === 'toggle-projects' && repoName) {
+			const repo = repoByName(repoName);
+			if (repo) {
+				projectExpansion.set(repoName, !projectsExpanded(repo));
+				renderRepositories();
+				for (const toggle of repositoriesEl.querySelectorAll('.project-toggle')) {
+					if (toggle.dataset.repository === repoName && typeof toggle.focus === 'function') {
+						toggle.focus();
+						break;
+					}
+				}
+			}
 		} else if (action === 'refresh' && repoName) {
 			void refreshRepository(repoName);
 		} else if (action === 'update-repo' && repoName) {

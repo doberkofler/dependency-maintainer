@@ -1220,6 +1220,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 			'renderRepositoryRow: function(repo, jobs) { state = {repositories: [repo], jobs: jobs || []}; return renderRepositoryRow(repo); }, ' +
 			'renderRepositoryDetails: function(repo, jobs) { state = {repositories: [repo], jobs: jobs || []}; renderRepositoryDetails(repo); return drawerBody.innerHTML; }, ' +
 			'projectRows: function(repo) { state = {repositories: [repo], jobs: []}; return projectRows(repo); }, ' +
+			'setProjectsExpanded: function(repo, value) { projectExpansion.set(repo.name, value); state = {repositories: [repo], jobs: []}; return projectRows(repo); }, ' +
 			'updateSelections: function(repo) { state = {repositories: [repo], jobs: []}; return updateSelections(repo).length; }, ' +
 			'openRepository: function(repo) { state = {repositories: [repo], jobs: []}; openRepositoryDetails(repo.name); }, ' +
 			'selectRepository: function(repo, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "repo-select"; }}; input.dataset = {repository: repo.name}; handleRepositoryChange({target: input}); }, ' +
@@ -1281,6 +1282,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 				renderRepositoryRow: (repo: unknown, jobs?: readonly unknown[]) => string;
 				renderRepositoryDetails: (repo: unknown, jobs?: readonly unknown[]) => string;
 				projectRows: (repo: unknown) => string;
+				setProjectsExpanded: (repo: unknown, value: boolean) => string;
 				updateSelections: (repo: unknown) => number;
 				openRepository: (repo: unknown) => void;
 				selectRepository: (repo: unknown, checked: boolean) => void;
@@ -1541,6 +1543,38 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(projectsHtml, /class="project-row" data-repository="sample" data-project="packages\/legacy"/);
 	assert.match(projectsHtml, /data-project="packages\/legacy".*No npm\/pnpm project/);
 	assert.match(projectsHtml, /data-project="packages\/legacy".*No npm or pnpm manager evidence\./);
+	const multiProject = {
+		...dashboardRepo,
+		report: {
+			...dashboardRepo.report,
+			projects: [
+				...dashboardRepo.report.projects,
+				{
+					path: 'packages/app',
+					manager: 'pnpm',
+					workspace: '.',
+					lockfile: 'pnpm-lock.yaml',
+					verify: ['pnpm', 'run', 'verify'],
+					verifySource: 'verify',
+					status: 'supported',
+				},
+			],
+		},
+	};
+	const actionableRowHtml = dashboardTest.renderRepositoryRow(multiProject);
+	assert.match(actionableRowHtml, /class="project-toggle"[^>]*aria-expanded="true"/);
+	assert.match(actionableRowHtml, /data-action="toggle-projects" data-repository="sample"/);
+	const cleanMultiProject = {
+		...multiProject,
+		report: {...multiProject.report, status: 'clean', findings: [], problems: []},
+	};
+	const cleanRowHtml = dashboardTest.renderRepositoryRow(cleanMultiProject);
+	assert.match(cleanRowHtml, /class="project-toggle"[^>]*aria-expanded="false"/);
+	assert.match(cleanRowHtml, /Show projects in sample/);
+	assert.equal(dashboardTest.projectRows(cleanMultiProject), '');
+	const expandedCleanProjects = dashboardTest.setProjectsExpanded(cleanMultiProject, true);
+	assert.match(expandedCleanProjects, /class="project-row" data-repository="sample" data-project="packages\/app"/);
+	assert.match(dashboardTest.renderRepositoryRow(cleanMultiProject), /class="project-toggle"[^>]*aria-expanded="true"/);
 	const unsupportedDetailHtml = dashboardTest.renderRepository({
 		...dashboardRepo,
 		report: {
