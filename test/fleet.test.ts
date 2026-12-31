@@ -23,6 +23,8 @@ const fleetReport = z.object({
 		z.object({
 			name: z.string(),
 			status: z.string(),
+			localPath: z.string().nullable().optional(),
+			localKind: z.string().optional(),
 			checks: z.string(),
 			latestRelease: z.object({tag: z.string(), url: z.string()}).nullable(),
 			totals: z.object({outdated: z.number(), eligible: z.number()}),
@@ -253,11 +255,17 @@ type FleetOptions = {
 	readonly brokenManifest?: boolean;
 	readonly scanOverrides?: Readonly<Record<string, {readonly exclude: readonly string[]}>>;
 	readonly localPaths?: Readonly<Record<string, string>>;
+	readonly discoveryRoots?: readonly string[];
 	readonly verify?: readonly string[];
 };
 
-async function fleetFixture(context: TestContext, options: FleetOptions = {}): Promise<{root: string; env: Record<string, string>}> {
+async function fleetFixture(
+	context: TestContext,
+	options: FleetOptions = {},
+): Promise<{root: string; env: Record<string, string>; source: string}> {
 	const root = await temporary(context);
+	const home = join(root, 'home');
+	await mkdir(home);
 	const registry = await registryServer(context);
 	const source = await sourceCheckout(context, registry.url, options.brokenManifest ?? false);
 	registry.publish();
@@ -266,6 +274,7 @@ async function fleetFixture(context: TestContext, options: FleetOptions = {}): P
 		owner: 'fleet-owner',
 		concurrency: 1,
 		checkout: join(root, 'checkouts'),
+		discoveryRoots: options.discoveryRoots ?? [],
 		...(options.localPaths === undefined ? {} : {localPaths: options.localPaths}),
 		scan: options.verify === undefined ? {} : {verify: options.verify},
 		...(options.scanOverrides === undefined ? {} : {repositories: {scanOverrides: options.scanOverrides}}),
@@ -284,7 +293,9 @@ async function fleetFixture(context: TestContext, options: FleetOptions = {}): P
 	}
 	return {
 		root,
+		source,
 		env: {
+			HOME: home,
 			GITHUB_TOKEN: 'test-token',
 			GITHUB_API_URL: api,
 			...(options.mail === undefined ? {} : {SMTP_HOST: '127.0.0.1', SMTP_PORT: String(options.mail.port), SMTP_SECURE: 'false'}),
@@ -489,6 +500,20 @@ test('fleet report maps local working copies and verification for dashboard comm
 	assert.ok(html.includes(join(root, 'local/sample-repo')));
 	assert.match(html, /&quot;cliEligible&quot;:true/);
 	assert.match(html, /- &#39;npm&#39; &#39;run&#39; &#39;verify&#39;/);
+});
+
+test('fleet check discovers nested local checkouts under the home discovery root', async (context) => {
+	const {root, env, source} = await fleetFixture(context, {discoveryRoots: ['~']});
+	const nested = join(root, 'home', 'private', 'renamed-checkout');
+	await mkdir(nested, {recursive: true});
+	await exec('git', ['init', '-b', 'main', nested]);
+	await exec('git', ['remote', 'add', 'origin', `file://${source}`], {cwd: nested});
+	const checked = await run(root, env, 'fleet', 'check', '--json');
+	assert.equal(checked.code, 0, checked.stderr || checked.stdout);
+	const report = fleetReport.parse(JSON.parse(checked.stdout));
+	const sample = report.repositories.find(({name}) => name === 'sample-repo');
+	assert.equal(sample?.localKind, 'discovered');
+	assert.equal(sample?.localPath, nested);
 });
 
 test('fleet refreshes a reused checkout from the current account even if its cached origin differs', async (context) => {

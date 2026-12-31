@@ -7,7 +7,14 @@ import {listRepositories, type Repository} from './github.js';
 import {repositoryChanges, type RepositoryChanges} from './repositoryChanges.js';
 import {repositoryRefreshState, type RepositoryRefreshProbe, type RepositoryRefreshProbeOptions} from './repositoryRefresh.js';
 import {updateRepository, type RepositoryUpdateResult} from './repositoryUpdate.js';
-import {ensureWorkingCopy, resolveWorkingCopy, type WorkingCopy, type WorkingCopyKind} from './workingCopy.js';
+import {
+	discoverWorkingCopies,
+	ensureWorkingCopy,
+	resolveWorkingCopy,
+	type WorkingCopy,
+	type WorkingCopyDiscovery,
+	type WorkingCopyKind,
+} from './workingCopy.js';
 
 export type DashboardJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 export type DashboardJobKind = 'refresh' | 'update';
@@ -203,6 +210,7 @@ export class DashboardService {
 	private readonly idleWaiters: (() => void)[] = [];
 	private readonly lifetime = new AbortController();
 	private persistedConfig: FleetConfig;
+	private workingCopyDiscovery: WorkingCopyDiscovery | undefined;
 	private configOperations: Promise<void> = Promise.resolve();
 	private stopping = false;
 	private stopPromise: Promise<void> | undefined;
@@ -236,6 +244,7 @@ export class DashboardService {
 		if (options.signal !== undefined) {
 			service.forwardAbort(options.signal);
 		}
+		service.workingCopyDiscovery = await discoverWorkingCopies(options.root, options.config, service.lifetime.signal);
 		await service.prepareRepositories();
 		const active: string[] = [];
 		for (const [name, state] of service.repositories) {
@@ -264,10 +273,21 @@ export class DashboardService {
 		}
 	}
 
+	private workingCopyIndex(): WorkingCopyDiscovery {
+		if (this.workingCopyDiscovery === undefined) {
+			throw new Error('Working copy discovery has not been initialized.');
+		}
+		return this.workingCopyDiscovery;
+	}
+
+	private async resolveRepositoryWorkingCopy(repository: Repository, signal: AbortSignal): Promise<WorkingCopy> {
+		return resolveWorkingCopy(this.root, this.persistedConfig, repository, signal, this.workingCopyIndex());
+	}
+
 	private async prepareRepositories(): Promise<void> {
 		await Promise.all(
 			[...this.repositories.values()].map(async (state) => {
-				state.workingCopy = await resolveWorkingCopy(this.root, this.persistedConfig, state.repository, this.lifetime.signal);
+				state.workingCopy = await this.resolveRepositoryWorkingCopy(state.repository, this.lifetime.signal);
 			}),
 		);
 	}
@@ -525,7 +545,7 @@ export class DashboardService {
 
 	private async scanOne(name: string, signal: AbortSignal): Promise<FleetRepository> {
 		const state = this.requireRepository(name);
-		state.workingCopy = await resolveWorkingCopy(this.root, this.persistedConfig, state.repository, signal);
+		state.workingCopy = await this.resolveRepositoryWorkingCopy(state.repository, signal);
 		const report = await this.dependencies.scanRepository(state.repository, {
 			root: this.root,
 			config: this.effectiveConfig(),
@@ -534,18 +554,19 @@ export class DashboardService {
 			signal,
 			useLocalPaths: true,
 			requireVerification: state.workingCopy.kind !== null,
+			discovery: this.workingCopyIndex(),
 			...(this.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: this.defaultMinimumReleaseAge}),
 		});
 		state.report = report;
 		state.scannedAt = new Date().toISOString();
-		state.workingCopy = await resolveWorkingCopy(this.root, this.persistedConfig, state.repository, signal);
+		state.workingCopy = await this.resolveRepositoryWorkingCopy(state.repository, signal);
 		state.refreshFingerprint = (await this.refreshProbe(name, false, signal)).fingerprint;
 		return report;
 	}
 
 	private async refreshProbe(name: string, checkRemote: boolean, signal: AbortSignal): Promise<RepositoryRefreshProbe> {
 		const state = this.requireRepository(name);
-		const workingCopy = await resolveWorkingCopy(this.root, this.persistedConfig, state.repository, signal);
+		const workingCopy = await this.resolveRepositoryWorkingCopy(state.repository, signal);
 		state.workingCopy = workingCopy;
 		return this.dependencies.refreshState({
 			root: this.root,
@@ -776,6 +797,7 @@ export class DashboardService {
 					repository: state.repository,
 					token: this.token,
 					signal,
+					discovery: this.workingCopyIndex(),
 				});
 				state.workingCopy = workingCopy;
 				const updated: RepositoryUpdateResult = await this.dependencies.updateRepository({

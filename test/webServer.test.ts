@@ -174,6 +174,7 @@ async function fixture(
 		join(root, 'dependency-maintainer.fleet.json'),
 		JSON.stringify({
 			concurrency: options.concurrency ?? 1,
+			discoveryRoots: [],
 			localPaths: {alpha: 'alpha', beta: 'beta', missing: 'missing', problem: 'problem'},
 			repositories: {exclude: ['skip']},
 			scan: {verify: ['npm', 'test']},
@@ -662,7 +663,7 @@ test('changed refresh skips repositories whose scan inputs and remote branch are
 
 test('fleet refresh releases completed repositories and reports currently active repositories', async (context) => {
 	const root = await temporary(context);
-	await writeFile(join(root, 'dependency-maintainer.fleet.json'), JSON.stringify({concurrency: 2}));
+	await writeFile(join(root, 'dependency-maintainer.fleet.json'), JSON.stringify({concurrency: 2, discoveryRoots: []}));
 	const config = await readFleetConfig(root, undefined);
 	const gate = deferred<FleetRepository>();
 	const betaStarted = deferred<void>();
@@ -1002,6 +1003,7 @@ test('server shutdown cancels operations, aborts through its signal, and handles
 
 	const controller = new AbortController();
 	const root = await temporary(context);
+	await writeFile(join(root, 'dependency-maintainer.fleet.json'), JSON.stringify({discoveryRoots: []}));
 	const config = await readFleetConfig(root, undefined);
 	const gate = deferred<FleetRepository>();
 	let scanStarted!: () => void;

@@ -8,7 +8,13 @@ import {type FleetConfig, checkoutDirectory, scanConfigFor, selectedByFleetConfi
 import {listRepositories, repositoryMetadata, type Repository, type RepositoryMetadata} from './github.js';
 import {discover, type Manager, type Problem} from './project.js';
 import {scan, type Finding} from './scan.js';
-import {resolveWorkingCopy, type WorkingCopy, type WorkingCopyKind} from './workingCopy.js';
+import {
+	discoverWorkingCopies,
+	resolveWorkingCopy,
+	type WorkingCopy,
+	type WorkingCopyDiscovery,
+	type WorkingCopyKind,
+} from './workingCopy.js';
 
 export type FleetStatus = 'updates' | 'review' | 'blocked' | 'deferred' | 'clean' | 'unsupported' | 'skipped' | 'error';
 
@@ -80,6 +86,8 @@ export type FleetRun = {
 	readonly useLocalPaths?: boolean;
 	/** Require configured verification for update findings, as local update commands do. */
 	readonly requireVerification?: boolean;
+	/** Pre-indexed local working copies shared across repositories in one run. */
+	readonly discovery?: WorkingCopyDiscovery;
 	readonly onProgress?: (event: FleetEvent) => void;
 };
 
@@ -174,7 +182,8 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 	const scanConfig = scanConfigFor(options.config, repository.name);
 	let workingCopy: WorkingCopy | null = null;
 	try {
-		workingCopy = await resolveWorkingCopy(options.root, options.config, repository, options.signal);
+		const discovery = options.discovery ?? (await discoverWorkingCopies(options.root, options.config, options.signal));
+		workingCopy = await resolveWorkingCopy(options.root, options.config, repository, options.signal, discovery);
 		if (options.useLocalPaths && workingCopy.kind === 'configured' && !workingCopy.ready) {
 			throw new Error(`Configured local checkout does not exist: ${workingCopy.path}`);
 		}
@@ -297,6 +306,7 @@ async function pool<T, R>(items: readonly T[], limit: number, worker: (item: T) 
 /** Inventories every owned repository from GitHub and scans the supported ones. */
 export async function runFleet(options: FleetRun): Promise<FleetReport> {
 	const {owner, repositories} = await listRepositories({...options, owner: options.config.owner});
+	const discovery = await discoverWorkingCopies(options.root, options.config, options.signal);
 	const active: Repository[] = [];
 	const skipped: FleetRepository[] = [];
 	for (const repository of repositories) {
@@ -305,13 +315,17 @@ export async function runFleet(options: FleetRun): Promise<FleetReport> {
 			active.push(repository);
 		} else {
 			skipped.push(
-				skippedFleetRepository(repository, reason, await resolveWorkingCopy(options.root, options.config, repository, options.signal)),
+				skippedFleetRepository(
+					repository,
+					reason,
+					await resolveWorkingCopy(options.root, options.config, repository, options.signal, discovery),
+				),
 			);
 		}
 	}
 	options.onProgress?.({type: 'inventory', owner, total: repositories.length, active: active.length});
 	const entries = await pool(active, options.config.concurrency, async (repository) => {
-		const entry = await inspect(repository, options);
+		const entry = await inspect(repository, {...options, discovery});
 		options.onProgress?.({type: 'done', name: repository.name});
 		return entry;
 	});

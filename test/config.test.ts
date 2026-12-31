@@ -40,11 +40,20 @@ test('repository exclusions take precedence and scoped scan options preserve sha
 	);
 	const config = await readFleetConfig(root, undefined);
 	expect(config.concurrency).toBe(4);
+	expect(config.discoveryRoots).toEqual(['~']);
 	expect(selectedByFleetConfig('app-web', config.repositories)).toBe(true);
 	expect(selectedByFleetConfig('app-old', config.repositories)).toBe(false);
 	expect(selectedByFleetConfig('other', config.repositories)).toBe(false);
 	expect(scanConfigFor(config, 'app-web')).toMatchObject({verify: ['pnpm', 'test'], defer: [common, scoped], exclude: ['examples']});
 	expect(scanConfigFor(config, 'app-api')).toMatchObject({verify: ['npm', 'test'], defer: [common]});
+});
+
+test('fleet configuration accepts explicit discovery roots and can disable discovery', async (context) => {
+	const root = await temporary(context);
+	await writeFile(join(root, 'dependency-maintainer.fleet.json'), JSON.stringify({discoveryRoots: ['~/projects', '../shared', 'local']}));
+	expect((await readFleetConfig(root, undefined)).discoveryRoots).toEqual(['~/projects', '../shared', 'local']);
+	await writeFile(join(root, 'dependency-maintainer.fleet.json'), JSON.stringify({discoveryRoots: []}));
+	expect((await readFleetConfig(root, undefined)).discoveryRoots).toEqual([]);
 });
 
 test('checkout directories expand home only for a leading tilde component', () => {

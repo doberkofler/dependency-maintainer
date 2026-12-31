@@ -208,6 +208,7 @@ test('fleet serve scans a mapped local checkout, updates, refreshes, persists de
 		JSON.stringify({
 			owner: 'serve-owner',
 			concurrency: 1,
+			discoveryRoots: [],
 			localPaths: {[packageName]: repoRoot},
 		}),
 	);

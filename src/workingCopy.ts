@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {mkdir, rename, rm, stat} from 'node:fs/promises';
+import {mkdir, readdir, rename, rm, stat} from 'node:fs/promises';
 import {dirname, join, resolve} from 'node:path';
 
 import {runCommand} from './command.js';
@@ -14,7 +14,21 @@ export type WorkingCopy = {
 	readonly ready: boolean;
 };
 
+export type WorkingCopyDiscovery = {
+	readonly repositories: ReadonlyMap<string, string>;
+};
+
 const CHECKOUT_TIMEOUT_MS = 10 * 60_000;
+const REMOTE_TIMEOUT_MS = 30_000;
+const SKIPPED_DIRECTORY_NAMES = new Set(['.dependency-maintainer', 'build', 'coverage', 'dist', 'node_modules', 'out', 'target', 'vendor']);
+
+function skippedDiscoveryDirectory(name: string): boolean {
+	const normalized = name.toLowerCase();
+	if (name.startsWith('.') || SKIPPED_DIRECTORY_NAMES.has(normalized)) {
+		return true;
+	}
+	return (process.platform === 'darwin' && normalized === 'library') || (process.platform === 'win32' && normalized === 'appdata');
+}
 
 async function directoryExists(path: string): Promise<boolean> {
 	try {
@@ -57,19 +71,82 @@ function canonicalRemote(value: string): string | null {
 	}
 }
 
-async function remoteMatches(path: string, repository: Repository, signal: AbortSignal): Promise<boolean> {
+async function originRemote(path: string, signal: AbortSignal): Promise<string | null> {
 	try {
-		const output = await runCommand(['git', '-C', path, 'remote', 'get-url', 'origin'], {cwd: path, signal});
-		const remote = canonicalRemote(output);
-		if (remote === null) {
-			return false;
-		}
-		const expected = [repository.cloneUrl, repository.url].map(canonicalRemote).filter((value): value is string => value !== null);
-		return expected.includes(remote);
+		const output = await runCommand(['git', '-C', path, 'remote', 'get-url', 'origin'], {
+			cwd: path,
+			signal,
+			timeoutMs: REMOTE_TIMEOUT_MS,
+		});
+		return canonicalRemote(output);
 	} catch {
 		signal.throwIfAborted();
-		return false;
+		return null;
 	}
+}
+
+async function scanDiscoveryDirectory(
+	directory: string,
+	repositories: Map<string, string>,
+	visited: Set<string>,
+	signal: AbortSignal,
+): Promise<void> {
+	signal.throwIfAborted();
+	const absolute = resolve(directory);
+	if (visited.has(absolute)) {
+		return;
+	}
+	visited.add(absolute);
+	let entries;
+	try {
+		entries = await readdir(absolute, {withFileTypes: true});
+	} catch {
+		signal.throwIfAborted();
+		return;
+	}
+	entries.sort((left, right) => left.name.localeCompare(right.name, 'en'));
+	if (entries.some((entry) => entry.name === '.git')) {
+		const remote = await originRemote(absolute, signal);
+		if (remote !== null && !repositories.has(remote)) {
+			repositories.set(remote, absolute);
+		}
+		return;
+	}
+	for (const entry of entries) {
+		if (!entry.isDirectory() || skippedDiscoveryDirectory(entry.name)) {
+			continue;
+		}
+		await scanDiscoveryDirectory(join(absolute, entry.name), repositories, visited, signal);
+	}
+}
+
+/**
+ * Indexes Git checkouts under the configured discovery roots by canonical origin remote.
+ *
+ * Roots expand a leading `~` and otherwise resolve relative to the fleet root. Hidden
+ * directories, dependency and build output directories, platform data directories,
+ * symlinks, and inaccessible directories are skipped.
+ */
+export async function discoverWorkingCopies(root: string, config: FleetConfig, signal: AbortSignal): Promise<WorkingCopyDiscovery> {
+	const repositories = new Map<string, string>();
+	const visited = new Set<string>();
+	for (const configured of config.discoveryRoots) {
+		await scanDiscoveryDirectory(checkoutDirectory(root, configured), repositories, visited, signal);
+	}
+	return {repositories};
+}
+
+function discoveredPath(discovery: WorkingCopyDiscovery, repository: Repository): string | undefined {
+	for (const value of [repository.cloneUrl, repository.url]) {
+		const canonical = canonicalRemote(value);
+		if (canonical !== null) {
+			const path = discovery.repositories.get(canonical);
+			if (path !== undefined) {
+				return path;
+			}
+		}
+	}
+	return undefined;
 }
 
 function safePathSegment(value: string, label: string): string {
@@ -93,27 +170,30 @@ export function managedWorkingCopyPath(root: string, repository: Repository): st
 /**
  * Resolves the working copy for a repository.
  *
- * Explicit `localPaths` entries win. Otherwise a sibling directory with a
- * matching Git remote is discovered. When no checkout is found, the returned
- * path is the managed location created on demand before an update.
+ * Explicit `localPaths` entries win. Otherwise a Git checkout whose origin
+ * remote matches is discovered under `discoveryRoots`. When no checkout is
+ * found, the returned path is the managed location created on demand before an
+ * update.
  */
 export async function resolveWorkingCopy(
 	root: string,
 	config: FleetConfig,
 	repository: Repository,
 	signal: AbortSignal,
+	discovery?: WorkingCopyDiscovery,
 ): Promise<WorkingCopy> {
 	const configured = config.localPaths[repository.name];
 	if (configured !== undefined) {
 		const path = checkoutDirectory(root, configured);
 		return {kind: 'configured', path, ready: await directoryExists(path)};
 	}
-	const sibling = resolve(root, '..', repository.name);
-	if ((await isGitCheckout(sibling)) && (await remoteMatches(sibling, repository, signal))) {
-		return {kind: 'discovered', path: sibling, ready: true};
+	const index = discovery ?? (await discoverWorkingCopies(root, config, signal));
+	const path = discoveredPath(index, repository);
+	if (path !== undefined) {
+		return {kind: 'discovered', path, ready: true};
 	}
-	const path = managedWorkingCopyPath(root, repository);
-	return {kind: 'managed', path, ready: await isGitCheckout(path)};
+	const managed = managedWorkingCopyPath(root, repository);
+	return {kind: 'managed', path: managed, ready: await isGitCheckout(managed)};
 }
 
 export type EnsureWorkingCopyOptions = {
@@ -122,6 +202,7 @@ export type EnsureWorkingCopyOptions = {
 	readonly repository: Repository;
 	readonly token: string;
 	readonly signal: AbortSignal;
+	readonly discovery?: WorkingCopyDiscovery;
 };
 
 /**
@@ -132,7 +213,7 @@ export type EnsureWorkingCopyOptions = {
  * a valid working copy.
  */
 export async function ensureWorkingCopy(options: EnsureWorkingCopyOptions): Promise<WorkingCopy> {
-	const workingCopy = await resolveWorkingCopy(options.root, options.config, options.repository, options.signal);
+	const workingCopy = await resolveWorkingCopy(options.root, options.config, options.repository, options.signal, options.discovery);
 	if (workingCopy.ready) {
 		return workingCopy;
 	}

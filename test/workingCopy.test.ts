@@ -1,6 +1,6 @@
 import {strict as assert} from 'node:assert';
 import {execFile} from 'node:child_process';
-import {mkdir, readFile, stat, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, stat, symlink, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
@@ -9,7 +9,7 @@ import {test} from 'vitest';
 
 import {readFleetConfig} from '../src/fleetConfig.js';
 import {type Repository} from '../src/github.js';
-import {ensureWorkingCopy, managedWorkingCopyPath, resolveWorkingCopy} from '../src/workingCopy.js';
+import {discoverWorkingCopies, ensureWorkingCopy, managedWorkingCopyPath, resolveWorkingCopy} from '../src/workingCopy.js';
 import {temporary} from './temporary.js';
 
 const exec = promisify(execFile);
@@ -44,11 +44,12 @@ async function initializeRepository(directory: string, remote: string): Promise<
 	await git(directory, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-m', 'fixture');
 }
 
-test('working-copy resolution prefers configured paths and validates discovered siblings by remote', async (context) => {
+test('working-copy resolution prefers configured paths and validates discovered checkouts by remote', async (context) => {
 	const parent = await temporary(context);
 	const root = join(parent, 'fleet-config');
 	await mkdir(root);
-	const config = await readFleetConfig(root, undefined);
+	const base = await readFleetConfig(root, undefined);
+	const config = {...base, discoveryRoots: [parent]};
 	const signal = new AbortController().signal;
 	const configuredPath = join(root, 'custom', 'alpha');
 	await mkdir(configuredPath, {recursive: true});
@@ -70,11 +71,65 @@ test('working-copy resolution prefers configured paths and validates discovered 
 	});
 });
 
+test('working-copy discovery searches configured roots recursively and skips excluded directories and symlinks', async (context) => {
+	const base = await temporary(context);
+	const root = join(base, 'fleet-config');
+	await mkdir(root);
+	const settings = await readFleetConfig(root, undefined);
+	const config = {...settings, discoveryRoots: [base]};
+	const signal = new AbortController().signal;
+	const nested = join(base, 'private', 'renamed-checkout');
+	await initializeRepository(nested, 'git@github.example:owner/nested.git');
+	const discovered = await resolveWorkingCopy(root, config, repository('nested'), signal);
+	assert.deepEqual(discovered, {kind: 'discovered', path: nested, ready: true});
+
+	const excludedDirectories = [
+		join(base, '.hidden', 'hidden'),
+		join(base, '.dependency-maintainer', 'workspaces', 'owner', 'managed'),
+		join(base, 'node_modules', 'dependency'),
+		join(base, 'dist', 'built'),
+		join(base, 'build', 'compiled'),
+		...(process.platform === 'darwin' ? [join(base, 'Library', 'cached')] : []),
+		...(process.platform === 'win32' ? [join(base, 'AppData', 'Roaming')] : []),
+	];
+	for (const [index, directory] of excludedDirectories.entries()) {
+		await initializeRepository(directory, `https://github.example/owner/excluded-${index}.git`);
+	}
+	for (const [index] of excludedDirectories.entries()) {
+		const managed = await resolveWorkingCopy(root, config, repository(`excluded-${index}`), signal);
+		assert.equal(managed.kind, 'managed');
+	}
+
+	const outside = join(await temporary(context), 'outside');
+	await initializeRepository(outside, 'https://github.example/owner/linked.git');
+	await symlink(outside, join(base, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
+	const linked = await resolveWorkingCopy(root, config, repository('linked'), signal);
+	assert.equal(linked.kind, 'managed');
+});
+
+test('working-copy discovery indexes configured roots once and reuses the result', async (context) => {
+	const base = await temporary(context);
+	const root = join(base, 'fleet-config');
+	await mkdir(root);
+	const settings = await readFleetConfig(root, undefined);
+	const config = {...settings, discoveryRoots: [base]};
+	const signal = new AbortController().signal;
+	const discovery = await discoverWorkingCopies(root, config, signal);
+	assert.equal(discovery.repositories.size, 0);
+
+	const added = join(base, 'added');
+	await initializeRepository(added, 'https://github.example/owner/added.git');
+	const cached = await resolveWorkingCopy(root, config, repository('added'), signal, discovery);
+	assert.equal(cached.kind, 'managed');
+	const rescanned = await resolveWorkingCopy(root, config, repository('added'), signal);
+	assert.deepEqual(rescanned, {kind: 'discovered', path: added, ready: true});
+});
+
 test('managed working copies are cloned on demand and later calls preserve local edits', async (context) => {
 	const source = await temporary(context);
 	await initializeRepository(source, 'https://github.example/owner/alpha.git');
 	const root = await temporary(context);
-	const config = await readFleetConfig(root, undefined);
+	const config = {...(await readFleetConfig(root, undefined)), discoveryRoots: []};
 	const repo = repository('alpha', {cloneUrl: pathToFileURL(source).href, url: 'https://github.example/owner/alpha'});
 	const signal = new AbortController().signal;
 
@@ -93,7 +148,7 @@ test('managed working copies are cloned on demand and later calls preserve local
 
 test('managed working-copy helpers reject unavailable configured paths and unsafe repository paths', async (context) => {
 	const root = await temporary(context);
-	const config = await readFleetConfig(root, undefined);
+	const config = {...(await readFleetConfig(root, undefined)), discoveryRoots: []};
 	const signal = new AbortController().signal;
 	const missing = await resolveWorkingCopy(root, {...config, localPaths: {alpha: 'missing'}}, repository('alpha'), signal);
 	assert.equal(missing.kind, 'configured');

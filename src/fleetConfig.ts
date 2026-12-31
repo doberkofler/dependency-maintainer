@@ -29,6 +29,7 @@ const fleetSchema = z.strictObject({
 		.prefault({}),
 	checkout: z.string().min(1).default('.dependency-maintainer/checkouts'),
 	localPaths: z.record(z.string().min(1), z.string().min(1)).default({}),
+	discoveryRoots: z.array(z.string().min(1)).default(['~']),
 	concurrency: z.number().int().min(1).max(8).default(4),
 	scan: configSchema.prefault({}),
 	mail: z
