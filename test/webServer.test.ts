@@ -1275,6 +1275,22 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.doesNotMatch(readyHtml, /Update project/);
 	assert.match(readyHtml, /1 compatible update ready to apply/);
 	assert.doesNotMatch(readyHtml, /Scan problems/);
+	const upToDateHtml = dashboardTest.renderRepository({
+		...dashboardRepo,
+		report: {...dashboardRepo.report, status: 'clean', problems: [], findings: [linked]},
+	});
+	assert.doesNotMatch(upToDateHtml, /Automatic updates unavailable/);
+	assert.doesNotMatch(upToDateHtml, /No compatible automatic updates are available/);
+	assert.match(
+		upToDateHtml,
+		/<button type="button" class="primary" data-action="update-repo" data-repository="sample" disabled title="No eligible automatic updates\.">Update repository<\/button>/,
+	);
+	const reviewOnlyHtml = dashboardTest.renderRepository({
+		...dashboardRepo,
+		report: {...dashboardRepo.report, status: 'review', problems: [], findings: [manual]},
+	});
+	assert.match(reviewOnlyHtml, /Automatic updates unavailable/);
+	assert.match(reviewOnlyHtml, /No automatic updates are ready: 1 dependency requires review\./);
 	const pendingHtml = dashboardTest.renderRepository({...dashboardRepo, report: null});
 	assert.doesNotMatch(pendingHtml, /<details open>/);
 	const multiProjectHtml = dashboardTest.renderRepository({

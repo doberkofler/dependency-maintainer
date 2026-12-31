@@ -685,11 +685,9 @@ const clientScript = `<script>
 			if (blocked > 0) {
 				reasons.push(blocked + ' dependenc' + (blocked === 1 ? 'y is' : 'ies are') + ' blocked');
 			}
-			blockers.push(
-				reasons.length > 0
-					? 'No automatic updates are ready: ' + reasons.join('; ') + '.'
-					: 'No compatible automatic updates are available.',
-			);
+			if (reasons.length > 0) {
+				blockers.push('No automatic updates are ready: ' + reasons.join('; ') + '.');
+			}
 		}
 		return blockers;
 	}
