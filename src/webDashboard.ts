@@ -162,6 +162,9 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .repo-operation-head strong { font-size: .86rem; font-weight: 650; }
 .repo-operation-actions { margin-left: auto; }
 .repo-operation-actions button { padding: 4px 9px; font-size: .74rem; }
+.operation-log-toolbar { display: flex; justify-content: flex-end; margin: 8px 0 6px; }
+.operation-log-toolbar button { padding: 4px 9px; font-size: .74rem; }
+.operation-log-toolbar + pre { margin-top: 0; }
 .repository-operation progress { width: 100%; height: 6px; margin: 9px 0 0; }
 .repo-operation-message { margin: 6px 0 0; color: var(--ink-2); }
 .repo-operation-failures { margin: 7px 0 0; padding-left: 18px; color: var(--bad); }
@@ -1178,6 +1181,10 @@ const clientScript = `<script>
 		window.scrollTo(0, scrollY);
 	}
 
+	function repositoryOperationLogs(job, repoName) {
+		return (job.logs || []).filter((line) => line.startsWith(repoName + ':') || line.startsWith('! ' + repoName + ':'));
+	}
+
 	function renderRepositoryOperation(repo) {
 		const jobs = state && Array.isArray(state.jobs) ? state.jobs : [];
 		const job = jobs.find(
@@ -1189,7 +1196,7 @@ const clientScript = `<script>
 		const active = job.status === 'queued' || job.status === 'running';
 		const failures = job.result && Array.isArray(job.result.failures) ? job.result.failures.filter((failure) => failure.repository === repo.name) : [];
 		const changedFiles = job.result && Array.isArray(job.result.changedFiles) ? job.result.changedFiles.filter((file) => file.repository === repo.name) : [];
-		const logs = (job.logs || []).filter((line) => line.startsWith(repo.name + ':') || line.startsWith('! ' + repo.name + ':'));
+		const logs = repositoryOperationLogs(job, repo.name);
 		const actions = [];
 		if (active) {
 			actions.push('<button type="button" class="danger" data-action="cancel-job" data-job="' + esc(job.id) + '">Cancel</button>');
@@ -1206,7 +1213,9 @@ const clientScript = `<script>
 			? '<p class="repo-operation-changed">Changed: ' + changedFiles.map((file) => '<code>' + esc(file.path) + '</code>').join(' ') + '</p>'
 			: '';
 		const logsHtml = logs.length
-			? '<details class="technical"><summary>Operation logs (' + logs.length + ')</summary><pre>' + esc(logs.join('\\n')) + '</pre></details>'
+			? '<details class="technical"><summary>Operation logs (' + logs.length + ')</summary>'
+				+ '<div class="operation-log-toolbar"><button type="button" data-action="copy-logs" data-job="' + esc(job.id) + '" data-repository="' + esc(repo.name) + '">Copy logs</button></div>'
+				+ '<pre>' + esc(logs.join('\\n')) + '</pre></details>'
 			: '';
 		const liveOutput = job.kind === 'update' && active ? logs.slice(-10) : [];
 		const liveOutputHtml = liveOutput.length
@@ -1945,6 +1954,12 @@ const clientScript = `<script>
 			void showChanges(repoName);
 		} else if (action === 'copy-path' && target.dataset.path) {
 			void copyText(target.dataset.path);
+		} else if (action === 'copy-logs' && target.dataset.job && repoName) {
+			const job = state.jobs.find((candidate) => candidate.id === target.dataset.job);
+			const logs = job ? repositoryOperationLogs(job, repoName) : [];
+			if (logs.length > 0) {
+				void copyText(logs.join('\\n'));
+			}
 		} else if ((action === 'copy-repo-ai' || action === 'copy-repo-cli') && repoName) {
 			const repoPayload = selectedPayloads().filter((item) => item.repository === repoName);
 			if (action === 'copy-repo-ai') {

@@ -1170,6 +1170,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 			'selectRepository: function(repo, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "repo-select"; }}; input.dataset = {repository: repo.name}; handleRepositoryChange({target: input}); }, ' +
 			'selectDependency: function(repo, id, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "update-select"; }}; input.dataset = {repository: repo.name, id: id}; handleRepositoryChange({target: input}); }, ' +
 			'copyRepositoryPath: function(path) { state = {repositories: [], jobs: []}; const element = new Element(); element.dataset = {action: "copy-path", path: path}; handleRepositoryClick({target: element}); }, ' +
+			'copyRepositoryLogs: function(job, repoName) { state = {repositories: [], jobs: [job]}; const element = new Element(); element.dataset = {action: "copy-logs", job: job.id, repository: repoName}; handleRepositoryClick({target: element}); }, ' +
 			'orderRepositories: function(repos, jobs) { state = {repositories: repos, jobs: jobs || []}; statusFilter.value = "all"; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
 			'setShowLinked: function(value) { showLinkedInput.checked = value; }, ' +
 			'renderProgress: function(job) { state = {repositories: [], jobs: [job]}; renderOperationProgress(); return operationProgressEl.innerHTML; }, ' +
@@ -1213,6 +1214,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 				selectRepository: (repo: unknown, checked: boolean) => void;
 				selectDependency: (repo: unknown, id: string, checked: boolean) => void;
 				copyRepositoryPath: (path: string) => void;
+				copyRepositoryLogs: (job: unknown, repoName: string) => void;
 				orderRepositories: (repos: readonly unknown[], jobs?: readonly unknown[]) => string[];
 				setShowLinked: (value: boolean) => void;
 				renderProgress: (job: unknown) => string;
@@ -1412,6 +1414,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(failedDetails, /<pre>stdout diagnostic: oxlint rule failed\nstderr diagnostic: wrapper lifecycle<\/pre>/);
 	assert.match(failedDetails, /data-action="retry-job" data-job="job-failed"/);
 	assert.match(failedDetails, /Operation logs \(1\)/);
+	assert.match(failedDetails, /data-action="copy-logs" data-job="job-failed" data-repository="sample">Copy logs<\/button>/);
 	const succeededDetails = dashboardTest.renderRepositoryDetails(dashboardRepo, [
 		{
 			...operationBase,
@@ -1471,6 +1474,13 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	dashboardTest.copyRepositoryPath('/work/sample');
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.equal(copiedPath, '/work/sample');
+	assert.equal(elements.get('#notice')?.['textContent'], 'Copied to clipboard.');
+	dashboardTest.copyRepositoryLogs(
+		{...operationBase, id: 'job-logs', logs: ['sample: first line', 'other: ignored', '! sample: failed line']},
+		'sample',
+	);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(copiedPath, 'sample: first line\n! sample: failed line');
 	assert.equal(elements.get('#notice')?.['textContent'], 'Copied to clipboard.');
 	dashboardTest.selectDependency(dashboardRepo, '.:dependencies:ready-package', true);
 	assert.equal(updateSelect.checked, true);
