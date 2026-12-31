@@ -11,6 +11,7 @@ export type RepositoryUpdateOptions = {
 	readonly selections: readonly UpdateSelection[];
 	readonly signal: AbortSignal;
 	readonly defaultMinimumReleaseAge?: number;
+	readonly onOutput?: (line: string) => void;
 };
 
 export type RepositoryUpdateResult = {
@@ -58,6 +59,6 @@ export async function updateRepository(options: RepositoryUpdateOptions): Promis
 		}
 		updates.push(finding);
 	}
-	const changed = await apply(options.root, inventory.projects, updates, options.signal);
+	const changed = await apply(options.root, inventory.projects, updates, options.signal, options.onOutput);
 	return {changed, updates};
 }

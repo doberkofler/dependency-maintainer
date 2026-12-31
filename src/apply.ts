@@ -12,7 +12,14 @@ import {ensureUnchanged, publish, RecoveryRequired, snapshot, type Change, type 
 import {type Update} from './scan.js';
 
 type Planned = {readonly project: Project; readonly update: Update};
+type OutputCallback = (line: string) => void;
+type CommandOptions = {readonly cwd: string; readonly signal: AbortSignal; readonly timeoutMs?: number};
 const STAGE_TIMEOUT_MS = 15 * 60_000;
+
+async function run(command: readonly [string, ...string[]], options: CommandOptions, onOutput?: OutputCallback): Promise<void> {
+	onOutput?.(`$ ${command.join(' ')}`);
+	await runCommand(command, {...options, ...(onOutput === undefined ? {} : {onOutput})});
+}
 
 function groupUpdates(projects: readonly Project[], updates: readonly Update[]): Map<Scope, Planned[]> {
 	const byPath = new Map(projects.map((project) => [project.path, project]));
@@ -206,6 +213,7 @@ async function stageGroup(
 	projects: readonly Project[],
 	planned: readonly Planned[],
 	signal: AbortSignal,
+	onOutput?: OutputCallback,
 ): Promise<void> {
 	if (!scope.verify) {
 		throw new Error(`Verification is required for ${scope.path}.`);
@@ -234,7 +242,7 @@ async function stageGroup(
 	for (const {file, exact} of manifests) {
 		await writeFile(file, exact.bytes);
 	}
-	await runCommand(lockOnly, options);
+	await run(lockOnly, options, onOutput);
 	for (const {file, exact, final} of manifests) {
 		await ensureUnchanged(file, exact);
 		if (!exact.bytes.equals(final.bytes)) {
@@ -242,14 +250,14 @@ async function stageGroup(
 		}
 	}
 	if (planned.some(({update}) => update.replacement !== update.target)) {
-		await runCommand(lockOnly, options);
+		await run(lockOnly, options, onOutput);
 	}
 	const after = await readLock(scope, directory);
 	checkVersions(scope, after, planned, 'updated');
 	checkUnselected(before, after, projects, planned);
 	const lockPath = scope.lockfile && join(directory, scope.lockfile);
 	const lockContents = lockPath ? await snapshot(lockPath) : null;
-	await runCommand(frozen, options);
+	await run(frozen, options, onOutput);
 	for (const {file, final} of manifests) {
 		await ensureUnchanged(file, final);
 	}
@@ -281,6 +289,7 @@ export async function apply(
 	projects: readonly Project[],
 	updates: readonly Update[],
 	signal: AbortSignal,
+	onOutput?: OutputCallback,
 ): Promise<readonly string[]> {
 	const groups = groupUpdates(projects, updates);
 	const leases: string[] = [];
@@ -318,6 +327,7 @@ export async function apply(
 				projects.filter((project) => project.scope === scope),
 				plans,
 				signal,
+				onOutput,
 			);
 		}
 		const editable = editablePaths(groups);
@@ -342,7 +352,7 @@ export async function apply(
 			const directory = join(stage, scope.path);
 			checkVersions(scope, await readLock(scope, directory), plans, 'updated');
 			if (scope.verify) {
-				await runCommand(scope.verify, {cwd: directory, signal, timeoutMs: STAGE_TIMEOUT_MS});
+				await run(scope.verify, {cwd: directory, signal, timeoutMs: STAGE_TIMEOUT_MS}, onOutput);
 			}
 		}
 		for (const [path, file] of verifiedFiles) {

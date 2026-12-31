@@ -32,3 +32,16 @@ test('nonzero exits include diagnostics from both stdout and stderr', async () =
 		),
 	).rejects.toThrow(/exited with 2[\s\S]*stdout diagnostic: oxlint rule failed[\s\S]*stderr diagnostic: wrapper lifecycle/);
 });
+
+test('streams completed output lines and flushes trailing output', async () => {
+	const lines: string[] = [];
+	await runCommand(
+		[
+			process.execPath,
+			'-e',
+			'process.stdout.write("first line\\nsec"); setTimeout(() => { process.stdout.write("ond line\\ntrailing"); process.stderr.write("stderr line\\n"); }, 10);',
+		],
+		{cwd: process.cwd(), signal: new AbortController().signal, onOutput: (line) => lines.push(line)},
+	);
+	expect(lines.sort()).toEqual(['first line', 'second line', 'stderr line', 'trailing'].sort());
+});

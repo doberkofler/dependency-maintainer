@@ -1,4 +1,5 @@
 import {spawn} from 'node:child_process';
+import {StringDecoder} from 'node:string_decoder';
 
 import {errorMessage} from './config.js';
 
@@ -10,16 +11,52 @@ function outputTail(text: string): string {
 	return text.length > FAILURE_OUTPUT_PER_STREAM ? `…${text.slice(-FAILURE_OUTPUT_PER_STREAM)}` : text;
 }
 
+type OutputStream = {readonly push: (chunk: Buffer) => void; readonly flush: () => void};
+
+function createOutputStream(onLine: (line: string) => void): OutputStream {
+	const decoder = new StringDecoder('utf8');
+	let pending = '';
+	const emit = (text: string): void => {
+		pending += text;
+		const lines = pending.split(/\r\n|\r|\n/u);
+		pending = lines.pop() ?? '';
+		for (const line of lines) {
+			if (line.trim().length > 0) {
+				onLine(line);
+			}
+		}
+	};
+	return {
+		push(chunk) {
+			emit(decoder.write(chunk));
+		},
+		flush() {
+			emit(decoder.end());
+			if (pending.trim().length > 0) {
+				onLine(pending);
+			}
+			pending = '';
+		},
+	};
+}
+
 export async function runCommand(
 	[command, ...args]: readonly [string, ...string[]],
-	options: {readonly cwd: string; readonly signal: AbortSignal; readonly timeoutMs?: number},
+	options: {
+		readonly cwd: string;
+		readonly signal: AbortSignal;
+		readonly timeoutMs?: number;
+		readonly onOutput?: (line: string) => void;
+	},
 ): Promise<string> {
-	const {cwd, signal, timeoutMs = DEFAULT_TIMEOUT_MS} = options;
+	const {cwd, signal, timeoutMs = DEFAULT_TIMEOUT_MS, onOutput} = options;
 	signal.throwIfAborted();
 	return new Promise((resolve, reject) => {
 		const child = spawn(command, args, {cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe']});
 		const stdout: Buffer[] = [];
 		const stderr: Buffer[] = [];
+		const stdoutOutput = onOutput === undefined ? undefined : createOutputStream(onOutput);
+		const stderrOutput = onOutput === undefined ? undefined : createOutputStream(onOutput);
 		let totalBytes = 0;
 		let failure: Error | undefined;
 
@@ -52,9 +89,11 @@ export async function runCommand(
 
 		child.stdout.on('data', (chunk: Buffer) => {
 			collect(chunk, stdout);
+			stdoutOutput?.push(chunk);
 		});
 		child.stderr.on('data', (chunk: Buffer) => {
 			collect(chunk, stderr);
+			stderrOutput?.push(chunk);
 		});
 		child.once('error', (cause) => {
 			failure ??= new Error(`Could not run ${command}: ${errorMessage(cause)}`, {cause});
@@ -62,6 +101,8 @@ export async function runCommand(
 		child.once('close', (code, childSignal) => {
 			clearTimeout(timeout);
 			signal.removeEventListener('abort', abort);
+			stdoutOutput?.flush();
+			stderrOutput?.flush();
 			const text = Buffer.concat(stdout).toString('utf8');
 			if (failure) {
 				reject(failure);

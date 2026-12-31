@@ -149,6 +149,7 @@ body.has-selection .toolbar { position: fixed; left: 50%; bottom: 14px; width: m
 .operation-head button { margin-left: 2px; }
 .operation-row progress { width: 100%; height: 7px; margin: 12px 0 8px; }
 .operation-row p { margin: 0; color: var(--muted); font-size: .78rem; }
+.operation-output { max-height: 11.5em; overflow: auto; margin: 0; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--code); color: var(--ink-2); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .73rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 progress { appearance: none; -webkit-appearance: none; border: 0; border-radius: 999px; background: var(--line); overflow: hidden; accent-color: var(--accent); }
 progress::-webkit-progress-bar { background: var(--line); }
 progress::-webkit-progress-value { border-radius: 999px; background: linear-gradient(90deg, var(--accent), #8b5cf6); }
@@ -1100,11 +1101,15 @@ const clientScript = `<script>
 		const logsHtml = logs.length
 			? '<details class="technical"><summary>Operation logs (' + logs.length + ')</summary><pre>' + esc(logs.join('\\n')) + '</pre></details>'
 			: '';
+		const liveOutput = job.kind === 'update' && active ? logs.slice(-10) : [];
+		const liveOutputHtml = liveOutput.length
+			? '<pre class="operation-output" aria-label="Live command output">' + esc(liveOutput.join('\\n')) + '</pre>'
+			: '';
 		return '<section class="repository-operation operation-' + esc(job.status) + '" aria-label="Repository operation">'
 			+ '<div class="repo-operation-head"><span class="status status-' + esc(job.status) + '">' + esc(jobStatusLabels[job.status] || job.status) + '</span>'
 			+ '<strong>' + esc(job.label) + '</strong><div class="repo-operation-actions">' + actions.join('') + '</div></div>'
 			+ progress
-			+ '<p class="repo-operation-message">' + esc(job.message || jobStatusLabels[job.status]) + '</p>'
+			+ liveOutputHtml + '<p class="repo-operation-message">' + esc(job.message || jobStatusLabels[job.status]) + '</p>'
 			+ failureHtml + changedHtml + logsHtml
 			+ '</section>';
 	}
@@ -1181,6 +1186,10 @@ const clientScript = `<script>
 			const activeNames = job.progress.active || [];
 			const started = Date.parse(job.startedAt || job.createdAt) || now;
 			const elapsed = now - started;
+			const liveOutput = job.kind === 'update' && Array.isArray(job.logs) ? job.logs.slice(-10) : [];
+			const detail = liveOutput.length
+				? '<pre class="operation-output" aria-label="Live command output">' + esc(liveOutput.join('\\n')) + '</pre>'
+				: '<p>' + (activeNames.length && job.kind === 'refresh' ? 'Currently scanning: ' + esc(activeNames.join(', ')) : esc(job.message || jobStatusLabels[job.status])) + '</p>';
 			return '<div class="operation-row">'
 				+ '<div class="operation-head"><div class="operation-title"><strong>' + esc(job.label) + '</strong><span class="status status-' + esc(job.status) + '">' + esc(jobStatusLabels[job.status]) + '</span></div>'
 				+ '<div class="operation-meta">'
@@ -1190,7 +1199,7 @@ const clientScript = `<script>
 				+ '</div>'
 				+ '<button type="button" class="danger" data-action="cancel-job" data-job="' + esc(job.id) + '">Cancel</button></div>'
 				+ '<progress max="' + total + '" value="' + Math.min(completed, total) + '" aria-label="' + esc(job.label) + ' progress"></progress>'
-				+ '<p>' + (activeNames.length ? 'Currently scanning: ' + esc(activeNames.join(', ')) : esc(job.message || jobStatusLabels[job.status])) + '</p>'
+				+ detail
 				+ '</div>';
 		}).join('');
 	}

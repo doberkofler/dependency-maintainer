@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {stripVTControlCharacters} from 'node:util';
 
 import {type Config, deferSchema, errorMessage} from './config.js';
 import {addFleetDeferRule, addFleetExcludeRule, type FleetConfig, removeFleetDeferRule, scanConfigFor} from './fleetConfig.js';
@@ -192,6 +193,8 @@ const defaults: DashboardDependencies = {
 };
 
 const HISTORY_LIMIT = 100;
+const JOB_LOG_LIMIT = 500;
+const MAX_LOG_LINE_LENGTH = 1000;
 
 /** Owns the live repository snapshots, operation queue, and persistent defer rules. */
 export class DashboardService {
@@ -800,11 +803,24 @@ export class DashboardService {
 					discovery: this.workingCopyIndex(),
 				});
 				state.workingCopy = workingCopy;
+				const onOutput = (rawLine: string): void => {
+					const line = stripVTControlCharacters(rawLine).trimEnd();
+					if (line.length === 0) {
+						return;
+					}
+					const bounded = line.length > MAX_LOG_LINE_LENGTH ? `${line.slice(0, MAX_LOG_LINE_LENGTH)}…` : line;
+					record.logs.push(`${name}: ${bounded}`);
+					if (record.logs.length > JOB_LOG_LIMIT) {
+						record.logs.splice(0, record.logs.length - JOB_LOG_LIMIT);
+					}
+					this.emit();
+				};
 				const updated: RepositoryUpdateResult = await this.dependencies.updateRepository({
 					root: workingCopy.path,
 					config: this.configFor(name),
 					selections: selections.map(({id, target}) => ({id, target})),
 					signal,
+					onOutput,
 					...(this.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: this.defaultMinimumReleaseAge}),
 				});
 				result.updated += updated.updates.length;

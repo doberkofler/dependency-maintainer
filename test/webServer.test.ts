@@ -1464,6 +1464,21 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(progressHtml, /ETA <span class="eta"[^>]*data-completed="1" data-total="2">12s<\/span>/);
 	assert.match(progressHtml, /Currently scanning: beta/);
 	assert.match(progressHtml, /data-action="cancel-job"/);
+	const updateProgressHtml = dashboardTest.renderProgress({
+		...progressJob,
+		kind: 'update',
+		label: 'Update pkg-a in alpha',
+		repositoryNames: ['alpha'],
+		progress: {completed: 0, total: 1, current: 'alpha', active: ['alpha']},
+		message: 'Updating alpha...',
+		logs: Array.from({length: 12}, (_, index) => `alpha: line-${String(index + 1).padStart(2, '0')}`),
+	});
+	assert.match(updateProgressHtml, /aria-label="Live command output"/);
+	assert.doesNotMatch(updateProgressHtml, /line-01/);
+	assert.doesNotMatch(updateProgressHtml, /line-02/);
+	assert.match(updateProgressHtml, /line-03/);
+	assert.match(updateProgressHtml, /line-12/);
+	assert.doesNotMatch(updateProgressHtml, /Updating alpha\.\.\./);
 	const estimatingHtml = dashboardTest.renderProgress({
 		...progressJob,
 		progress: {completed: 0, total: 54, current: 'alpha', active: ['alpha']},
