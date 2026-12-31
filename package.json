@@ -44,6 +44,7 @@
 		"@types/nodemailer": "8.0.2",
 		"@types/semver": "7.8.0",
 		"@vitest/coverage-v8": "5.1.2",
+		"conventional-changelog-conventionalcommits": "10.4.3",
 		"husky": "9.1.7",
 		"oxfmt": "0.85.0",
 		"oxlint": "1.100.0",

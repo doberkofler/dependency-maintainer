@@ -48,6 +48,9 @@ importers:
       '@vitest/coverage-v8':
         specifier: 5.1.2
         version: 5.1.2(vitest@5.1.2)
+      conventional-changelog-conventionalcommits:
+        specifier: 10.4.3
+        version: 10.4.3
       husky:
         specifier: 9.1.7
         version: 9.1.7
