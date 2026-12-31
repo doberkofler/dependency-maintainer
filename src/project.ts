@@ -194,7 +194,7 @@ async function readCandidate(seed: CandidateSeed): Promise<Candidate> {
 			if (document.sharedWorkspaceLockfile === false) {
 				throw new DiscoveryError('invalid-workspace', 'pnpm workspaces with separate lockfiles are unsupported.');
 			}
-			workspace = document.packages ?? ['**'];
+			workspace = document.packages ?? [];
 			catalogs = {...(document.catalogs ?? {}), ...(document.catalog === undefined ? {} : {default: document.catalog})};
 		} catch (cause) {
 			if (cause instanceof DiscoveryError) {

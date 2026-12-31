@@ -141,6 +141,30 @@ test.for([
 	expect(unsupported[0]?.manager === null || typeof unsupported[0]?.manager === 'string').toBe(true);
 });
 
+test('pnpm workspace settings without packages do not claim nested standalone projects', async (context) => {
+	const root = await temporary(context);
+	await writeFile(join(root, 'package.json'), JSON.stringify({name: 'root', private: true, packageManager: 'pnpm@12'}));
+	await writeFile(join(root, 'pnpm-workspace.yaml'), 'minimumReleaseAge: 1440\n');
+	for (const [directory, manifest] of Object.entries({
+		'examples/typescript': {name: 'example', packageManager: 'npm@12'},
+		'examples/unmanaged': {name: 'unmanaged'},
+	})) {
+		const path = join(root, directory);
+		await mkdir(path, {recursive: true});
+		await writeFile(join(path, 'package.json'), JSON.stringify(manifest));
+	}
+	const auto = await discover(root, configSchema.parse({}));
+	expect(auto.projects.map(({path, scope}) => [path, scope.path, scope.manager])).toEqual([
+		['.', '.', 'pnpm'],
+		['examples/typescript', 'examples/typescript', 'npm'],
+	]);
+	expect(auto.unsupported).toEqual([{path: 'examples/unmanaged', manager: null, reason: 'No npm or pnpm manager evidence.'}]);
+	expect(auto.problems.map(({project, code}) => ({project, code}))).toEqual([{project: 'examples/unmanaged', code: 'unsupported-manager'}]);
+	const workspace = await discover(root, configSchema.parse({discovery: {mode: 'workspace'}}));
+	expect(workspace.projects.map(({path}) => path)).toEqual(['.']);
+	expect(workspace.problems).toEqual([]);
+});
+
 test('discovery retains manifest projects without manager evidence as unsupported entries', async (context) => {
 	const root = await temporary(context);
 	await writeFile(join(root, 'package.json'), JSON.stringify({dependencies: {eslint: '7.22.0'}}));
