@@ -2,21 +2,25 @@ import {randomUUID} from 'node:crypto';
 import {mkdir, readdir, rename, rm, stat} from 'node:fs/promises';
 import {dirname, join, resolve} from 'node:path';
 
+import {authorization as gitAuthorization} from './checkout.js';
 import {runCommand} from './command.js';
 import {type FleetConfig, checkoutDirectory} from './fleetConfig.js';
 import {type Repository} from './github.js';
 
-export type WorkingCopyKind = 'configured' | 'discovered' | 'managed';
+export type WorkingCopyKind = 'configured' | 'discovered' | 'managed' | 'duplicate';
 
 export type WorkingCopy = {
 	readonly kind: WorkingCopyKind;
 	readonly path: string;
 	readonly ready: boolean;
+	readonly candidates?: readonly string[];
 };
 
 export type WorkingCopyDiscovery = {
-	readonly repositories: ReadonlyMap<string, string>;
+	readonly repositories: ReadonlyMap<string, readonly string[]>;
 };
+
+export type ManagedWorkingCopyCleanup = 'missing' | 'removed' | 'dirty' | 'unpushed' | 'unverifiable';
 
 const CHECKOUT_TIMEOUT_MS = 10 * 60_000;
 const REMOTE_TIMEOUT_MS = 30_000;
@@ -87,7 +91,7 @@ async function originRemote(path: string, signal: AbortSignal): Promise<string |
 
 async function scanDiscoveryDirectory(
 	directory: string,
-	repositories: Map<string, string>,
+	repositories: Map<string, string[]>,
 	visited: Set<string>,
 	signal: AbortSignal,
 ): Promise<void> {
@@ -107,8 +111,13 @@ async function scanDiscoveryDirectory(
 	entries.sort((left, right) => left.name.localeCompare(right.name, 'en'));
 	if (entries.some((entry) => entry.name === '.git')) {
 		const remote = await originRemote(absolute, signal);
-		if (remote !== null && !repositories.has(remote)) {
-			repositories.set(remote, absolute);
+		if (remote !== null) {
+			const paths = repositories.get(remote);
+			if (paths === undefined) {
+				repositories.set(remote, [absolute]);
+			} else if (!paths.includes(absolute)) {
+				paths.push(absolute);
+			}
 		}
 		return;
 	}
@@ -128,7 +137,7 @@ async function scanDiscoveryDirectory(
  * symlinks, and inaccessible directories are skipped.
  */
 export async function discoverWorkingCopies(root: string, config: FleetConfig, signal: AbortSignal): Promise<WorkingCopyDiscovery> {
-	const repositories = new Map<string, string>();
+	const repositories = new Map<string, string[]>();
 	const visited = new Set<string>();
 	for (const configured of config.discoveryRoots) {
 		await scanDiscoveryDirectory(checkoutDirectory(root, configured), repositories, visited, signal);
@@ -136,17 +145,17 @@ export async function discoverWorkingCopies(root: string, config: FleetConfig, s
 	return {repositories};
 }
 
-function discoveredPath(discovery: WorkingCopyDiscovery, repository: Repository): string | undefined {
+function discoveredPaths(discovery: WorkingCopyDiscovery, repository: Repository): readonly string[] {
+	const paths = new Set<string>();
 	for (const value of [repository.cloneUrl, repository.url]) {
 		const canonical = canonicalRemote(value);
 		if (canonical !== null) {
-			const path = discovery.repositories.get(canonical);
-			if (path !== undefined) {
-				return path;
+			for (const path of discovery.repositories.get(canonical) ?? []) {
+				paths.add(path);
 			}
 		}
 	}
-	return undefined;
+	return [...paths].sort((left, right) => left.localeCompare(right, 'en'));
 }
 
 function safePathSegment(value: string, label: string): string {
@@ -188,12 +197,123 @@ export async function resolveWorkingCopy(
 		return {kind: 'configured', path, ready: await directoryExists(path)};
 	}
 	const index = discovery ?? (await discoverWorkingCopies(root, config, signal));
-	const path = discoveredPath(index, repository);
-	if (path !== undefined) {
-		return {kind: 'discovered', path, ready: true};
+	const paths = discoveredPaths(index, repository);
+	if (paths.length === 1) {
+		const [path] = paths;
+		return {kind: 'discovered', path: path ?? '', ready: true};
+	}
+	if (paths.length > 1) {
+		return {kind: 'duplicate', path: paths[0] ?? '', ready: false, candidates: paths};
 	}
 	const managed = managedWorkingCopyPath(root, repository);
 	return {kind: 'managed', path: managed, ready: await isGitCheckout(managed)};
+}
+
+async function remoteBranchHead(options: {
+	readonly repository: Repository;
+	readonly token: string;
+	readonly cwd: string;
+	readonly signal: AbortSignal;
+}): Promise<string | null> {
+	const reference = `refs/heads/${options.repository.defaultBranch}`;
+	const output = await runCommand(
+		['git', ...gitAuthorization(options.repository, options.token), 'ls-remote', options.repository.cloneUrl, reference],
+		{cwd: options.cwd, signal: options.signal, timeoutMs: REMOTE_TIMEOUT_MS},
+	);
+	for (const line of output.split('\n')) {
+		const [commit, ref] = line.split('\t');
+		if (commit !== undefined && ref === reference && /^[\da-f]{40}$/u.test(commit)) {
+			return commit;
+		}
+	}
+	return null;
+}
+
+/**
+ * Removes the managed update workspace only when it can no longer contain unique work.
+ *
+ * Dirty worktrees and commits not reachable from the remote default branch are retained.
+ * If the remote state cannot be verified, the workspace is retained as well.
+ */
+export async function cleanupManagedWorkingCopy(options: {
+	readonly root: string;
+	readonly config: FleetConfig;
+	readonly repository: Repository;
+	readonly token: string;
+	readonly signal: AbortSignal;
+}): Promise<ManagedWorkingCopyCleanup> {
+	const path = managedWorkingCopyPath(options.root, options.repository);
+	if (!(await directoryExists(path))) {
+		return 'missing';
+	}
+	if (!(await isGitCheckout(path))) {
+		return 'unverifiable';
+	}
+	const signal = options.signal;
+	let status: string;
+	let head: string;
+	try {
+		status = await runCommand(['git', '-C', path, 'status', '--porcelain', '--untracked-files=normal'], {cwd: path, signal});
+		head = (await runCommand(['git', '-C', path, 'rev-parse', 'HEAD'], {cwd: path, signal})).trim();
+	} catch {
+		signal.throwIfAborted();
+		return 'unverifiable';
+	}
+	if (status.trim().length > 0) {
+		return 'dirty';
+	}
+	if (!/^[\da-f]{40}$/u.test(head)) {
+		return 'unverifiable';
+	}
+	let remote: string | null;
+	try {
+		remote = await remoteBranchHead({repository: options.repository, token: options.token, cwd: path, signal});
+	} catch {
+		signal.throwIfAborted();
+		return 'unverifiable';
+	}
+	if (remote === null) {
+		return 'unverifiable';
+	}
+	try {
+		let remoteReference = 'HEAD';
+		if (head !== remote) {
+			await runCommand(
+				[
+					'git',
+					'-C',
+					path,
+					...gitAuthorization(options.repository, options.token),
+					'fetch',
+					'--no-tags',
+					'--quiet',
+					options.repository.cloneUrl,
+					`refs/heads/${options.repository.defaultBranch}`,
+				],
+				{cwd: path, signal, timeoutMs: REMOTE_TIMEOUT_MS},
+			);
+			remoteReference = 'FETCH_HEAD';
+		}
+		const unique = (
+			await runCommand(['git', '-C', path, 'rev-list', '--count', '--all', '--not', remoteReference], {cwd: path, signal})
+		).trim();
+		if (!/^\d+$/u.test(unique)) {
+			return 'unverifiable';
+		}
+		if (Number(unique) > 0) {
+			return 'unpushed';
+		}
+	} catch {
+		signal.throwIfAborted();
+		return 'unverifiable';
+	}
+	try {
+		await rm(path, {recursive: true, force: true});
+	} catch {
+		signal.throwIfAborted();
+		return 'unverifiable';
+	}
+	return 'removed';
 }
 
 export type EnsureWorkingCopyOptions = {
@@ -213,7 +333,15 @@ export type EnsureWorkingCopyOptions = {
  * a valid working copy.
  */
 export async function ensureWorkingCopy(options: EnsureWorkingCopyOptions): Promise<WorkingCopy> {
-	const workingCopy = await resolveWorkingCopy(options.root, options.config, options.repository, options.signal, options.discovery);
+	let workingCopy = await resolveWorkingCopy(options.root, options.config, options.repository, options.signal, options.discovery);
+	if (workingCopy.kind === 'managed' && !workingCopy.ready && options.discovery !== undefined) {
+		workingCopy = await resolveWorkingCopy(options.root, options.config, options.repository, options.signal);
+	}
+	if (workingCopy.kind === 'duplicate') {
+		throw new Error(
+			`Duplicate local working copies found: ${(workingCopy.candidates ?? [workingCopy.path]).join(', ')}. Keep one checkout or configure localPaths.`,
+		);
+	}
 	if (workingCopy.ready) {
 		return workingCopy;
 	}

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- **working copies:** report duplicate discovered checkouts, remove clean pushed managed workspaces, and retain dirty or unpushed managed work with a blocking diagnostic when a local checkout exists.
+- **scan:** remove temporary and legacy persistent scan checkouts after scanning; refresh probes use the last scanned commit without a cache checkout.
+
 ## 0.3.0 (2026-12-31)
 
 ### Features

@@ -1,16 +1,18 @@
 import {stat} from 'node:fs/promises';
-import {join} from 'node:path';
 
-import {syncCheckout} from './checkout.js';
+import {withTemporaryCheckout} from './checkout.js';
 import {runCommand} from './command.js';
 import {errorMessage} from './config.js';
 import {type FleetConfig, checkoutDirectory, scanConfigFor, selectedByFleetConfig} from './fleetConfig.js';
 import {listRepositories, repositoryMetadata, type Repository, type RepositoryMetadata} from './github.js';
-import {blockingProblems, discover, type Manager, type Problem} from './project.js';
+import {blockingProblems, discover, problem, type Manager, type Problem} from './project.js';
 import {scan, type Finding} from './scan.js';
 import {
+	cleanupManagedWorkingCopy,
 	discoverWorkingCopies,
+	managedWorkingCopyPath,
 	resolveWorkingCopy,
+	type ManagedWorkingCopyCleanup,
 	type WorkingCopy,
 	type WorkingCopyDiscovery,
 	type WorkingCopyKind,
@@ -46,6 +48,7 @@ export type FleetRepository = {
 	readonly localPath: string | null;
 	readonly localKind?: WorkingCopyKind;
 	readonly localReady?: boolean;
+	readonly localCandidates?: readonly string[];
 	readonly cloneUrl?: string;
 	readonly private: boolean;
 	readonly archived: boolean;
@@ -150,7 +153,13 @@ function base(
 		name: repository.name,
 		url: repository.url,
 		localPath: workingCopy?.path ?? null,
-		...(workingCopy === null ? {} : {localKind: workingCopy.kind, localReady: workingCopy.ready}),
+		...(workingCopy === null
+			? {}
+			: {
+					localKind: workingCopy.kind,
+					localReady: workingCopy.ready,
+					...(workingCopy.candidates === undefined ? {} : {localCandidates: workingCopy.candidates}),
+				}),
 		cloneUrl: repository.cloneUrl,
 		private: repository.private,
 		archived: repository.archived,
@@ -188,43 +197,87 @@ async function readLocalCheckout(
 	return {directory: localPath, commit};
 }
 
+function retainedWorkingCopyProblem(
+	state: Exclude<ManagedWorkingCopyCleanup, 'missing' | 'removed'>,
+	repository: Repository,
+	managedPath: string,
+	localPath: string,
+): Problem {
+	const message =
+		state === 'dirty'
+			? `Managed working copy retains uncommitted changes: ${managedPath}. Local updates use ${localPath}.`
+			: state === 'unpushed'
+				? `Managed working copy retains commits not pushed to origin/${repository.defaultBranch}: ${managedPath}. Local updates use ${localPath}.`
+				: `Could not verify that the managed working copy is clean and pushed: ${managedPath}. Local updates use ${localPath}.`;
+	return problem({
+		project: '.',
+		code: 'working-copy-conflict',
+		message,
+		suggestion:
+			'Commit or discard work in the managed copy and push retained commits, or remove it after verifying that no unique work remains.',
+	});
+}
+
 async function inspect(repository: Repository, options: FleetRun): Promise<FleetRepository> {
 	options.onProgress?.({type: 'checkout', name: repository.name});
-	const directory = join(checkoutDirectory(options.root, options.config.checkout), repository.name);
+	const checkoutParent = checkoutDirectory(options.root, options.config.checkout);
 	const scanConfig = scanConfigFor(options.config, repository.name);
 	let workingCopy: WorkingCopy | null = null;
 	try {
 		const discovery = options.discovery ?? (await discoverWorkingCopies(options.root, options.config, options.signal));
 		workingCopy = await resolveWorkingCopy(options.root, options.config, repository, options.signal, discovery);
+		if (workingCopy.kind === 'duplicate') {
+			throw new Error(
+				`Duplicate local working copies found: ${(workingCopy.candidates ?? [workingCopy.path]).join(', ')}. Keep one checkout or configure localPaths.`,
+			);
+		}
 		if (options.useLocalPaths && workingCopy.kind === 'configured' && !workingCopy.ready) {
 			throw new Error(`Configured local checkout does not exist: ${workingCopy.path}`);
 		}
-		const useLocal = (options.useLocalPaths ?? false) && workingCopy.ready;
-		const [metadata, checkout] = await Promise.all([
-			repositoryMetadata({
-				apiUrl: options.apiUrl,
-				token: options.token,
-				signal: options.signal,
-				fullName: repository.fullName,
-				branch: repository.defaultBranch,
-			}),
-			useLocal
-				? readLocalCheckout(workingCopy.path, options.signal)
-				: syncCheckout({repository, directory, token: options.token, signal: options.signal}),
-		]);
-		options.onProgress?.({type: 'scan', name: repository.name});
-		const inventory = await discover(checkout.directory, scanConfig);
-		const report = await scan(inventory, undefined, scanConfig, options.signal, {
-			requireVerification: options.requireVerification ?? false,
-			...(options.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: options.defaultMinimumReleaseAge}),
+		const workingCopyProblems: Problem[] = [];
+		const managedPath = managedWorkingCopyPath(options.root, repository);
+		const cleanup = await cleanupManagedWorkingCopy({
+			root: options.root,
+			config: options.config,
+			repository,
+			token: options.token,
+			signal: options.signal,
 		});
-		const problems = report.problems;
+		if (workingCopy.kind === 'managed' && workingCopy.ready) {
+			if (cleanup === 'removed') {
+				workingCopy = {...workingCopy, ready: false};
+			}
+		} else if (workingCopy.kind !== 'managed' && (cleanup === 'dirty' || cleanup === 'unpushed' || cleanup === 'unverifiable')) {
+			workingCopyProblems.push(retainedWorkingCopyProblem(cleanup, repository, managedPath, workingCopy.path));
+		}
+		const useLocal = (options.useLocalPaths ?? false) && workingCopy.ready;
+		const inspectCheckout = async (checkout: {readonly directory: string; readonly commit: string | null}) => {
+			options.onProgress?.({type: 'scan', name: repository.name});
+			const inventory = await discover(checkout.directory, scanConfig);
+			const report = await scan(inventory, undefined, scanConfig, options.signal, {
+				requireVerification: options.requireVerification ?? false,
+				...(options.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: options.defaultMinimumReleaseAge}),
+			});
+			return {checkout, inventory, report};
+		};
+		const metadataPromise = repositoryMetadata({
+			apiUrl: options.apiUrl,
+			token: options.token,
+			signal: options.signal,
+			fullName: repository.fullName,
+			branch: repository.defaultBranch,
+		});
+		const scanPromise = useLocal
+			? readLocalCheckout(workingCopy.path, options.signal).then(inspectCheckout)
+			: withTemporaryCheckout({repository, parent: checkoutParent, token: options.token, signal: options.signal}, inspectCheckout);
+		const [metadata, scanned] = await Promise.all([metadataPromise, scanPromise]);
+		const problems = [...workingCopyProblems, ...scanned.report.problems];
 		const blocking = blockingProblems(problems);
-		const summary = totals(inventory.projects.length, report.findings, blocking.length);
-		const status = repositoryStatus(inventory.projects.length, report.findings, blocking.length);
+		const summary = totals(scanned.inventory.projects.length, scanned.report.findings, blocking.length);
+		const status = repositoryStatus(scanned.inventory.projects.length, scanned.report.findings, blocking.length);
 		return {
 			...base(repository, workingCopy),
-			commit: checkout.commit,
+			commit: scanned.checkout.commit,
 			...metadata.metadata,
 			status,
 			reason:
@@ -234,7 +287,7 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 						? 'No supported npm/pnpm project.'
 						: null,
 			totals: summary,
-			projects: inventory.projects.map(({path, scope}) => ({
+			projects: scanned.inventory.projects.map(({path, scope}) => ({
 				path,
 				manager: scope.manager,
 				workspace: scope.path,
@@ -243,7 +296,7 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 				...(scope.verifySource === undefined ? {} : {verifySource: scope.verifySource}),
 				...(scope.verifyWarning === undefined ? {} : {verifyWarning: scope.verifyWarning}),
 			})),
-			findings: report.findings,
+			findings: scanned.report.findings,
 			problems,
 			warnings: metadata.warnings,
 		};

@@ -1018,6 +1018,9 @@ const clientScript = `<script>
 				? '<span class="muted">Managed working copy</span>'
 				: '<span class="muted">Managed working copy (created on update)</span>';
 		}
+		if (repo.localKind === 'duplicate') {
+			return '<span class="muted">Duplicate local working copies</span>';
+		}
 		if (repo.localKind === 'discovered') {
 			return '<span class="muted">Discovered working copy</span>';
 		}
@@ -1043,6 +1046,9 @@ const clientScript = `<script>
 			return repo.localReady
 				? {label: 'Managed', kind: 'managed', title: repo.localPath}
 				: {label: 'On demand', kind: 'muted', title: 'A local working copy will be created automatically on first update. ' + repo.localPath};
+		}
+		if (repo.localKind === 'duplicate') {
+			return {label: 'Duplicate', kind: 'missing', title: (repo.localCandidates || [repo.localPath]).join(', ')};
 		}
 		if (repo.localKind === 'discovered') {
 			return {label: 'Discovered', kind: 'discovered', title: repo.localPath};

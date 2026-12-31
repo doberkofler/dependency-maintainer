@@ -22,6 +22,7 @@ export type ProblemCode =
 	| 'invalid-workspace'
 	| 'unsupported-manager'
 	| 'workspace-conflict'
+	| 'working-copy-conflict'
 	| 'nested-repository'
 	| 'gitignored-project'
 	| 'scan-lockfile'

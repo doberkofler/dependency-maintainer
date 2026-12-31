@@ -1,5 +1,5 @@
-import {mkdir, rename, rm, stat} from 'node:fs/promises';
-import {dirname, join} from 'node:path';
+import {mkdir, mkdtemp, rm, stat} from 'node:fs/promises';
+import {join} from 'node:path';
 
 import {runCommand} from './command.js';
 import {type Repository} from './github.js';
@@ -27,62 +27,52 @@ export function authorization(repository: Repository, token: string): string[] {
 }
 
 /**
- * Clones or refreshes a repository in the checkout cache.
+ * Runs an action against a disposable clone of the repository default branch.
  *
- * Only the checkout directory is modified. Untracked files from earlier scans,
- * including installed dependencies, are removed so every run inspects the
- * committed state.
+ * The temporary directory is removed on success, failure, and cancellation.
+ * Legacy persistent cache directories for the same repository are discarded.
  */
-export async function syncCheckout(options: {
-	readonly repository: Repository;
-	readonly directory: string;
-	readonly token: string;
-	readonly signal: AbortSignal;
-}): Promise<Checkout> {
-	const {repository, directory, token, signal} = options;
+export async function withTemporaryCheckout<T>(
+	options: {
+		readonly repository: Repository;
+		readonly parent: string;
+		readonly token: string;
+		readonly signal: AbortSignal;
+	},
+	action: (checkout: Checkout) => Promise<T>,
+): Promise<T> {
+	const {repository, parent, token, signal} = options;
 	const git = authorization(repository, token);
-	await mkdir(dirname(directory), {recursive: true});
-	if (await exists(join(directory, '.git'))) {
-		// A different owner can have a repository with the same cache name.
+	await mkdir(parent, {recursive: true});
+	const legacy = join(parent, repository.name);
+	if (await exists(join(legacy, '.git'))) {
+		await rm(legacy, {recursive: true, force: true});
+	}
+	const prefix = `${repository.name.replaceAll(/[^A-Za-z0-9._-]/gu, '_')}-`;
+	const directory = await mkdtemp(join(parent, prefix));
+	try {
 		await runCommand(
-			['git', '-C', directory, ...git, 'fetch', '--depth', '1', '--no-tags', repository.cloneUrl, repository.defaultBranch],
-			{
-				cwd: directory,
-				signal,
-				timeoutMs: CHECKOUT_TIMEOUT_MS,
-			},
+			[
+				'git',
+				...git,
+				'clone',
+				'--depth',
+				'1',
+				'--no-tags',
+				'--single-branch',
+				'--branch',
+				repository.defaultBranch,
+				repository.cloneUrl,
+				directory,
+			],
+			{cwd: parent, signal, timeoutMs: CHECKOUT_TIMEOUT_MS},
 		);
-		await runCommand(['git', '-C', directory, 'reset', '--hard', '--quiet', 'FETCH_HEAD'], {cwd: directory, signal});
-		await runCommand(['git', '-C', directory, 'clean', '-fdxq'], {cwd: directory, signal});
-	} else {
-		await rm(directory, {recursive: true, force: true});
-		const staging = `${directory}.staging-${process.pid}`;
-		await rm(staging, {recursive: true, force: true});
-		try {
-			await runCommand(
-				[
-					'git',
-					...git,
-					'clone',
-					'--depth',
-					'1',
-					'--no-tags',
-					'--single-branch',
-					'--branch',
-					repository.defaultBranch,
-					repository.cloneUrl,
-					staging,
-				],
-				{cwd: dirname(directory), signal, timeoutMs: CHECKOUT_TIMEOUT_MS},
-			);
-			await rename(staging, directory);
-		} finally {
-			await rm(staging, {recursive: true, force: true});
+		const commit = (await runCommand(['git', '-C', directory, 'rev-parse', 'HEAD'], {cwd: directory, signal})).trim();
+		if (!/^[\da-f]{40}$/u.test(commit)) {
+			throw new Error(`Unexpected commit for ${repository.fullName}: ${commit}`);
 		}
+		return await action({directory, commit});
+	} finally {
+		await rm(directory, {recursive: true, force: true});
 	}
-	const commit = (await runCommand(['git', '-C', directory, 'rev-parse', 'HEAD'], {cwd: directory, signal})).trim();
-	if (!/^[\da-f]{40}$/u.test(commit)) {
-		throw new Error(`Unexpected commit for ${repository.fullName}: ${commit}`);
-	}
-	return {directory, commit};
 }

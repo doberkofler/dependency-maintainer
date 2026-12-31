@@ -64,6 +64,7 @@ test('refresh fingerprints react to uncommitted dependency inputs and scan confi
 			token: '',
 			signal,
 			checkRemote: true,
+			scannedCommit: null,
 		});
 
 	const initial = await probe();
@@ -94,21 +95,20 @@ test('refresh fingerprints react to uncommitted dependency inputs and scan confi
 		token: '',
 		signal,
 		checkRemote: true,
+		scannedCommit: null,
 	});
 	assert.deepEqual(missing, {fingerprint: null, remoteChanged: true, reason: 'working copy is unavailable'});
 });
 
-test('managed refresh probes compare the cached commit with the remote default branch', async (context) => {
+test('managed refresh probes compare the scanned commit with the remote default branch without a persistent checkout', async (context) => {
 	const parent = await temporary(context);
 	const remote = join(parent, 'remote');
 	await initializeRepository(remote);
 	const root = join(parent, 'fleet');
 	await mkdir(root);
-	const cache = join(root, '.dependency-maintainer', 'checkouts', 'alpha');
-	await mkdir(join(root, '.dependency-maintainer', 'checkouts'), {recursive: true});
-	await git(parent, 'clone', '--branch', 'main', pathToFileURL(remote).href, cache);
 	const config = (await readFleetConfig(root, undefined)).scan;
 	const signal = new AbortController().signal;
+	const scannedCommit = await git(remote, 'rev-parse', 'HEAD');
 	const options = {
 		root,
 		checkout: '.dependency-maintainer/checkouts',
@@ -117,6 +117,7 @@ test('managed refresh probes compare the cached commit with the remote default b
 		config,
 		token: '',
 		signal,
+		scannedCommit,
 	};
 	const cached = await repositoryRefreshState({...options, checkRemote: true});
 	assert(cached.fingerprint);
@@ -137,7 +138,8 @@ test('managed refresh probes compare the cached commit with the remote default b
 		...options,
 		repository: repository('beta'),
 		workingCopy: {kind: 'managed', path: join(root, 'workspace-beta'), ready: false},
+		scannedCommit: null,
 		checkRemote: true,
 	});
-	assert.deepEqual(unprepared, {fingerprint: null, remoteChanged: true, reason: 'checkout cache is not prepared'});
+	assert.deepEqual(unprepared, {fingerprint: null, remoteChanged: true, reason: 'repository has not been scanned'});
 });

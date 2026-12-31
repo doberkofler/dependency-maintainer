@@ -1,6 +1,6 @@
 import {strict as assert} from 'node:assert';
 import {execFile} from 'node:child_process';
-import {mkdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {mkdir, readdir, readFile, rm, stat, writeFile} from 'node:fs/promises';
 import {createServer, type Server as HttpServer} from 'node:http';
 import {createServer as createNetServer} from 'node:net';
 import {join} from 'node:path';
@@ -25,6 +25,7 @@ const fleetReport = z.object({
 			status: z.string(),
 			localPath: z.string().nullable().optional(),
 			localKind: z.string().optional(),
+			reason: z.string().nullable().optional(),
 			checks: z.string(),
 			latestRelease: z.object({tag: z.string(), url: z.string()}).nullable(),
 			totals: z.object({outdated: z.number(), eligible: z.number()}),
@@ -516,7 +517,7 @@ test('fleet check discovers nested local checkouts under the home discovery root
 	assert.equal(sample?.localPath, nested);
 });
 
-test('fleet refreshes a reused checkout from the current account even if its cached origin differs', async (context) => {
+test('fleet check removes temporary and legacy checkout directories after scanning', async (context) => {
 	const {root, env} = await fleetFixture(context);
 	const cached = join(root, 'checkouts', 'sample-repo');
 	await exec('git', ['init', '-b', 'main', cached]);
@@ -525,6 +526,48 @@ test('fleet refreshes a reused checkout from the current account even if its cac
 	assert.equal(checked.code, 0, checked.stderr || checked.stdout);
 	const report = fleetReport.parse(JSON.parse(checked.stdout));
 	assert.equal(report.repositories.find(({name}) => name === 'sample-repo')?.status, 'updates');
+	assert.deepEqual(await readdir(join(root, 'checkouts')), []);
+});
+
+test('fleet check reports duplicate discovered local working copies as attention required', async (context) => {
+	const {root, env, source} = await fleetFixture(context, {discoveryRoots: ['~']});
+	for (const name of ['first-checkout', 'second-checkout']) {
+		const nested = join(root, 'home', name);
+		await mkdir(nested, {recursive: true});
+		await exec('git', ['init', '-b', 'main', nested]);
+		await exec('git', ['remote', 'add', 'origin', `file://${source}`], {cwd: nested});
+	}
+	const checked = await run(root, env, 'fleet', 'check', '--json');
+	assert.equal(checked.code, 2, checked.stderr || checked.stdout);
+	const report = fleetReport.parse(JSON.parse(checked.stdout));
+	const sample = report.repositories.find(({name}) => name === 'sample-repo');
+	assert.equal(sample?.status, 'error');
+	assert.match(sample?.reason ?? '', /Duplicate local working copies found: .*first-checkout.*second-checkout/);
+});
+
+test('fleet check removes stale clean managed copies and reports retained managed work beside a local checkout', async (context) => {
+	const {root, env, source} = await fleetFixture(context, {discoveryRoots: ['~']});
+	const local = join(root, 'home', 'local-sample');
+	await exec('git', ['clone', '--branch', 'main', `file://${source}`, local]);
+	const managed = join(root, '.dependency-maintainer', 'workspaces', 'fleet-owner', 'sample-repo');
+	await mkdir(join(root, '.dependency-maintainer', 'workspaces', 'fleet-owner'), {recursive: true});
+	await exec('git', ['clone', '--branch', 'main', `file://${source}`, managed]);
+
+	const clean = await run(root, env, 'fleet', 'check', '--json');
+	assert.equal(clean.code, 0, clean.stderr || clean.stdout);
+	const cleanReport = fleetReport.parse(JSON.parse(clean.stdout));
+	assert.equal(cleanReport.repositories.find(({name}) => name === 'sample-repo')?.status, 'updates');
+	await assert.rejects(stat(managed), {code: 'ENOENT'});
+
+	await exec('git', ['clone', '--branch', 'main', `file://${source}`, managed]);
+	await writeFile(join(managed, 'uncommitted.txt'), 'keep me\n');
+	const dirty = await run(root, env, 'fleet', 'check', '--json');
+	assert.equal(dirty.code, 2, dirty.stderr || dirty.stdout);
+	const dirtyReport = fleetReport.parse(JSON.parse(dirty.stdout));
+	const sample = dirtyReport.repositories.find(({name}) => name === 'sample-repo');
+	assert.equal(sample?.status, 'error');
+	assert.match(sample?.reason ?? '', /Managed working copy retains uncommitted changes: .*local updates use .*local-sample/i);
+	await stat(join(managed, 'uncommitted.txt'));
 });
 
 test('fleet inventory uses the GitHub CLI login when no token or config is supplied', async (context) => {

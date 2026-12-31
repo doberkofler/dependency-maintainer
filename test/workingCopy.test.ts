@@ -9,7 +9,13 @@ import {test} from 'vitest';
 
 import {readFleetConfig} from '../src/fleetConfig.js';
 import {type Repository} from '../src/github.js';
-import {discoverWorkingCopies, ensureWorkingCopy, managedWorkingCopyPath, resolveWorkingCopy} from '../src/workingCopy.js';
+import {
+	cleanupManagedWorkingCopy,
+	discoverWorkingCopies,
+	ensureWorkingCopy,
+	managedWorkingCopyPath,
+	resolveWorkingCopy,
+} from '../src/workingCopy.js';
 import {temporary} from './temporary.js';
 
 const exec = promisify(execFile);
@@ -107,6 +113,30 @@ test('working-copy discovery searches configured roots recursively and skips exc
 	assert.equal(linked.kind, 'managed');
 });
 
+test('working-copy resolution reports every matching local checkout instead of choosing one', async (context) => {
+	const base = await temporary(context);
+	const root = join(base, 'fleet-config');
+	await mkdir(root);
+	const settings = await readFleetConfig(root, undefined);
+	const config = {...settings, discoveryRoots: [base]};
+	const signal = new AbortController().signal;
+	const first = join(base, 'z-checkout');
+	const second = join(base, 'a-checkout');
+	await initializeRepository(first, 'https://github.example/owner/alpha.git');
+	await initializeRepository(second, 'git@github.example:owner/alpha.git');
+	const resolved = await resolveWorkingCopy(root, config, repository('alpha'), signal);
+	assert.deepEqual(resolved, {
+		kind: 'duplicate',
+		path: second,
+		ready: false,
+		candidates: [second, first],
+	});
+	await assert.rejects(
+		ensureWorkingCopy({root, config, repository: repository('alpha'), token: '', signal}),
+		/Duplicate local working copies found/,
+	);
+});
+
 test('working-copy discovery indexes configured roots once and reuses the result', async (context) => {
 	const base = await temporary(context);
 	const root = join(base, 'fleet-config');
@@ -144,6 +174,44 @@ test('managed working copies are cloned on demand and later calls preserve local
 	const reused = await ensureWorkingCopy({root, config, repository: repo, token: '', signal});
 	assert.equal(reused.ready, true);
 	assert.match(await readFile(join(reused.path, 'package.json'), 'utf8'), /"local":true/);
+});
+
+test('managed working copies are removed only after their worktree is clean and commits are pushed', async (context) => {
+	const parent = await temporary(context);
+	const source = join(parent, 'source');
+	await initializeRepository(source, 'https://github.example/owner/alpha.git');
+	const origin = join(parent, 'origin.git');
+	await git(parent, 'init', '--bare', '-b', 'main', origin);
+	await git(source, 'remote', 'set-url', 'origin', origin);
+	await git(source, 'push', '-u', 'origin', 'main');
+	const root = await temporary(context);
+	const config = {...(await readFleetConfig(root, undefined)), discoveryRoots: []};
+	const repo = repository('alpha', {cloneUrl: pathToFileURL(origin).href, url: 'https://github.example/owner/alpha'});
+	const signal = new AbortController().signal;
+	const managed = await ensureWorkingCopy({root, config, repository: repo, token: '', signal});
+	const cleanupOptions = {root, config, repository: repo, token: '', signal};
+
+	await writeFile(join(managed.path, 'package.json'), '{"private":true,"dirty":true}\n');
+	assert.equal(await cleanupManagedWorkingCopy(cleanupOptions), 'dirty');
+	await stat(managed.path);
+
+	await git(managed.path, 'checkout', '--', 'package.json');
+	await git(managed.path, 'checkout', '-b', 'feature');
+	await writeFile(join(managed.path, 'feature.txt'), 'unique work\n');
+	await git(managed.path, 'add', 'feature.txt');
+	await git(managed.path, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-m', 'feature work');
+	await git(managed.path, 'checkout', 'main');
+	assert.equal(await cleanupManagedWorkingCopy(cleanupOptions), 'unpushed');
+	await git(managed.path, 'branch', '-D', 'feature');
+	await writeFile(join(managed.path, 'package.json'), '{"private":true,"committed":true}\n');
+	await git(managed.path, 'add', 'package.json');
+	await git(managed.path, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-m', 'local update');
+	assert.equal(await cleanupManagedWorkingCopy(cleanupOptions), 'unpushed');
+	await stat(managed.path);
+
+	await git(managed.path, 'push');
+	assert.equal(await cleanupManagedWorkingCopy(cleanupOptions), 'removed');
+	await assert.rejects(stat(managed.path), {code: 'ENOENT'});
 });
 
 test('managed working-copy helpers reject unavailable configured paths and unsafe repository paths', async (context) => {

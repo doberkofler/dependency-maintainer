@@ -5,7 +5,6 @@ import {join} from 'node:path';
 import {authorization} from './checkout.js';
 import {runCommand} from './command.js';
 import {errorMessage, type Config} from './config.js';
-import {checkoutDirectory} from './fleetConfig.js';
 import {type Repository} from './github.js';
 import {discover, portablePath} from './project.js';
 import {type WorkingCopy} from './workingCopy.js';
@@ -20,6 +19,7 @@ export type RepositoryRefreshProbeOptions = {
 	readonly signal: AbortSignal;
 	readonly defaultMinimumReleaseAge?: number;
 	readonly checkRemote: boolean;
+	readonly scannedCommit: string | null;
 };
 
 export type RepositoryRefreshProbe = {
@@ -49,6 +49,15 @@ function canonical(value: unknown): string {
 function scanConfigFingerprint(config: Config, defaultMinimumReleaseAge: number | undefined): string {
 	return createHash('sha256')
 		.update(canonical({config, defaultMinimumReleaseAge: defaultMinimumReleaseAge ?? null}))
+		.digest('hex');
+}
+
+function remoteRevisionFingerprint(config: Config, defaultMinimumReleaseAge: number | undefined, commit: string): string {
+	return createHash('sha256')
+		.update('remote\0')
+		.update(scanConfigFingerprint(config, defaultMinimumReleaseAge))
+		.update('\ncommit\0')
+		.update(commit)
 		.digest('hex');
 }
 
@@ -155,9 +164,9 @@ export async function checkoutFingerprint(
 /**
  * Inspects whether a repository needs another dependency scan.
  *
- * Local working copies are fingerprinted directly. Managed repositories without a
- * local working copy compare their scan cache with the remote default branch, so
- * an unchanged cached checkout does not need to be fetched or rescanned.
+ * Local working copies are fingerprinted directly. Repositories scanned from a
+ * temporary clone compare the scanned remote commit and scan configuration with
+ * the remote default branch, so no persistent checkout is required.
  */
 export async function repositoryRefreshState(options: RepositoryRefreshProbeOptions): Promise<RepositoryRefreshProbe> {
 	if (options.workingCopy.ready) {
@@ -170,12 +179,10 @@ export async function repositoryRefreshState(options: RepositoryRefreshProbeOpti
 	if (options.workingCopy.kind !== 'managed') {
 		return {fingerprint: null, remoteChanged: true, reason: 'working copy is unavailable'};
 	}
-	const cacheDirectory = join(checkoutDirectory(options.root, options.checkout), options.repository.name);
-	const cached = await gitHead(cacheDirectory, options.signal);
-	if (cached === null) {
-		return {fingerprint: null, remoteChanged: true, reason: 'checkout cache is not prepared'};
+	if (options.scannedCommit === null) {
+		return {fingerprint: null, remoteChanged: true, reason: 'repository has not been scanned'};
 	}
-	const fingerprint = await checkoutFingerprint(cacheDirectory, options.config, options.signal, options.defaultMinimumReleaseAge);
+	const fingerprint = remoteRevisionFingerprint(options.config, options.defaultMinimumReleaseAge, options.scannedCommit);
 	if (!options.checkRemote) {
 		return {fingerprint, remoteChanged: false, reason: null};
 	}
@@ -189,7 +196,7 @@ export async function repositoryRefreshState(options: RepositoryRefreshProbeOpti
 		if (remote === null) {
 			return {fingerprint, remoteChanged: true, reason: 'remote branch has no commit'};
 		}
-		if (remote !== cached) {
+		if (remote !== options.scannedCommit) {
 			return {fingerprint, remoteChanged: true, reason: 'remote branch changed'};
 		}
 		return {fingerprint, remoteChanged: false, reason: null};

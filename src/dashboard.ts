@@ -176,7 +176,7 @@ export function dashboardPrompt(selected: readonly DashboardSelection[]): string
 	for (const [name, repository] of repositories) {
 		lines.push('', `Repository: ${name}${repository.url === '' ? '' : ` (${repository.url})`}`);
 		if (repository.localPath === null) {
-			lines.push('Working directory: not configured; locate the local checkout before editing and do not modify the scan cache.');
+			lines.push('Working directory: not configured; locate the local checkout before editing.');
 		} else {
 			lines.push(`Working directory: ${repository.localPath}`);
 			if (repository.localKind === 'managed' && repository.localReady === false) {
@@ -581,6 +581,10 @@ function workingCopySummary(repository: FleetRepository): string {
 		return repository.localReady === false
 			? `<span class="muted">Managed working copy (created on first update): ${code}</span>`
 			: `<span class="muted">Managed working copy: ${code}</span>`;
+	}
+	if (repository.localKind === 'duplicate') {
+		const candidates = (repository.localCandidates ?? [repository.localPath]).map((path) => `<code>${escapeHtml(path)}</code>`).join(', ');
+		return `<span class="muted">Duplicate local working copies: ${candidates}</span>`;
 	}
 	if (repository.localKind === 'discovered') {
 		return `<span class="muted">Discovered working copy: ${code}</span>`;

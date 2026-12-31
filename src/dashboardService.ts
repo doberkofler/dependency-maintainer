@@ -52,6 +52,7 @@ export type DashboardRepository = {
 	readonly localPath: string | null;
 	readonly localKind: WorkingCopyKind | null;
 	readonly localReady: boolean;
+	readonly localCandidates?: readonly string[];
 	readonly private: boolean;
 	readonly archived: boolean;
 	readonly fork: boolean;
@@ -406,6 +407,7 @@ export class DashboardService {
 			localPath: workingCopy?.path ?? null,
 			localKind: workingCopy?.kind ?? null,
 			localReady: workingCopy?.ready ?? false,
+			...(workingCopy?.candidates === undefined ? {} : {localCandidates: workingCopy.candidates}),
 			private: state.repository.private,
 			archived: state.repository.archived,
 			fork: state.repository.fork,
@@ -602,6 +604,7 @@ export class DashboardService {
 			token: this.token,
 			signal,
 			checkRemote,
+			scannedCommit: state.report?.commit ?? null,
 			...(this.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: this.defaultMinimumReleaseAge}),
 		});
 	}
@@ -621,6 +624,7 @@ export class DashboardService {
 	}
 
 	private async executeRefresh(record: JobRecord, spec: RefreshSpec, signal: AbortSignal): Promise<void> {
+		this.workingCopyDiscovery = await discoverWorkingCopies(this.root, this.persistedConfig, signal);
 		const names = spec.repositoryNames;
 		let next = 0;
 		let completed = 0;
@@ -714,6 +718,12 @@ export class DashboardService {
 			if (workingCopy === null) {
 				throw new DashboardError(`${selection.repository} has no local working copy and is read-only.`, 409);
 			}
+			if (workingCopy.kind === 'duplicate') {
+				throw new DashboardError(
+					`Duplicate local working copies found for ${selection.repository}: ${(workingCopy.candidates ?? [workingCopy.path]).join(', ')}. Keep one checkout or configure localPaths.`,
+					409,
+				);
+			}
 			if (!workingCopy.ready && workingCopy.kind !== 'managed') {
 				throw new DashboardError(`Local working copy is unavailable: ${workingCopy.path}.`, 409);
 			}
@@ -794,6 +804,7 @@ export class DashboardService {
 	}
 
 	private async executeUpdate(record: JobRecord, spec: UpdateSpec, signal: AbortSignal): Promise<void> {
+		this.workingCopyDiscovery = await discoverWorkingCopies(this.root, this.persistedConfig, signal);
 		const result: {updated: number; changedFiles: {repository: string; path: string}[]; failures: {repository: string; message: string}[]} =
 			{
 				updated: 0,
@@ -1111,9 +1122,11 @@ export class DashboardService {
 		}
 		if (!workingCopy.ready) {
 			throw new DashboardError(
-				workingCopy.kind === 'managed'
-					? `Managed working copy has not been created yet: ${workingCopy.path}. Start an update or refresh first.`
-					: `Configured local checkout is unavailable: ${workingCopy.path}.`,
+				workingCopy.kind === 'duplicate'
+					? `Duplicate local working copies found: ${(workingCopy.candidates ?? [workingCopy.path]).join(', ')}.`
+					: workingCopy.kind === 'managed'
+						? `Managed working copy has not been created yet: ${workingCopy.path}. Start an update or refresh first.`
+						: `Configured local checkout is unavailable: ${workingCopy.path}.`,
 				409,
 			);
 		}
