@@ -13,6 +13,7 @@ export type Manager = 'npm' | 'pnpm';
 
 const declarations = z.record(z.string(), z.string()).default({});
 const workspacePatterns = z.array(z.string().min(1));
+const catalogEntries = z.record(z.string(), z.string());
 const manifestSchema = z.looseObject({
 	name: z.string().optional(),
 	packageManager: z.string().optional(),
@@ -26,8 +27,11 @@ const manifestSchema = z.looseObject({
 const pnpmWorkspaceSchema = z.object({
 	packages: workspacePatterns.optional(),
 	sharedWorkspaceLockfile: z.boolean().optional(),
+	catalog: catalogEntries.optional(),
+	catalogs: z.record(z.string(), catalogEntries).optional(),
 });
 
+type Catalogs = Readonly<Record<string, Readonly<Record<string, string>>>>;
 export type Manifest = z.output<typeof manifestSchema>;
 export type VerifySource = 'configured' | 'verify' | 'ci';
 export type Scope = {
@@ -39,12 +43,21 @@ export type Scope = {
 	readonly verify: readonly [string, ...string[]] | undefined;
 	readonly verifySource?: VerifySource | undefined;
 	readonly verifyWarning?: string | null | undefined;
+	readonly catalogs?: Catalogs | undefined;
+};
+export type CatalogReference = {
+	readonly section: Section;
+	readonly package: string;
+	readonly catalog: string;
+	readonly reference: string;
+	readonly declared: string;
 };
 export type Project = {
 	readonly directory: string;
 	readonly path: string;
 	readonly manifest: Manifest;
 	readonly scope: Scope;
+	readonly catalogReferences?: readonly CatalogReference[];
 };
 export type Problem = {readonly project: string; readonly message: string};
 export type Inventory = {readonly projects: readonly Project[]; readonly problems: readonly Problem[]};
@@ -55,6 +68,7 @@ type Candidate = {
 	readonly files: ReadonlySet<string>;
 	readonly manifest: Manifest;
 	readonly workspace: readonly string[] | undefined;
+	readonly catalogs: Catalogs;
 };
 
 const ignoredDirectories = new Set(['node_modules', 'bower_components', 'vendor', 'dist', 'build', 'coverage']);
@@ -69,6 +83,10 @@ const lockfiles = {
 
 export function portablePath(parent: string, child: string): string {
 	return relative(parent, child).split(sep).join('/') || '.';
+}
+
+export function catalogReference(project: Project, section: Section, name: string): CatalogReference | undefined {
+	return project.catalogReferences?.find((entry) => entry.section === section && entry.package === name);
 }
 
 export function skipDirectory(name: string): boolean {
@@ -90,14 +108,42 @@ async function readCandidate(directory: string, path: string, files: ReadonlySet
 	const manifest = manifestSchema.parse(JSON.parse(await readFile(join(directory, 'package.json'), 'utf8')));
 	const npm = Array.isArray(manifest.workspaces) ? manifest.workspaces : manifest.workspaces?.packages;
 	let workspace = npm;
+	let catalogs: Catalogs = {};
 	if (files.has('pnpm-workspace.yaml')) {
 		const document = pnpmWorkspaceSchema.parse(parse(await readFile(join(directory, 'pnpm-workspace.yaml'), 'utf8')) ?? {});
 		if (document.sharedWorkspaceLockfile === false) {
 			throw new Error('pnpm workspaces with separate lockfiles are unsupported.');
 		}
 		workspace = document.packages ?? ['**'];
+		catalogs = {...(document.catalogs ?? {}), ...(document.catalog === undefined ? {} : {default: document.catalog})};
 	}
-	return {directory, path, files, manifest, workspace};
+	return {directory, path, files, manifest, workspace, catalogs};
+}
+
+function resolveManifest(manifest: Manifest, catalogs: Catalogs | undefined): {manifest: Manifest; catalogReferences: CatalogReference[]} {
+	const catalogReferences: CatalogReference[] = [];
+	const resolved: Manifest = {
+		...manifest,
+		dependencies: {...manifest.dependencies},
+		devDependencies: {...manifest.devDependencies},
+		optionalDependencies: {...manifest.optionalDependencies},
+		peerDependencies: {...manifest.peerDependencies},
+	};
+	for (const section of sections) {
+		for (const [name, declared] of Object.entries(manifest[section])) {
+			if (!declared.startsWith('catalog:')) {
+				continue;
+			}
+			const catalog = declared.slice('catalog:'.length) || 'default';
+			const value = catalogs?.[catalog]?.[name];
+			if (value === undefined) {
+				continue;
+			}
+			resolved[section][name] = value;
+			catalogReferences.push({section, package: name, catalog, reference: declared, declared: value});
+		}
+	}
+	return {manifest: resolved, catalogReferences};
 }
 
 async function walk(root: string, directory: string, config: Config, candidates: Candidate[], problems: Problem[]): Promise<void> {
@@ -187,6 +233,7 @@ function createScope(candidate: Candidate, config: Config): Scope {
 		verify,
 		...(verifySource === undefined ? {} : {verifySource}),
 		...(verifyWarning === null ? {} : {verifyWarning}),
+		...(Object.keys(candidate.catalogs).length === 0 ? {} : {catalogs: candidate.catalogs}),
 	};
 }
 
@@ -223,7 +270,14 @@ export async function discover(root: string, config: Config): Promise<Inventory>
 			if (candidate !== owner && (memberLock || [...evidence(candidate)].some((manager) => manager !== scope.manager))) {
 				throw new Error(`Workspace member has independent or conflicting manager configuration (workspace: ${owner.path}).`);
 			}
-			projects.push({directory: candidate.directory, path: candidate.path, manifest: candidate.manifest, scope});
+			const resolved = resolveManifest(candidate.manifest, scope.catalogs);
+			projects.push({
+				directory: candidate.directory,
+				path: candidate.path,
+				manifest: resolved.manifest,
+				scope,
+				...(resolved.catalogReferences.length === 0 ? {} : {catalogReferences: resolved.catalogReferences}),
+			});
 		} catch (error) {
 			problems.push({project: candidate.path, message: errorMessage(error)});
 		}

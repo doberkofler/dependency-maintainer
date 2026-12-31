@@ -3,10 +3,11 @@ import {tmpdir} from 'node:os';
 import {basename, dirname, join} from 'node:path';
 
 import {applyEdits, findNodeAtLocation, parseTree, type Edit} from 'jsonc-parser';
+import {parseDocument} from 'yaml';
 
 import {runCommand} from './command.js';
 import {readLock, type Lock} from './lockfile.js';
-import {portablePath, sections, skipDirectory, type Project, type Scope} from './project.js';
+import {catalogReference, portablePath, sections, skipDirectory, type Project, type Scope} from './project.js';
 import {ensureUnchanged, publish, RecoveryRequired, snapshot, type Change, type Snapshot} from './publishFiles.js';
 import {type Update} from './scan.js';
 
@@ -62,7 +63,8 @@ function checkVersions(scope: Scope, lock: Lock, planned: readonly Planned[], ph
 	for (const {project, update} of planned) {
 		const locked = lock(portablePath(scope.directory, project.directory), update.section, update.package);
 		const version = phase === 'original' ? update.current : update.target;
-		const specifier = phase === 'original' ? update.declared : update.replacement;
+		const reference = catalogReference(project, update.section, update.package);
+		const specifier = reference?.reference ?? (phase === 'original' ? update.declared : update.replacement);
 		if (!locked || locked.version !== version || locked.specifier !== specifier) {
 			throw new Error(
 				`${project.path}: ${update.package} must resolve to ${version} with declaration ${specifier}; rerun check and review.`,
@@ -90,18 +92,54 @@ function editManifest(text: string, file: string, updates: readonly Update[], ex
 	return Buffer.from(applyEdits(text, edits));
 }
 
+function editCatalog(text: string, file: string, planned: readonly Planned[], exact: boolean): Buffer {
+	const document = parseDocument(text);
+	const [error] = document.errors;
+	if (error) {
+		throw new Error(`Could not read workspace catalog: ${file}: ${error.message}`);
+	}
+	const seen = new Set<string>();
+	for (const {project, update} of planned) {
+		const reference = catalogReference(project, update.section, update.package);
+		if (!reference) {
+			throw new Error(`${update.id}: catalog reference disappeared during the update.`);
+		}
+		const path = reference.catalog === 'default' ? ['catalog', update.package] : ['catalogs', reference.catalog, update.package];
+		const key = JSON.stringify(path);
+		if (seen.has(key)) {
+			continue;
+		}
+		seen.add(key);
+		if (document.getIn(path) !== update.declared) {
+			throw new Error(`${update.id}: declaration changed during the update.`);
+		}
+		document.setIn(path, exact ? update.target : update.replacement);
+	}
+	return Buffer.from(document.toString());
+}
+
 async function manifestChanges(
 	stage: string,
 	planned: readonly Planned[],
 ): Promise<readonly {file: string; exact: Snapshot; final: Snapshot}[]> {
 	const manifests = new Map<string, Update[]>();
-	for (const {project, update} of planned) {
-		const file = join(stage, project.path, 'package.json');
-		const updates = manifests.get(file) ?? [];
-		updates.push(update);
-		manifests.set(file, updates);
+	const catalogs = new Map<string, Planned[]>();
+	for (const item of planned) {
+		const {project, update} = item;
+		const reference = catalogReference(project, update.section, update.package);
+		if (reference) {
+			const file = join(stage, project.scope.path, 'pnpm-workspace.yaml');
+			const catalogUpdates = catalogs.get(file) ?? [];
+			catalogUpdates.push(item);
+			catalogs.set(file, catalogUpdates);
+		} else {
+			const file = join(stage, project.path, 'package.json');
+			const updates = manifests.get(file) ?? [];
+			updates.push(update);
+			manifests.set(file, updates);
+		}
 	}
-	return Promise.all(
+	const manifestUpdates = await Promise.all(
 		[...manifests].map(async ([file, updates]) => {
 			const original = await snapshot(file);
 			if (!original) {
@@ -115,10 +153,31 @@ async function manifestChanges(
 			};
 		}),
 	);
+	const catalogUpdates = await Promise.all(
+		[...catalogs].map(async ([file, updates]) => {
+			const original = await snapshot(file);
+			if (!original) {
+				throw new Error(`Could not read workspace catalog: ${file}`);
+			}
+			const text = original.bytes.toString('utf8');
+			return {
+				file,
+				exact: {...original, bytes: editCatalog(text, file, updates, true)},
+				final: {...original, bytes: editCatalog(text, file, updates, false)},
+			};
+		}),
+	);
+	return [...manifestUpdates, ...catalogUpdates];
 }
 
 function checkUnselected(before: Lock, after: Lock, projects: readonly Project[], planned: readonly Planned[]): void {
 	const selected = new Set(planned.map(({update}) => update.id));
+	const selectedCatalogs = new Set(
+		planned.flatMap(({project, update}) => {
+			const reference = catalogReference(project, update.section, update.package);
+			return reference ? [`${project.scope.path}:${reference.catalog}:${update.package}`] : [];
+		}),
+	);
 	for (const project of projects) {
 		const member = portablePath(project.scope.directory, project.directory);
 		const dependencies = sections
@@ -127,6 +186,10 @@ function checkUnselected(before: Lock, after: Lock, projects: readonly Project[]
 		for (const {section, name} of dependencies) {
 			const id = `${project.path}:${section}:${name}`;
 			if (!selected.has(id)) {
+				const reference = catalogReference(project, section, name);
+				if (reference && selectedCatalogs.has(`${project.scope.path}:${reference.catalog}:${name}`)) {
+					continue;
+				}
 				const previous = before(member, section, name);
 				const next = after(member, section, name);
 				if (previous?.version !== next?.version || previous?.specifier !== next?.specifier) {
@@ -202,8 +265,12 @@ function editablePaths(groups: ReadonlyMap<Scope, Planned[]>): Set<string> {
 			throw new Error(`No lockfile for ${scope.path}.`);
 		}
 		paths.add(join(scope.path, scope.lockfile));
-		for (const {project} of plans) {
-			paths.add(join(project.path, 'package.json'));
+		for (const {project, update} of plans) {
+			if (catalogReference(project, update.section, update.package)) {
+				paths.add(join(scope.path, 'pnpm-workspace.yaml'));
+			} else {
+				paths.add(join(project.path, 'package.json'));
+			}
 		}
 	}
 	return paths;

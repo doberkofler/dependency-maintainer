@@ -5,7 +5,7 @@ import {z} from 'zod';
 import {runCommand} from './command.js';
 import {errorMessage, type Config} from './config.js';
 import {readLock, type Lock} from './lockfile.js';
-import {portablePath, sections, type Inventory, type Problem, type Project, type Scope, type Section} from './project.js';
+import {catalogReference, portablePath, sections, type Inventory, type Problem, type Project, type Scope, type Section} from './project.js';
 
 type Declaration = {
 	readonly id: string;
@@ -684,8 +684,10 @@ function taskQueue(
 				if (!lock || !policy) {
 					return;
 				}
+				const reference = catalogReference(project, declaration.section, declaration.package);
+				const expectedSpecifier = reference?.reference ?? declaration.declared;
 				const locked = lock(member, declaration.section, declaration.package);
-				if (!locked || locked.specifier !== declaration.declared) {
+				if (!locked || locked.specifier !== expectedSpecifier) {
 					throw new Error('No matching locked version. Refresh the lockfile with your package manager first.');
 				}
 				if (locked.version === null) {

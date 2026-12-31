@@ -247,6 +247,43 @@ test('pnpm applies a selected workspace member update and verifies from the lock
 	assert.match(await readFile(join(root, 'pnpm-lock.yaml'), 'utf8'), /specifier: 1\.1\.0/);
 });
 
+test('pnpm catalogs are scanned and updated once for all workspace members', async (context) => {
+	const registry = await fixtureRegistry(context);
+	const root = await temporary(context);
+	await writeFile(join(root, '.npmrc'), `registry=${registry.url}\nstore-dir=.store\n`);
+	await writeFile(join(root, 'package.json'), '{"name":"example-root","private":true}\n');
+	await writeFile(join(root, 'pnpm-workspace.yaml'), `packages:\n  - packages/*\n\ncatalog:\n  ${name}: 1.0.0\n`);
+	for (const member of ['web', 'api']) {
+		const path = join(root, 'packages', member);
+		await mkdir(path, {recursive: true});
+		await writeFile(join(path, 'package.json'), JSON.stringify({name: member, dependencies: {[name]: 'catalog:'}}));
+	}
+	await writeFile(join(root, 'dependency-maintainer.config.json'), JSON.stringify({verify: ['node', '-e', '']}));
+	await exec('pnpm', ['install', '--lockfile-only', '--ignore-scripts'], {cwd: root});
+	registry.publish();
+	const checked = await run(root, 'check', '--json');
+	assert.equal(checked.code, 0, checked.stderr || checked.stdout);
+	const report = fixtureReport.parse(JSON.parse(checked.stdout));
+	assert.equal(report.problems.length, 0);
+	assert.deepEqual(
+		report.findings
+			.map((item) => ({id: item.id, status: item.status, current: item.current}))
+			.sort((left, right) => left.id.localeCompare(right.id)),
+		[
+			{id: `packages/api:dependencies:${name}`, status: 'update', current: '1.0.0'},
+			{id: `packages/web:dependencies:${name}`, status: 'update', current: '1.0.0'},
+		],
+	);
+	const applied = await run(root, 'update', `packages/web:dependencies:${name}`, '--apply');
+	assert.equal(applied.code, 0, applied.stderr || applied.stdout);
+	assert.match(applied.stdout, /Updated pnpm-workspace\.yaml/);
+	assert.match(await readFile(join(root, 'pnpm-workspace.yaml'), 'utf8'), new RegExp(`${name}: 1\\.1\\.0`));
+	assert.match(await readFile(join(root, 'packages/web/package.json'), 'utf8'), /"catalog:"/);
+	assert.match(await readFile(join(root, 'packages/api/package.json'), 'utf8'), /"catalog:"/);
+	const lock = await readFile(join(root, 'pnpm-lock.yaml'), 'utf8');
+	assert.match(lock, /specifier: 'catalog:'\n\s+version: 1\.1\.0/);
+});
+
 test('pnpm hides updates that are still inside the minimum release age', async (context) => {
 	const registry = await fixtureRegistry(context, ['1.0.0', '1.1.0', '1.2.0']);
 	const root = await temporary(context);

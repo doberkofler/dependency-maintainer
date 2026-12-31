@@ -75,6 +75,30 @@ test('verification scripts are detected with verify preferred and ci as a warned
 	expect(projects[0]?.scope.verifyWarning).toBeUndefined();
 });
 
+test('pnpm workspace catalogs resolve default and named dependency references', async (context) => {
+	const root = await temporary(context);
+	await writeFile(join(root, 'package.json'), JSON.stringify({name: 'root', private: true, packageManager: 'pnpm@12'}));
+	await writeFile(
+		join(root, 'pnpm-workspace.yaml'),
+		'packages:\n  - packages/*\n\ncatalog:\n  zod: 4.6.7\n\ncatalogs:\n  legacy:\n    typescript: 7.1.2\n',
+	);
+	const path = join(root, 'packages', 'app');
+	await mkdir(path, {recursive: true});
+	await writeFile(
+		join(path, 'package.json'),
+		JSON.stringify({name: 'app', dependencies: {zod: 'catalog:'}, devDependencies: {typescript: 'catalog:legacy', other: '^1.0.0'}}),
+	);
+	const {projects, problems} = await discover(root, configSchema.parse({}));
+	expect(problems).toEqual([]);
+	const app = projects.find((project) => project.path === 'packages/app');
+	expect(app?.manifest.dependencies).toEqual({zod: '4.6.7'});
+	expect(app?.manifest.devDependencies).toEqual({typescript: '7.1.2', other: '^1.0.0'});
+	expect(app?.catalogReferences).toEqual([
+		{section: 'dependencies', package: 'zod', catalog: 'default', reference: 'catalog:', declared: '4.6.7'},
+		{section: 'devDependencies', package: 'typescript', catalog: 'legacy', reference: 'catalog:legacy', declared: '7.1.2'},
+	]);
+});
+
 test.for([
 	{manifest: {packageManager: 'invalid'}, error: 'Invalid packageManager'},
 	{manifest: {packageManager: 'yarn@4'}, error: 'Unsupported or conflicting'},
