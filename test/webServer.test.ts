@@ -1316,7 +1316,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	const manual: Finding = {...update('manual-package'), status: 'manual', reason: 'No "verify" or "ci" script found.'};
 	const dashboardRepo = {
 		name: 'sample',
-		url: '',
+		url: 'https://github.com/owner/sample',
 		localPath: '/work/sample',
 		localKind: 'discovered',
 		localReady: true,
@@ -1439,6 +1439,11 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 		hiddenLinkedHtml,
 		/<p class="repo-path"><button type="button" class="copy-path" data-action="copy-path" data-path="\/work\/sample" title="Copy path" aria-label="Copy path \/work\/sample"><code>\/work\/sample<\/code><\/button><\/p>/,
 	);
+	assert.match(
+		hiddenLinkedHtml,
+		/<p class="repo-url"><span class="muted">GitHub<\/span> <a href="https:\/\/github.com\/owner\/sample" rel="noreferrer">https:\/\/github.com\/owner\/sample<\/a><button type="button" class="copy-path" data-action="copy-path" data-path="https:\/\/github.com\/owner\/sample" title="Copy GitHub URL" aria-label="Copy GitHub URL https:\/\/github.com\/owner\/sample">Copy URL<\/button><\/p>/,
+	);
+	assert.doesNotMatch(hiddenLinkedHtml, /View on GitHub/);
 	assert.match(hiddenLinkedHtml, /Discovered working copy<\/span>/);
 	assert.match(hiddenLinkedHtml, /pnpm · workspace root \. · pnpm-lock\.yaml/);
 	assert.match(hiddenLinkedHtml, /Scan incomplete \(3 blocking diagnostics\)/);

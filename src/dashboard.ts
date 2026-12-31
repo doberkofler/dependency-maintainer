@@ -670,7 +670,7 @@ function repositoryCard(repository: FleetRepository): string {
 				...(repository.fork ? ['fork'] : []),
 			];
 	const body = [
-		`<div class="repo-links">${local ? '' : `<a href="${escapeHtml(repository.url)}">View on GitHub</a>`}${workingCopySummary(repository)}</div>`,
+		`<div class="repo-links">${local ? '' : `<a href="${escapeHtml(repository.url)}">${escapeHtml(repository.url)}</a>`}${workingCopySummary(repository)}</div>`,
 		selectable > 0
 			? `<div class="repo-actions"><label class="repository-select-label"><input type="checkbox" class="repository-select" aria-label="Select updates in ${escapeHtml(repository.name)}"> Select repository updates</label><button type="button" class="repo-copy" data-label="Copy AI prompt" data-copy-repository="${escapeHtml(repository.name)}" data-copy-kind="ai" disabled>Copy AI prompt</button><button type="button" class="repo-copy" data-label="Copy CLI commands" data-copy-repository="${escapeHtml(repository.name)}" data-copy-kind="cli" disabled>Copy CLI commands</button></div>`
 			: '',

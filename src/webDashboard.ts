@@ -220,6 +220,9 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .repo-counts { color: var(--muted); font-size: .77rem; }
 .repo-meta { color: var(--muted); font-size: .76rem; }
 .repo-path { margin: 0 0 12px; }
+.repo-url { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 6px; }
+.repo-url a { font-weight: 600; overflow-wrap: anywhere; }
+.repo-url .copy-path { color: var(--muted); font-size: .78rem; text-decoration: underline; }
 .copy-path { max-width: 100%; justify-content: flex-start; padding: 0; border: 0; background: none; color: inherit; text-align: left; white-space: normal; cursor: copy; box-shadow: none; }
 .copy-path:hover:not(:disabled) { background: none; }
 .copy-path:hover code { color: var(--accent); text-decoration: underline; }
@@ -1345,6 +1348,9 @@ const clientScript = `<script>
 			? '<details class="technical"><summary>Metadata warnings (' + report.warnings.length + ')</summary><ul>' + report.warnings.map((warning) => '<li>' + esc(warning) + '</li>').join('') + '</ul></details>'
 			: '';
 		const updateTitle = canUpdateRepo ? '' : ' title="' + esc(blockers[0] || 'No eligible automatic updates.') + '"';
+		const urlLine = repo.url
+			? '<p class="repo-url"><span class="muted">GitHub</span> <a href="' + esc(repo.url) + '" rel="noreferrer">' + esc(repo.url) + '</a><button type="button" class="copy-path" data-action="copy-path" data-path="' + esc(repo.url) + '" title="Copy GitHub URL" aria-label="Copy GitHub URL ' + esc(repo.url) + '">Copy URL</button></p>'
+			: '';
 		const pathLine = repo.localPath
 			? '<p class="repo-path"><button type="button" class="copy-path" data-action="copy-path" data-path="' + esc(repo.localPath) + '" title="Copy path" aria-label="Copy path ' + esc(repo.localPath) + '"><code>' + esc(repo.localPath) + '</code></button></p>'
 			: '';
@@ -1352,8 +1358,9 @@ const clientScript = `<script>
 			+ '<div class="repo-detail-head"><div class="repo-heading">' + repositoryStatusHtml(report, status, activity, repo.busy) + gitStatusHtml(repo) + '</div>'
 			+ '<span class="repo-counts">' + esc(counts(repo)) + '</span></div>'
 			+ '<p class="repo-meta muted">' + meta.join(' · ') + '</p>'
+			+ urlLine
 			+ pathLine
-			+ '<div class="repo-toolbar"><div class="repo-links">' + (repo.url ? '<a href="' + esc(repo.url) + '" rel="noreferrer">View on GitHub</a>' : '')
+			+ '<div class="repo-toolbar"><div class="repo-links">'
 			+ (repo.writable
 				? '<span class="muted' + (gitReady(repo) ? '' : ' git-warning') + '">'
 					+ (gitReady(repo)

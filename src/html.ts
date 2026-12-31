@@ -231,7 +231,7 @@ function repositoryDetails(repository: FleetRepository): string {
 	const reason = repository.reason === null || repository.status === 'unsupported' ? '' : ` · ${escapeHtml(repository.reason)}`;
 	const status = `${statusText(repository.status)}${reason}`;
 	return `<section id="${escapeHtml(repositoryAnchor(repository))}" style="${card}"><h2 style="margin:0 0 4px;font-size:17px">${escapeHtml(repository.name)}</h2>
-<p style="margin:0 0 4px;font-size:13px">${status} · <a href="${escapeHtml(repository.url)}" style="${linkStyle}">View on GitHub</a></p>
+<p style="margin:0 0 4px;font-size:13px">${status} · <a href="${escapeHtml(repository.url)}" style="${linkStyle}">${escapeHtml(repository.url)}</a></p>
 ${parts.join('')}</section>`;
 }
 

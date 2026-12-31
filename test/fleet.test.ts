@@ -479,7 +479,7 @@ test('fleet check defaults to the authenticated owner and renders a digest witho
 	assert.match(html, /<section id="repo-sample-repo"/);
 	assert.match(html, /<section id="repo-archived-repo"/);
 	assert.match(html, /<section id="repo-private-repo"/);
-	assert.match(html, /View on GitHub/);
+	assert.match(html, /https:\/\/github.example\/fleet-owner\/sample-repo/);
 	assert.match(html, /Copy AI prompt/);
 	assert.match(html, /Prod · \./);
 });
