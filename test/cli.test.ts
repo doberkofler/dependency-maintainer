@@ -256,7 +256,7 @@ test('--apply requires a clean synchronized Git checkout and refuses collateral 
 	assert.equal((await exec('git', ['--git-dir', remote, 'rev-parse', 'main'])).stdout.trim(), localHead);
 });
 
-test('--defer postpones matching updates for a single run', async (context) => {
+test('--defer defers matching updates for a single run', async (context) => {
 	const registry = await fixtureRegistry(context);
 	const root = await temporary(context);
 	await writeFile(join(root, '.npmrc'), `registry=${registry.url}\ncache=${join(root, '.cache')}\n`);
@@ -265,14 +265,14 @@ test('--defer postpones matching updates for a single run', async (context) => {
 	await exec('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], {cwd: root});
 	registry.publish();
 	const findings = z.object({findings: z.array(z.object({status: z.string(), target: z.string().optional(), reason: z.string()}))});
-	const deferred = findings.parse(JSON.parse((await run(root, 'check', '--json', '--defer', `${name}@2`)).stdout));
-	assert.equal(deferred.findings[0]?.status, 'update');
-	assert.equal(deferred.findings[0]?.target, '1.1.0');
-	assert.match(deferred.findings[0]?.reason ?? '', /Postponed by --defer/);
-	const postponed = findings.parse(JSON.parse((await run(root, 'check', '--json', '--defer', name)).stdout));
-	assert.equal(postponed.findings[0]?.status, 'deferred');
-	assert.equal(postponed.findings[0]?.target, undefined);
-	assert.equal(postponed.findings[0]?.reason, 'Postponed by --defer.');
+	const lowerTarget = findings.parse(JSON.parse((await run(root, 'check', '--json', '--defer', `${name}@2`)).stdout));
+	assert.equal(lowerTarget.findings[0]?.status, 'update');
+	assert.equal(lowerTarget.findings[0]?.target, '1.1.0');
+	assert.match(lowerTarget.findings[0]?.reason ?? '', /Deferred by --defer/);
+	const deferred = findings.parse(JSON.parse((await run(root, 'check', '--json', '--defer', name)).stdout));
+	assert.equal(deferred.findings[0]?.status, 'deferred');
+	assert.equal(deferred.findings[0]?.target, undefined);
+	assert.equal(deferred.findings[0]?.reason, 'Deferred by --defer.');
 	const invalid = await run(root, 'check', '--defer', `${name}@`);
 	assert.equal(invalid.code, 1);
 	assert.match(invalid.stderr, /Invalid --defer value/);

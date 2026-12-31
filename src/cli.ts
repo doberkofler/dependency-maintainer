@@ -44,7 +44,7 @@ const HELP = `Usage: dependency-maintainer <command> [options]
   --mail                       Email the fleet digest (fleet check only)
   --default-minimum-release-age <minutes>
                                Fallback when pnpm reports no minimum release age
-  --defer <package[@range]>    Postpone matching updates (repeatable, e.g. typescript@7)
+  --defer <package[@range]>    Defer matching updates (repeatable, e.g. typescript@7)
   -h, --help                   Show this help
   -v, --version                Show the version
 

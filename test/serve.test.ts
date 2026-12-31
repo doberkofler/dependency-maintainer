@@ -320,47 +320,17 @@ test('fleet serve scans a mapped local checkout, updates, refreshes, persists de
 	);
 	assert(finding);
 
-	const deferred = await post('/api/defer', {
+	const deniedDefer = await post('/api/defer', {
 		repository: packageName,
 		package: packageName,
 		project: '.',
 		to: '*',
 		reason: 'Wait for a manual check.',
 	});
-	assert.equal(deferred.status, 202, JSON.stringify(deferred.body));
-	const deferredState = await waitFor(async () => {
-		const current = await getState();
-		const active = current.jobs.some((job) => job.status === 'queued' || job.status === 'running');
-		const dependency = current.repositories
-			.find(({name}) => name === packageName)
-			?.report?.findings.find(({package: item}) => item === packageName);
-		return !active && dependency?.status === 'deferred' ? current : null;
-	});
-	assert.equal(deferredState.repositories.find(({name}) => name === packageName)?.deferRules[0]?.reason, 'Wait for a manual check.');
-	const storedConfig = JSON.parse(await readFile(join(fleetRoot, 'dependency-maintainer.fleet.json'), 'utf8')) as {
-		localPaths: Record<string, string>;
-		repositories: {scanOverrides: Record<string, {defer: {package: string}[]}>};
-	};
-	assert.equal(storedConfig.localPaths[packageName], repoRoot);
-	assert.equal(storedConfig.repositories.scanOverrides[packageName]?.defer[0]?.package, packageName);
-
-	const removed = await post('/api/defer', {repository: packageName, index: 0}, 'DELETE');
-	assert.equal(removed.status, 202, JSON.stringify(removed.body));
-	const restored = await waitFor(async () => {
-		const current = await getState();
-		const active = current.jobs.some((job) => job.status === 'queued' || job.status === 'running');
-		const dependency = current.repositories
-			.find(({name}) => name === packageName)
-			?.report?.findings.find(({package: item}) => item === packageName);
-		return !active && dependency?.status === 'update' ? current : null;
-	});
-	const restoredFinding = restored.repositories
-		.find(({name}) => name === packageName)
-		?.report?.findings.find(({package: item}) => item === packageName);
-	assert(restoredFinding);
+	assert.equal(deniedDefer.status, 404);
 
 	const updateResponse = await post('/api/update', {
-		selection: [{repository: packageName, id: restoredFinding.id, target: restoredFinding.target}],
+		selection: [{repository: packageName, id: finding.id, target: finding.target}],
 	});
 	assert.equal(updateResponse.status, 202, JSON.stringify(updateResponse.body));
 	const updateJob = z.object({job: z.object({id: z.string()})}).parse(updateResponse.body).job;

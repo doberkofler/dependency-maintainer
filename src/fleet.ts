@@ -26,7 +26,7 @@ import {
 	type WorkingCopyKind,
 } from './workingCopy.js';
 
-export type FleetStatus = 'updates' | 'review' | 'blocked' | 'deferred' | 'clean' | 'unsupported' | 'skipped' | 'error';
+export type FleetStatus = 'updates' | 'review' | 'clean' | 'unsupported' | 'skipped' | 'error';
 
 export type FleetTotals = {
 	readonly projects: number;
@@ -117,7 +117,7 @@ const emptyTotals: FleetTotals = {
 	problems: 0,
 };
 
-/** Classifies a repository from its scan results. Blocked repositories have no actionable update or review-required finding. */
+/** Classifies a repository from its scan results. Only actionable or review-required findings need attention. */
 export function repositoryStatus(projects: number, findings: readonly Pick<Finding, 'status'>[], problems: number): FleetStatus {
 	if (problems > 0) {
 		return 'error';
@@ -130,12 +130,6 @@ export function repositoryStatus(projects: number, findings: readonly Pick<Findi
 	}
 	if (findings.some(({status}) => status === 'manual' || status === 'unsupported')) {
 		return 'review';
-	}
-	if (findings.some(({status}) => status === 'blocked')) {
-		return 'blocked';
-	}
-	if (findings.some(({status}) => status === 'deferred')) {
-		return 'deferred';
 	}
 	return 'clean';
 }
@@ -504,7 +498,6 @@ export function fleetProblems(report: FleetReport): number {
 
 export function fleetAttention(report: FleetReport): readonly FleetRepository[] {
 	return report.repositories.filter(
-		(repository) =>
-			repository.status === 'error' || repository.status === 'review' || repository.status === 'blocked' || repository.checks === 'failure',
+		(repository) => repository.status === 'error' || repository.status === 'review' || repository.checks === 'failure',
 	);
 }

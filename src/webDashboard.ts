@@ -241,7 +241,7 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .repo-meta .git-warning { color: var(--warn); }
 .status-pending, .status-queued, .status-running { color: var(--accent); background: var(--accent-soft); }
 .status-clean, .status-succeeded { color: var(--good); background: var(--good-soft); }
-.status-blocked, .status-error, .status-failed { color: var(--bad); background: var(--bad-soft); }
+.status-error, .status-failed { color: var(--bad); background: var(--bad-soft); }
 a { color: var(--accent); text-decoration: none; font-weight: 550; }
 a:hover { text-decoration: underline; }
 code { padding: 1px 5px; border-radius: 5px; background: var(--code); color: var(--ink-2); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .78em; overflow-wrap: anywhere; }
@@ -264,8 +264,7 @@ tbody tr:hover { background: var(--surface-2); }
 .action { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: .69rem; font-weight: 700; letter-spacing: .02em; }
 .action-update { color: var(--good); background: var(--good-soft); }
 .action-manual { color: var(--warn); background: var(--warn-soft); }
-.action-blocked { color: var(--bad); background: var(--bad-soft); }
-.action-acknowledged { color: var(--muted); background: var(--code); }
+.action-blocked, .action-deferred, .action-acknowledged { color: var(--muted); background: var(--code); }
 .reason { margin: 5px 0 0; color: var(--muted); font-size: .77rem; }
 .row-actions { gap: 5px; margin-top: 8px; }
 .row-actions button { padding: 5px 8px; font-size: .75rem; }
@@ -380,7 +379,7 @@ const clientScript = `<script>
 	const dashboardPrompt = ${dashboardPrompt.toString()};
 	const dashboardCommands = ${dashboardCommands.toString()};
 	const dashboardCliBlockReason = ${dashboardCliBlockReason.toString()};
-	const statusLabels = {updates: 'Updates available', review: 'Needs review', blocked: 'Blocked', deferred: 'Postponed', clean: 'Up to date', unsupported: 'No npm/pnpm project', skipped: 'Skipped', error: 'Scan incomplete'};
+	const statusLabels = {updates: 'Updates available', review: 'Needs review', clean: 'Up to date', unsupported: 'No npm/pnpm project', skipped: 'Skipped', error: 'Scan incomplete'};
 	const sectionLabels = {dependencies: 'Prod', devDependencies: 'Dev', optionalDependencies: 'Optional', peerDependencies: 'Peer'};
 	const jobStatusLabels = {queued: 'Queued', running: 'Running', succeeded: 'Succeeded', failed: 'Failed', cancelled: 'Cancelled'};
 	const repositoriesEl = document.querySelector('#repositories');
@@ -579,7 +578,7 @@ const clientScript = `<script>
 	}
 
 	function isSelectableFinding(finding) {
-		return finding.status === 'update' || finding.status === 'manual' || finding.status === 'blocked';
+		return finding.status === 'update' || finding.status === 'manual';
 	}
 
 	function selectableFindings(repo) {
@@ -728,7 +727,7 @@ const clientScript = `<script>
 
 	function attentionRepo(repo) {
 		const report = repo.report;
-		return Boolean(report && (report.status === 'error' || report.status === 'updates' || report.status === 'review' || report.status === 'blocked' || report.checks === 'failure'));
+		return Boolean(report && (report.status === 'error' || report.status === 'updates' || report.status === 'review' || report.checks === 'failure'));
 	}
 
 	function gitReady(repo) {
@@ -846,16 +845,8 @@ const clientScript = `<script>
 		const ready = report.findings.filter((finding) => finding.status === 'update').length;
 		if (blockers.length === 0 && ready === 0) {
 			const review = report.findings.filter((finding) => finding.status === 'manual' || finding.status === 'unsupported').length;
-			const blocked = report.findings.filter((finding) => finding.status === 'blocked').length;
-			const reasons = [];
 			if (review > 0) {
-				reasons.push(review + ' dependenc' + (review === 1 ? 'y requires' : 'ies require') + ' review');
-			}
-			if (blocked > 0) {
-				reasons.push(blocked + ' dependenc' + (blocked === 1 ? 'y is' : 'ies are') + ' blocked');
-			}
-			if (reasons.length > 0) {
-				blockers.push('No automatic updates are ready: ' + reasons.join('; ') + '.');
+				blockers.push('No automatic updates are ready: ' + review + ' dependenc' + (review === 1 ? 'y requires' : 'ies require') + ' review.');
 			}
 		}
 		return blockers;
@@ -1007,10 +998,10 @@ const clientScript = `<script>
 			parts.push(review + ' review' + (review === 1 ? '' : 's'));
 		}
 		if (blocked > 0) {
-			parts.push(blocked + ' blocked');
+			parts.push(blocked + ' waiting for compatibility');
 		}
 		if (deferred > 0) {
-			parts.push(deferred + ' postponed');
+			parts.push(deferred + ' deferred');
 		}
 		const blockingCount = blockingProblemCount(report);
 		if (blockingCount > 0) {
@@ -1038,7 +1029,7 @@ const clientScript = `<script>
 			if (filter === 'attention') {
 				statusMatch =
 					attention ||
-					projectStatuses.some((projectStatusValue) => ['updates', 'review', 'blocked', 'error'].includes(projectStatusValue));
+					projectStatuses.some((projectStatusValue) => ['updates', 'review', 'error'].includes(projectStatusValue));
 			} else if (filter !== 'all') {
 				statusMatch = status === filter || projectStatuses.includes(filter);
 			}
@@ -1098,19 +1089,17 @@ const clientScript = `<script>
 		} else if (canUpdate) {
 			actions.push('<button type="button" class="primary" data-action="update-one" data-repository="' + esc(repo.name) + '" data-id="' + esc(finding.id) + '" data-target="' + esc(finding.target) + '">Update</button>');
 		}
-		const canPostpone = report.status !== 'skipped' && !repo.busy && finding.status !== 'linked' && finding.status !== 'unsupported' && finding.status !== 'acknowledged';
-		if (canPostpone) {
-			actions.push('<button type="button" data-action="postpone" data-repository="' + esc(repo.name) + '" data-id="' + esc(finding.id) + '">Postpone</button>');
-		}
 		const action = finding.status === 'update'
 			? (canUpdate ? 'Ready' : 'Compatible')
 			: finding.status === 'manual'
 				? 'Review'
 				: finding.status === 'blocked'
-					? 'Blocked'
-					: finding.status === 'acknowledged'
-						? 'Acknowledged'
-						: finding.status;
+					? 'Waiting for compatibility'
+					: finding.status === 'deferred'
+						? 'Deferred'
+						: finding.status === 'acknowledged'
+							? 'Acknowledged'
+							: finding.status;
 		const showRowBlocker = rowBlocker && blockingProblemCount(report) === 0;
 		return '<tr>'
 			+ '<td class="select-cell">' + selector + '</td>'
@@ -1149,12 +1138,6 @@ const clientScript = `<script>
 		}
 		if (findings.some((finding) => finding.status === 'manual' || finding.status === 'unsupported')) {
 			return 'review';
-		}
-		if (findings.some((finding) => finding.status === 'blocked')) {
-			return 'blocked';
-		}
-		if (findings.some((finding) => finding.status === 'deferred')) {
-			return 'deferred';
 		}
 		return 'clean';
 	}
@@ -1226,8 +1209,8 @@ const clientScript = `<script>
 		if (repo.deferRules.length === 0 && localRules.length === 0) {
 			return '';
 		}
-		const items = repo.deferRules.map((rule) => '<li><code>' + esc(rule.package) + '</code>' + (rule.project ? ' in <code>' + esc(rule.project) + '</code>' : '') + ' postponed to <code>' + esc(rule.to) + '</code>: ' + esc(rule.reason) + ' <button type="button" data-action="remove-defer" data-repository="' + esc(repo.name) + '" data-index="' + rule.index + '"' + (repo.busy ? ' disabled' : '') + '>Remove rule</button></li>');
-		const configuredItems = localRules.map((entry) => '<li><code>' + esc(entry.rule.package) + '</code>' + (entry.rule.project ? ' in <code>' + esc(entry.rule.project) + '</code>' : '') + ' postponed to <code>' + esc(entry.rule.to) + '</code>: ' + esc(entry.rule.reason) + ' <span class="scope-badge">Repository config</span></li>');
+		const items = repo.deferRules.map((rule) => '<li><code>' + esc(rule.package) + '</code>' + (rule.project ? ' in <code>' + esc(rule.project) + '</code>' : '') + ' deferred to <code>' + esc(rule.to) + '</code>: ' + esc(rule.reason) + '</li>');
+		const configuredItems = localRules.map((entry) => '<li><code>' + esc(entry.rule.package) + '</code>' + (entry.rule.project ? ' in <code>' + esc(entry.rule.project) + '</code>' : '') + ' deferred to <code>' + esc(entry.rule.to) + '</code>: ' + esc(entry.rule.reason) + ' <span class="scope-badge">Repository config</span></li>');
 		return '<section class="defer-rules"><strong>Persistent defer rules</strong><ul>' + configuredItems.concat(items).join('') + '</ul></section>';
 	}
 
@@ -1305,7 +1288,7 @@ const clientScript = `<script>
 		const status = report ? report.status : 'pending';
 		const activity = activityLabel(repo);
 		const selectableCount = selectableFindings(repo).length;
-		const review = report ? report.findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked' || finding.status === 'unsupported').length : 0;
+		const review = report ? report.findings.filter((finding) => finding.status === 'manual' || finding.status === 'unsupported').length : 0;
 		const updates = report ? report.totals.eligible : 0;
 		const problems = report ? blockingProblemCount(report) : 0;
 		const numberCell = (value) => (value > 0 ? String(value) : '<span class="muted">—</span>');
@@ -1345,7 +1328,7 @@ const clientScript = `<script>
 		const status = projectStatus(report, project);
 		const findings = report ? report.findings.filter((finding) => finding.project === project.path) : [];
 		const updates = findings.filter((finding) => finding.status === 'update').length;
-		const review = findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked' || finding.status === 'unsupported').length;
+		const review = findings.filter((finding) => finding.status === 'manual' || finding.status === 'unsupported').length;
 		const problems = projectProblemsFor(report, project).length;
 		const numberCell = (value) => (value > 0 ? String(value) : '<span class="muted">—</span>');
 		const label = project.path === '.' ? 'Root project' : project.path;
@@ -1402,7 +1385,7 @@ const clientScript = `<script>
 				+ '<span><strong>' + readyCount + '</strong><small>Ready</small></span>'
 				+ '<span><strong>' + Math.max(0, compatibleCount - readyCount) + '</strong><small>Compatible</small></span>'
 				+ '<span><strong>' + reviewCount + '</strong><small>Review</small></span>'
-				+ '<span><strong>' + blockedCount + '</strong><small>Blocked</small></span>'
+				+ '<span><strong>' + blockedCount + '</strong><small>Waiting for compatibility</small></span>'
 				+ '<span><strong>' + blockingCount + '</strong><small>Problems</small></span>'
 				+ '</div>'
 			: '';
@@ -1673,7 +1656,7 @@ const clientScript = `<script>
 		const requiringReview = list.filter((item) => item.status !== 'update').length;
 		if (requiringReview > 0) {
 			warningParts.push(requiringReview + (requiringReview === 1 ? ' requires review' : ' require review'));
-			hints.push('Manual-review and blocked selections are included in AI prompts but are not applied by Update selected.');
+			hints.push('Manual-review selections are included in AI prompts but are not applied by Update selected.');
 		}
 		if (blockedReason) {
 			warningParts.push('CLI commands unavailable');
@@ -1702,7 +1685,6 @@ const clientScript = `<script>
 			updates: findings.filter((finding) => finding.status === 'update').length,
 			review: findings.filter((finding) => finding.status === 'manual' || finding.status === 'unsupported').length,
 			blocked: findings.filter((finding) => finding.status === 'blocked').length,
-			deferred: findings.filter((finding) => finding.status === 'deferred').length,
 			errors: reports.filter((report) => report.status === 'error').length,
 			active: activeRepositories,
 		};
@@ -1710,7 +1692,6 @@ const clientScript = `<script>
 		document.querySelector('#metric-updates').textContent = String(values.updates);
 		document.querySelector('#metric-review').textContent = String(values.review);
 		document.querySelector('#metric-blocked').textContent = String(values.blocked);
-		document.querySelector('#metric-deferred').textContent = String(values.deferred);
 		document.querySelector('#metric-errors').textContent = String(values.errors);
 		document.querySelector('#metric-active').textContent = String(values.active);
 	}
@@ -1968,28 +1949,6 @@ const clientScript = `<script>
 				const result = await api('/api/exclude', {method: 'DELETE', body: {repository: repoName, path: path}});
 				acceptQueuedJob(result);
 				setNotice('Exclusion removed. Refreshing ' + repoName + '.', 'ok');
-			},
-		});
-	}
-
-	function openPostpone(repoName, finding) {
-		const repo = repoByName(repoName);
-		if (!repo || !finding) {
-			return;
-		}
-		const html = '<p><strong>' + esc(finding.package) + '</strong> in <strong>' + esc(repoName) + '</strong> (' + esc(finding.project) + '). Current ' + esc(finding.current || '—') + ', latest ' + esc(finding.latest || '—') + '.</p>'
-			+ '<label for="defer-to">SemVer range to postpone (for example * for the whole package, or &gt;=2 for a major line)</label>'
-			+ '<input type="text" id="defer-to" value="*" autocomplete="off">'
-			+ '<label for="defer-reason">Reason (stored in dependency-maintainer.fleet.json)</label>'
-			+ '<input type="text" id="defer-reason" value="Postponed in interactive dashboard." autocomplete="off">';
-		openModal('Postpone update', html, {
-			confirmLabel: 'Save and refresh',
-			onConfirm: async () => {
-				const to = document.querySelector('#defer-to').value.trim() || '*';
-				const reason = document.querySelector('#defer-reason').value.trim();
-				const result = await api('/api/defer', {method: 'POST', body: {repository: repoName, package: finding.package, project: finding.project, to, reason}});
-				acceptQueuedJob(result);
-				setNotice('Defer rule saved. Refreshing ' + repoName + '.', 'ok');
 			},
 		});
 	}
@@ -2265,8 +2224,6 @@ const clientScript = `<script>
 			void previewExclusions(repoName);
 		} else if (action === 'update-one' && repoName && target.dataset.id && target.dataset.target) {
 			openUpdateConfirmation([{repository: repoName, id: target.dataset.id, target: target.dataset.target, status: 'update'}]);
-		} else if (action === 'postpone' && repoName && target.dataset.id) {
-			openPostpone(repoName, findingFor(repoName, target.dataset.id));
 		} else if (action === 'changes' && repoName) {
 			void showChanges(repoName);
 		} else if (action === 'copy-path' && target.dataset.path) {
@@ -2287,21 +2244,6 @@ const clientScript = `<script>
 					void copyText(command);
 				}
 			}
-		} else if (action === 'remove-defer' && repoName && target.dataset.index !== undefined) {
-			const repo = repoByName(repoName);
-			const rule = repo && repo.deferRules.find((item) => String(item.index) === target.dataset.index);
-			if (!rule) {
-				return;
-			}
-			openModal('Remove defer rule', '<p>Remove the rule for <strong>' + esc(rule.package) + '</strong> (' + esc(rule.to) + ')?</p>', {
-				confirmLabel: 'Remove and refresh',
-				danger: true,
-				onConfirm: async () => {
-					const result = await api('/api/defer', {method: 'DELETE', body: {repository: repoName, index: rule.index}});
-					acceptQueuedJob(result);
-					setNotice('Defer rule removed.', 'ok');
-				},
-			});
 		}
 	}
 	repositoriesEl.addEventListener('change', handleRepositoryChange);
@@ -2401,8 +2343,7 @@ export function renderWebDashboard(token: string): string {
 	<span class="metric"><span class="metric-label">Repositories</span><strong id="metric-repositories" class="metric-count">0</strong></span>
 	<span class="metric"><span class="metric-label">Compatible updates</span><strong id="metric-updates" class="metric-count">0</strong></span>
 	<span class="metric"><span class="metric-label">Manual review</span><strong id="metric-review" class="metric-count">0</strong></span>
-	<span class="metric"><span class="metric-label">Blocked</span><strong id="metric-blocked" class="metric-count">0</strong></span>
-	<span class="metric"><span class="metric-label">Postponed</span><strong id="metric-deferred" class="metric-count">0</strong></span>
+	<span class="metric"><span class="metric-label">Waiting for compatibility</span><strong id="metric-blocked" class="metric-count">0</strong></span>
 	<span class="metric"><span class="metric-label">Scan errors</span><strong id="metric-errors" class="metric-count">0</strong></span>
 	<span class="metric"><span class="metric-label">Active repositories</span><strong id="metric-active" class="metric-count">0</strong></span>
 </section>
@@ -2437,8 +2378,6 @@ export function renderWebDashboard(token: string): string {
 		<option value="attention">Requiring attention</option>
 		<option value="updates">Updates available</option>
 		<option value="review">Needs review</option>
-		<option value="blocked">Blocked</option>
-		<option value="deferred">Postponed</option>
 		<option value="error">Scan errors</option>
 		<option value="clean">Up to date</option>
 		<option value="unsupported">No npm/pnpm project</option>

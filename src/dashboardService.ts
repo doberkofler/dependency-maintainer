@@ -2,14 +2,12 @@ import {randomUUID} from 'node:crypto';
 import {stripVTControlCharacters} from 'node:util';
 
 import {authorization} from './checkout.js';
-import {type Config, type RepositoryConfig, deferSchema, errorMessage, readRepositoryConfig} from './config.js';
+import {type Config, type RepositoryConfig, errorMessage, readRepositoryConfig} from './config.js';
 import {blockingProblems, discover, type Problem} from './project.js';
 import {
-	addFleetDeferRule,
 	addFleetExcludeRules,
 	type FleetConfig,
 	normalizeExcludePattern,
-	removeFleetDeferRule,
 	removeFleetExcludeRule,
 	replaceFleetExcludeRule,
 	type RepositoryConfiguration,
@@ -152,14 +150,6 @@ export type DashboardServiceOptions = {
 	readonly extraDefer?: readonly Config['defer'][number][];
 	readonly signal?: AbortSignal;
 	readonly dependencies?: Partial<DashboardDependencies>;
-};
-
-export type DeferInput = {
-	readonly repository: string;
-	readonly package: string;
-	readonly project?: string;
-	readonly to?: string;
-	readonly reason: string;
 };
 
 type RefreshSpec = {
@@ -1129,52 +1119,6 @@ export class DashboardService {
 			() => undefined,
 		);
 		return result;
-	}
-
-	/** Persists a repository-specific defer rule and refreshes the repository. */
-	async addDefer(input: DeferInput): Promise<DashboardJob> {
-		const state = this.requireRepository(input.repository);
-		if (this.isRepositorySkipped(state)) {
-			throw new DashboardError(`${input.repository} is skipped by configuration.`, 409);
-		}
-		const reason = input.reason.trim();
-		if (reason.length === 0) {
-			throw new DashboardError('A reason is required to postpone an update.');
-		}
-		const to = input.to?.trim() || '*';
-		const rule = deferSchema.safeParse({
-			package: input.package,
-			...(input.project === undefined || input.project === '' ? {} : {project: input.project}),
-			to,
-			reason,
-		});
-		if (!rule.success) {
-			throw new DashboardError(`Invalid defer rule: ${rule.error.issues.map((issue) => issue.message).join(', ')}.`);
-		}
-		const job = await this.serializeConfig(async () => {
-			this.persistedConfig = await addFleetDeferRule(this.configPath, this.persistedConfig, input.repository, rule.data);
-			return this.refresh(input.repository);
-		});
-		this.emit();
-		return job;
-	}
-
-	/** Removes a persisted repository-specific defer rule and refreshes the repository. */
-	async removeDefer(repository: string, index: number): Promise<DashboardJob> {
-		const state = this.requireRepository(repository);
-		if (this.isRepositorySkipped(state)) {
-			throw new DashboardError(`${repository} is skipped by configuration.`, 409);
-		}
-		return this.serializeConfig(async () => {
-			try {
-				this.persistedConfig = await removeFleetDeferRule(this.configPath, this.persistedConfig, repository, index);
-			} catch (error) {
-				throw new DashboardError(errorMessage(error), 400);
-			}
-			const job = this.refresh(repository);
-			this.emit();
-			return job;
-		});
 	}
 
 	/** Previews the discovery impact of adding repository-specific exclusions without saving them. */

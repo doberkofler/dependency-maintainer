@@ -9,7 +9,6 @@ import {
 	type DashboardJob,
 	type DashboardService,
 	type DashboardServiceOptions,
-	type DeferInput,
 } from './dashboardService.js';
 import {renderWebDashboard} from './webDashboard.js';
 
@@ -36,14 +35,6 @@ const selectionSchema = z.strictObject({
 	target: z.string().min(1),
 });
 const updateBody = z.strictObject({selection: z.array(selectionSchema).min(1).max(500)});
-const deferBody = z.strictObject({
-	repository: z.string().min(1),
-	package: z.string().min(1),
-	project: z.string().optional(),
-	to: z.string().optional(),
-	reason: z.string(),
-});
-const removeDeferBody = z.strictObject({repository: z.string().min(1), index: z.number().int().nonnegative()});
 const excludeBody = z
 	.strictObject({
 		repository: z.string().min(1),
@@ -247,25 +238,6 @@ export async function startDashboardServer(options: DashboardServerOptions): Pro
 		if (method === 'POST' && path === '/api/update') {
 			const body = parseSchema(updateBody, await readJson(request));
 			const job = service.update(body.selection);
-			sendJson(response, 202, {job});
-			return;
-		}
-		if (method === 'POST' && path === '/api/defer') {
-			const body = parseSchema(deferBody, await readJson(request));
-			const input: DeferInput = {
-				repository: body.repository,
-				package: body.package,
-				reason: body.reason,
-				...(body.project === undefined ? {} : {project: body.project}),
-				...(body.to === undefined ? {} : {to: body.to}),
-			};
-			const job = await service.addDefer(input);
-			sendJson(response, 202, {job});
-			return;
-		}
-		if (method === 'DELETE' && path === '/api/defer') {
-			const body = parseSchema(removeDeferBody, await readJson(request));
-			const job = await service.removeDefer(body.repository, body.index);
 			sendJson(response, 202, {job});
 			return;
 		}

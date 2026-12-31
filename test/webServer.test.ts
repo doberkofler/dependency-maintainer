@@ -998,74 +998,24 @@ test('update validates selections against current state and reports per-reposito
 	assert.equal(multi.status, 409);
 });
 
-test('persists and removes defer rules and exposes local change inspection', async (context) => {
+test('keeps defer rules file-managed while exposing local change inspection', async (context) => {
 	const fixtureValue = await fixture(context);
 	await fixtureValue.server.whenIdle();
 	const before = await readFile(join(fixtureValue.root, 'dependency-maintainer.fleet.json'), 'utf8');
 	assert.match(before, /"localPaths"/);
-
-	const invalidReason = await http(fixtureValue.base, '/api/defer', {
-		method: 'POST',
-		token: fixtureValue.token,
-		body: {repository: 'alpha', package: 'pkg-a', project: '.', to: '*', reason: '   '},
-	});
-	assert.equal(invalidReason.status, 400);
-	assert.match(String((invalidReason.data as {error: string}).error), /reason is required/);
-	const invalidRange = await http(fixtureValue.base, '/api/defer', {
-		method: 'POST',
-		token: fixtureValue.token,
-		body: {repository: 'alpha', package: 'pkg-a', project: '.', to: 'not-a-range', reason: 'Wait.'},
-	});
-	assert.equal(invalidRange.status, 400);
-	assert.match(String((invalidRange.data as {error: string}).error), /Invalid defer rule/);
-	const skipped = await http(fixtureValue.base, '/api/defer', {
-		method: 'POST',
-		token: fixtureValue.token,
-		body: {repository: 'skip', package: 'pkg-a', to: '*', reason: 'Wait.'},
-	});
-	assert.equal(skipped.status, 409);
-
-	const added = await http(fixtureValue.base, '/api/defer', {
+	const createDefer = await http(fixtureValue.base, '/api/defer', {
 		method: 'POST',
 		token: fixtureValue.token,
 		body: {repository: 'alpha', package: 'pkg-a', project: '.', to: '>=2', reason: 'Wait for v2 compatibility.'},
 	});
-	assert.equal(added.status, 202);
-	await fixtureValue.server.whenIdle();
-	let current = await state(fixtureValue.base, fixtureValue.token);
-	assert.deepEqual(current.repositories.find(({name}) => name === 'alpha')?.deferRules, [
-		{index: 0, package: 'pkg-a', project: '.', to: '>=2', reason: 'Wait for v2 compatibility.'},
-	]);
-	const stored = JSON.parse(await readFile(join(fixtureValue.root, 'dependency-maintainer.fleet.json'), 'utf8')) as {
-		repositories: {scanOverrides: {alpha: {defer: {package: string; to: string; reason: string}[]}}};
-	};
-	assert.equal(stored.repositories.scanOverrides.alpha.defer[0]?.to, '>=2');
-	assert.ok(fixtureValue.scanCalls.at(-1)?.config.includes('pkg-a@>=2'));
-
-	const replaced = await http(fixtureValue.base, '/api/defer', {
-		method: 'POST',
-		token: fixtureValue.token,
-		body: {repository: 'alpha', package: 'pkg-a', project: '.', to: '>=2', reason: 'Updated reason.'},
-	});
-	assert.equal(replaced.status, 202);
-	await fixtureValue.server.whenIdle();
-	current = await state(fixtureValue.base, fixtureValue.token);
-	assert.equal(current.repositories.find(({name}) => name === 'alpha')?.deferRules.length, 1);
-	assert.equal(current.repositories.find(({name}) => name === 'alpha')?.deferRules[0]?.reason, 'Updated reason.');
-
-	const removed = await http(fixtureValue.base, '/api/defer', {
+	assert.equal(createDefer.status, 404);
+	const deleteDefer = await http(fixtureValue.base, '/api/defer', {
 		method: 'DELETE',
 		token: fixtureValue.token,
 		body: {repository: 'alpha', index: 0},
 	});
-	assert.equal(removed.status, 202);
-	await fixtureValue.server.whenIdle();
-	current = await state(fixtureValue.base, fixtureValue.token);
-	assert.deepEqual(current.repositories.find(({name}) => name === 'alpha')?.deferRules, []);
-	const storedAfter = JSON.parse(await readFile(join(fixtureValue.root, 'dependency-maintainer.fleet.json'), 'utf8')) as {
-		repositories: {scanOverrides: Record<string, unknown>};
-	};
-	assert.equal(storedAfter.repositories.scanOverrides['alpha'], undefined);
+	assert.equal(deleteDefer.status, 404);
+	assert.equal(await readFile(join(fixtureValue.root, 'dependency-maintainer.fleet.json'), 'utf8'), before);
 
 	await writeFile(
 		join(fixtureValue.root, 'alpha', 'package.json'),
@@ -1120,7 +1070,7 @@ test('persists and removes defer rules and exposes local change inspection', asy
 	});
 	assert.equal(excluded.status, 202);
 	await fixtureValue.server.whenIdle();
-	current = await state(fixtureValue.base, fixtureValue.token);
+	let current = await state(fixtureValue.base, fixtureValue.token);
 	assert.deepEqual(current.repositories.find(({name}) => name === 'alpha')?.excludeRules, ['test/fixtures']);
 	assert.ok(fixtureValue.scanCalls.at(-1)?.exclude.includes('test/fixtures'));
 	const storedExclude = JSON.parse(await readFile(join(fixtureValue.root, 'dependency-maintainer.fleet.json'), 'utf8')) as {
@@ -1152,19 +1102,6 @@ test('persists and removes defer rules and exposes local change inspection', asy
 		body: {repository: 'alpha', path: 'missing'},
 	});
 	assert.equal(unknownExclude.status, 400);
-
-	const invalidIndex = await http(fixtureValue.base, '/api/defer', {
-		method: 'DELETE',
-		token: fixtureValue.token,
-		body: {repository: 'alpha', index: 9},
-	});
-	assert.equal(invalidIndex.status, 400);
-	const unknownRepo = await http(fixtureValue.base, '/api/defer', {
-		method: 'DELETE',
-		token: fixtureValue.token,
-		body: {repository: 'unknown', index: 0},
-	});
-	assert.equal(unknownRepo.status, 404);
 
 	const changes = await http(fixtureValue.base, '/api/repositories/alpha/changes', {token: fixtureValue.token});
 	assert.equal(changes.status, 200);
@@ -1578,7 +1515,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(configuredHtml, /test\/fixtures\/local<\/code> <span class="scope-badge">Repository config<\/span>/);
 	assert.match(
 		configuredHtml,
-		/typescript<\/code> postponed to <code>&gt;=7<\/code>: Wait for tooling\. <span class="scope-badge">Repository config<\/span>/,
+		/typescript<\/code> deferred to <code>&gt;=7<\/code>: Wait for tooling\. <span class="scope-badge">Repository config<\/span>/,
 	);
 	assert.match(
 		configuredHtml,
@@ -1871,7 +1808,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.equal(rowSelect.indeterminate, false);
 	assert.equal(selectionDetails['hidden'], false);
 	assert.equal(selectionSummary['textContent'], '1 requires review · CLI commands unavailable');
-	assert.match(String(selectionHint['textContent']), /Manual-review and blocked selections/);
+	assert.match(String(selectionHint['textContent']), /Manual-review selections/);
 	assert.match(String(selectionHint['textContent']), /Update action/);
 	dashboardTest.selectRepository(dashboardRepo, false);
 	assert.equal(updateSelect.checked, false);
@@ -1900,18 +1837,18 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 		{...dashboardRepo, name: 'beta-error', report: {...dashboardRepo.report, status: 'error'}},
 		{...dashboardRepo, name: 'charlie-updates', report: {...dashboardRepo.report, status: 'updates'}},
 		{...dashboardRepo, name: 'delta-review', report: {...dashboardRepo.report, status: 'review'}},
-		{...dashboardRepo, name: 'echo-deferred', report: {...dashboardRepo.report, status: 'deferred'}},
+		{...dashboardRepo, name: 'echo-clean', report: {...dashboardRepo.report, status: 'clean'}},
 		{...dashboardRepo, name: 'foxtrot-skipped', report: {...dashboardRepo.report, status: 'skipped'}},
 		{...dashboardRepo, name: 'golf-unsupported', report: {...dashboardRepo.report, status: 'unsupported'}},
 		{...dashboardRepo, name: 'hotel-pending', report: null},
 	];
-	const expectedVisibleOrder = ['alpha-clean', 'beta-error', 'charlie-updates', 'delta-review', 'echo-deferred', 'hotel-pending'];
+	const expectedVisibleOrder = ['alpha-clean', 'beta-error', 'charlie-updates', 'delta-review', 'echo-clean', 'hotel-pending'];
 	const expectedOrder = [
 		'alpha-clean',
 		'beta-error',
 		'charlie-updates',
 		'delta-review',
-		'echo-deferred',
+		'echo-clean',
 		'foxtrot-skipped',
 		'golf-unsupported',
 		'hotel-pending',

@@ -235,7 +235,8 @@ test('renderFleetDashboard summarises dependency states and renders interactive 
 	assert.match(html, /Compatible updates<\/span><strong class="metric-count">1<\/strong>/);
 	assert.match(html, /Manual review<\/span><strong class="metric-count">2<\/strong>/);
 	assert.match(html, /Scan errors<\/span><strong class="metric-count">1<\/strong>/);
-	assert.match(html, /Postponed<\/span><strong class="metric-count">1<\/strong>/);
+	assert.doesNotMatch(html, /Postponed<\/span>/);
+	assert.match(html, /1 deferred/);
 	assert.match(html, /id="select-all-updates"/);
 	assert.match(html, /id="only-problems" checked/);
 	assert.match(html, /id="repo-search"/);
@@ -357,7 +358,7 @@ test('renderLocalDashboard reuses selection controls for a single checkout', () 
 	assert.doesNotThrow(() => new Script(parser));
 });
 
-test('renderLocalDashboard shows blocked findings for review without offering an automatic update', () => {
+test('renderLocalDashboard reports compatibility-blocked findings as up to date without offering an update', () => {
 	const report: Report = {
 		version: 1,
 		projects: [{path: '.', manager: 'npm', workspace: '.', lockfile: 'package-lock.json', verify: ['npm', 'run', 'verify']}],
@@ -375,21 +376,21 @@ test('renderLocalDashboard shows blocked findings for review without offering an
 	};
 	const html = renderLocalDashboard(report, '/work/sample-repo');
 	assert.match(html, /Manual review<\/span><strong class="metric-count">0<\/strong>/);
-	assert.match(html, /Blocked<\/span><strong class="metric-count">1<\/strong>/);
-	assert.match(html, /<span class="status status-blocked">Blocked<\/span>/);
-	assert.match(html, /1 blocked/);
+	assert.match(html, /Waiting for compatibility<\/span><strong class="metric-count">1<\/strong>/);
+	assert.match(html, /<span class="status status-clean">Up to date<\/span>/);
 	assert.doesNotMatch(html, /<span class="status status-review">/);
-	assert.match(html, /action-blocked">Blocked</);
+	assert.doesNotMatch(html, /Postpone/);
+	assert.match(html, /action-blocked">Waiting for compatibility</);
 	assert.match(html, /Blocked by typedoc@0\.28\.0 requires typescript &lt;7\./);
 	assert.doesNotMatch(html, /class="update-select"/);
 });
 
-test('repositoryStatus distinguishes blocked repositories from manual review', () => {
+test('repositoryStatus treats compatibility-blocked and deferred findings as up to date', () => {
 	const blocked = finding({id: '.:devDependencies:typescript', package: 'typescript', status: 'blocked'});
 	const manual = finding({id: '.:devDependencies:alpha', package: 'alpha', status: 'manual'});
 	const update = finding({id: '.:devDependencies:beta', package: 'beta', status: 'update'});
-	assert.equal(repositoryStatus(1, [blocked], 0), 'blocked');
-	assert.equal(repositoryStatus(1, [blocked, finding({id: '.:devDependencies:late', package: 'late', status: 'deferred'})], 0), 'blocked');
+	assert.equal(repositoryStatus(1, [blocked], 0), 'clean');
+	assert.equal(repositoryStatus(1, [blocked, finding({id: '.:devDependencies:late', package: 'late', status: 'deferred'})], 0), 'clean');
 	assert.equal(repositoryStatus(1, [blocked, manual], 0), 'review');
 	assert.equal(repositoryStatus(1, [blocked, update], 0), 'updates');
 	assert.equal(repositoryStatus(1, [finding({id: '.:dependencies:xlsx', package: 'xlsx', status: 'acknowledged'})], 0), 'clean');
@@ -494,7 +495,7 @@ test('renderFleetDashboard pluralises repository counts and renders fallback pro
 		],
 	};
 	const html = renderFleetDashboard(report);
-	assert.match(html, /2 updates · 3 reviews · 2 postponed · 2 problems/);
+	assert.match(html, /2 updates · 3 reviews · 2 deferred · 2 problems/);
 	assert.match(html, /unknown · no lockfile/);
 	assert.match(html, /<h4>packages\/web<\/h4>/);
 });

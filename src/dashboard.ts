@@ -42,12 +42,20 @@ function shellQuote(value: string): string {
 const statusLabels: Record<FleetStatus, string> = {
 	updates: 'Updates available',
 	review: 'Needs review',
-	blocked: 'Blocked',
-	deferred: 'Postponed',
 	clean: 'Up to date',
 	unsupported: 'No npm/pnpm project',
 	skipped: 'Skipped',
 	error: 'Scan incomplete',
+};
+
+const findingLabels: Record<Finding['status'], string> = {
+	update: 'Update',
+	manual: 'Review',
+	blocked: 'Waiting for compatibility',
+	deferred: 'Deferred',
+	linked: 'Linked',
+	unsupported: 'Unsupported',
+	acknowledged: 'Acknowledged',
 };
 
 const sectionLabels: Record<Section, string> = {
@@ -170,7 +178,7 @@ export function dashboardPrompt(selected: readonly DashboardSelection[]): string
 	const lines = [
 		'Work in the local checkouts of the repositories below.',
 		'Apply only the selected dependency updates. Use each project’s package manager and change declarations only when needed.',
-		'Treat blocked or unsupported updates as warnings; review them and continue with the other selected updates when one is blocked.',
+		'Treat updates waiting for compatibility or unsupported updates as warnings; review them and continue with the other selected updates when one is waiting for compatibility.',
 		'For each changed project, run local verification once after its updates and report the result.',
 	];
 	for (const [name, repository] of repositories) {
@@ -425,13 +433,12 @@ const browserScript = `<script>
 }
 </script>`;
 
-function dashboardTotals(report: FleetReport): {updates: number; review: number; blocked: number; deferred: number; errors: number} {
+function dashboardTotals(report: FleetReport): {updates: number; review: number; blocked: number; errors: number} {
 	const findings = report.repositories.flatMap((repository) => repository.findings);
 	return {
 		updates: findings.filter(({status}) => status === 'update').length,
 		review: findings.filter(({status}) => status === 'manual' || status === 'unsupported').length,
 		blocked: findings.filter(({status}) => status === 'blocked').length,
-		deferred: findings.filter(({status}) => status === 'deferred').length,
 		errors: report.repositories.filter(({status}) => status === 'error').length,
 	};
 }
@@ -489,16 +496,7 @@ function findingRow(finding: Finding, payload: DashboardSelection | undefined): 
 		payload === undefined
 			? '<span class="not-selectable">—</span>'
 			: `<label class="select-box"><input type="checkbox" class="update-select" aria-label="Select ${escapeHtml(finding.package)} update in ${escapeHtml(finding.project)}" data-payload="${escapeHtml(JSON.stringify(payload))}"><span class="visually-hidden">Select</span></label>`;
-	const action =
-		finding.status === 'update'
-			? 'Update'
-			: finding.status === 'manual'
-				? 'Review'
-				: finding.status === 'blocked'
-					? 'Blocked'
-					: finding.status === 'acknowledged'
-						? 'Acknowledged'
-						: escapeHtml(finding.status);
+	const action = findingLabels[finding.status];
 	return `<tr${payload === undefined ? '' : ' class="selectable"'}>
 		<td class="select-cell">${selector}</td>
 		<th scope="row" class="package-cell">${escapeHtml(finding.package)}<small>${escapeHtml(sectionLabels[finding.section])} · ${escapeHtml(finding.project)}</small></th>
@@ -637,8 +635,8 @@ function repositoryCard(repository: FleetRepository): string {
 	const counts = [
 		repository.totals.eligible > 0 ? `${repository.totals.eligible} update${repository.totals.eligible === 1 ? '' : 's'}` : null,
 		review > 0 ? `${review} review${review === 1 ? '' : 's'}` : null,
-		blocked > 0 ? `${blocked} blocked` : null,
-		deferred > 0 ? `${deferred} postponed` : null,
+		blocked > 0 ? `${blocked} waiting for compatibility` : null,
+		deferred > 0 ? `${deferred} deferred` : null,
 		blockingProblems(repository.problems).length > 0
 			? `${blockingProblems(repository.problems).length} problem${blockingProblems(repository.problems).length === 1 ? '' : 's'}`
 			: null,
@@ -646,11 +644,7 @@ function repositoryCard(repository: FleetRepository): string {
 		.filter((value): value is string => value !== null)
 		.join(' · ');
 	const attention =
-		repository.status === 'error' ||
-		repository.status === 'updates' ||
-		repository.status === 'review' ||
-		repository.status === 'blocked' ||
-		repository.checks === 'failure';
+		repository.status === 'error' || repository.status === 'updates' || repository.status === 'review' || repository.checks === 'failure';
 	const searchText = [
 		repository.name,
 		repository.reason ?? '',
@@ -738,7 +732,7 @@ h4 { margin: 0; font-size: .95rem; }
 .status { display: inline-block; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: .72rem; font-weight: 600; color: var(--muted); }
 .status-updates, .status-review { color: var(--warn); }
 .status-clean { color: var(--good); }
-.status-error, .status-blocked { color: var(--bad); }
+.status-error { color: var(--bad); }
 .repo-body { padding: 12px 14px 14px; }
 .repo-links { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: .84rem; }
 a { color: var(--accent); }
@@ -763,8 +757,7 @@ thead th { color: var(--muted); font-weight: 500; }
 .action { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: .72rem; font-weight: 650; border: 1px solid var(--line); }
 .action-update { color: var(--good); }
 .action-manual { color: var(--warn); }
-.action-blocked { color: var(--bad); }
-.action-acknowledged { color: var(--muted); }
+.action-blocked, .action-deferred, .action-acknowledged { color: var(--muted); }
 .reason { margin: 4px 0 0; color: var(--muted); font-size: .78rem; }
 .technical { margin-top: 6px; color: var(--muted); font-size: .78rem; }
 .technical summary { cursor: pointer; }
@@ -839,9 +832,9 @@ export function renderLocalDashboard(report: Report, root: string): string {
 		countBadge('Projects', projects.length),
 		countBadge('Compatible updates', updates),
 		countBadge('Manual review', review),
-		countBadge('Blocked', blocked),
+		countBadge('Waiting for compatibility', blocked),
+		countBadge('Deferred', deferred),
 		countBadge('Scan problems', blocking.length),
-		countBadge('Postponed', deferred),
 	].join('');
 	return `<!doctype html>
 <html lang="en">
@@ -884,9 +877,8 @@ export function renderFleetDashboard(report: FleetReport): string {
 		countBadge('Repositories', report.repositories.length),
 		countBadge('Compatible updates', summary.updates),
 		countBadge('Manual review', summary.review),
-		countBadge('Blocked', summary.blocked),
+		countBadge('Waiting for compatibility', summary.blocked),
 		countBadge('Scan errors', summary.errors),
-		countBadge('Postponed', summary.deferred),
 	].join('');
 	const cards = report.repositories.map(repositoryCard).join('\n');
 	return `<!doctype html>

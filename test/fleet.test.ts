@@ -672,7 +672,7 @@ test('fleet check emails the HTML digest over SMTP', async (context) => {
 	assert.match(message, /Dependency maintenance digest/);
 });
 
-test('fleet check postpones deferred dependencies without demanding attention', async (context) => {
+test('fleet check treats deferred dependencies as up to date without demanding attention', async (context) => {
 	const {root, env} = await fleetFixture(context);
 	const htmlPath = join(root, 'reports', 'deferred.html');
 	const checked = await run(root, env, 'fleet', 'check', '--json', '--html', htmlPath, '--defer', packageName);
@@ -682,13 +682,15 @@ test('fleet check postpones deferred dependencies without demanding attention', 
 		report.repositories.map(({name, status}) => ({name, status})),
 		[
 			{name: 'archived-repo', status: 'skipped'},
-			{name: 'private-repo', status: 'deferred'},
-			{name: 'sample-repo', status: 'deferred'},
+			{name: 'private-repo', status: 'clean'},
+			{name: 'sample-repo', status: 'clean'},
 		],
 	);
 	const html = await readFile(htmlPath, 'utf8');
-	assert.match(html, /Postponed<\/span><strong class="metric-count">2<\/strong>/);
-	assert.equal([...html.matchAll(/1 postponed/g)].length, 2);
+	assert.equal([...html.matchAll(/<span class="status status-clean">Up to date<\/span>/g)].length, 2);
+	assert.equal([...html.matchAll(/1 deferred/g)].length, 2);
+	assert.doesNotMatch(html, /Postponed/);
+	assert.match(html, /action-deferred">Deferred</);
 });
 
 test('fleet applies repository scan overrides and reports each problem once', async (context) => {

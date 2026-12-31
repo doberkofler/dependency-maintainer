@@ -267,30 +267,6 @@ async function writeFleetConfig(path: string, config: FleetConfig): Promise<Flee
 	return parsed;
 }
 
-/** Adds or replaces a repository-specific defer rule and persists the fleet configuration. */
-export async function addFleetDeferRule(
-	path: string,
-	config: FleetConfig,
-	repository: string,
-	rule: FleetConfig['scan']['defer'][number],
-): Promise<FleetConfig> {
-	const override = config.repositories.scanOverrides[repository];
-	const defer = [
-		...(override?.defer ?? []).filter((item) => item.package !== rule.package || item.project !== rule.project || item.to !== rule.to),
-		rule,
-	];
-	return writeFleetConfig(path, {
-		...config,
-		repositories: {
-			...config.repositories,
-			scanOverrides: {
-				...config.repositories.scanOverrides,
-				[repository]: {...override, defer},
-			},
-		},
-	});
-}
-
 /** Normalizes and validates a repository-relative exclusion pattern. */
 export function normalizeExcludePattern(pattern: string): string {
 	const normalized = pattern
@@ -380,23 +356,6 @@ export function removeFleetExcludeRule(path: string, config: FleetConfig, reposi
 		delete scanOverrides[repository];
 	} else {
 		scanOverrides[repository] = {...override, exclude};
-	}
-	return writeFleetConfig(path, {...config, repositories: {...config.repositories, scanOverrides}});
-}
-
-/** Removes a repository-specific defer rule by index and persists the fleet configuration. */
-export async function removeFleetDeferRule(path: string, config: FleetConfig, repository: string, index: number): Promise<FleetConfig> {
-	const override = config.repositories.scanOverrides[repository];
-	const rules = override?.defer ?? [];
-	if (!override || index < 0 || index >= rules.length) {
-		throw new Error(`Unknown defer rule ${index} for ${repository}.`);
-	}
-	const defer = rules.filter((_, position) => position !== index);
-	const scanOverrides = {...config.repositories.scanOverrides};
-	if (defer.length === 0 && Object.keys(override).every((key) => key === 'defer')) {
-		delete scanOverrides[repository];
-	} else {
-		scanOverrides[repository] = {...override, defer};
 	}
 	return writeFleetConfig(path, {...config, repositories: {...config.repositories, scanOverrides}});
 }

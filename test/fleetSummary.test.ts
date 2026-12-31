@@ -90,12 +90,22 @@ test('renderFleetSummary groups repeating causes and aligns totals', () => {
 	);
 });
 
-test('renderFleetSummary reports blocked repositories separately from review', () => {
-	const summary = renderFleetSummary(report([repository({name: 'alpha', status: 'blocked'})]), {
-		elapsedMilliseconds: 1_000,
-		detailed: false,
-	});
-	assert.match(summary, /Blocked\s+1/);
+test('renderFleetSummary reports compatibility-only repositories as up to date', () => {
+	const summary = renderFleetSummary(
+		report([
+			repository({
+				name: 'alpha',
+				status: 'clean',
+				totals: {projects: 1, outdated: 1, eligible: 0, review: 0, blocked: 1, deferred: 0, linked: 0, unsupported: 0, problems: 0},
+			}),
+		]),
+		{
+			elapsedMilliseconds: 1_000,
+			detailed: false,
+		},
+	);
+	assert.match(summary, /Up to date\s+1/);
+	assert.doesNotMatch(summary, /Blocked/);
 	assert.doesNotMatch(summary, /Need review/);
 });
 

@@ -9,15 +9,13 @@ export type FleetSummaryOptions = {
 const STATUS_LABELS = {
 	updates: 'Updates available',
 	review: 'Need review',
-	blocked: 'Blocked',
-	deferred: 'Postponed',
 	clean: 'Up to date',
 	unsupported: 'Unsupported',
 	error: 'Scan errors',
 	skipped: 'Skipped',
 } satisfies Record<FleetStatus, string>;
 
-const STATUS_ORDER: readonly FleetStatus[] = ['updates', 'review', 'blocked', 'deferred', 'clean', 'unsupported', 'error', 'skipped'];
+const STATUS_ORDER: readonly FleetStatus[] = ['updates', 'review', 'clean', 'unsupported', 'error', 'skipped'];
 const MAX_CAUSE_LENGTH = 120;
 const KNOWN_PACKAGE_CAUSES =
 	/^(?:@[^/\s]+\/)?[^@\s/:]+: (?=(?:No matching locked version|Locked version does not satisfy|Registry latest tag|Cannot determine the pnpm version|Invalid pnpm referenceTime|pnpm view exited|npm view exited)\b)/;

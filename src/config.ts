@@ -83,13 +83,13 @@ export function mergeConfig(base: Config, overlay: RepositoryConfig): Config {
 	};
 }
 
-const cliDeferReason = 'Postponed by --defer.';
+const cliDeferReason = 'Deferred by --defer.';
 
 /**
  * Parses a `--defer` selector into a defer rule.
  *
  * Accepts `name`, `name@range`, and scoped names such as `@scope/name@range`.
- * A selector without a range postpones every update of that package.
+ * A selector without a range defers every update of that package.
  *
  * @param selector - Command-line selector.
  * @returns The matching defer rule with a default reason.

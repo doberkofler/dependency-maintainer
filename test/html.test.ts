@@ -113,6 +113,6 @@ test('renderFleetText lists repositories without optional versions', () => {
 		]),
 	);
 	assert.match(text, /Needs attention:\n- alpha: 2 outdated · 1 eligible · CI failing/);
-	assert.match(text, /linked a: \? → \?/);
+	assert.match(text, /Linked a: \? → \?/);
 	assert.match(text, /Discovery note\./);
 });

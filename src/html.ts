@@ -19,19 +19,25 @@ export function renderReport(report: Report, root: string): string {
 const statusLabels: Record<FleetStatus, string> = {
 	updates: 'Updates available',
 	review: 'Needs review',
-	blocked: 'Blocked',
-	deferred: 'Postponed',
 	clean: 'Up to date',
 	unsupported: 'No npm/pnpm project',
 	skipped: 'Skipped',
 	error: 'Scan incomplete',
 };
 
+const findingLabels: Record<Finding['status'], string> = {
+	update: 'Update available',
+	manual: 'Needs review',
+	blocked: 'Waiting for compatibility',
+	deferred: 'Deferred',
+	linked: 'Linked',
+	unsupported: 'Unsupported',
+	acknowledged: 'Acknowledged',
+};
+
 const statusColors: Record<FleetStatus, string> = {
 	updates: '#9a6700',
 	review: '#9a6700',
-	blocked: '#cf222e',
-	deferred: '#57606a',
 	clean: '#1a7f37',
 	unsupported: '#57606a',
 	skipped: '#57606a',
@@ -46,11 +52,9 @@ const attentionRank: Record<FleetStatus, number> = {
 	error: 0,
 	updates: 1,
 	review: 2,
-	blocked: 3,
-	deferred: 4,
-	clean: 5,
-	unsupported: 6,
-	skipped: 7,
+	clean: 3,
+	unsupported: 4,
+	skipped: 5,
 };
 
 const sectionLabels: Record<Section, string> = {
@@ -91,8 +95,6 @@ function summaryCounts(report: FleetReport): readonly {label: string; value: num
 		{label: 'Scan incomplete', value: count('error')},
 		{label: 'Updates available', value: count('updates')},
 		{label: 'Need review', value: count('review')},
-		{label: 'Blocked', value: count('blocked')},
-		{label: 'Postponed', value: count('deferred')},
 		{label: 'Up to date', value: count('clean')},
 		{label: 'No npm/pnpm project', value: count('unsupported')},
 		{label: 'Skipped', value: count('skipped')},
@@ -106,7 +108,6 @@ function attention(report: FleetReport): readonly FleetRepository[] {
 				repository.status === 'error' ||
 				repository.status === 'updates' ||
 				repository.status === 'review' ||
-				repository.status === 'blocked' ||
 				repository.checks === 'failure',
 		)
 		.sort((left, right) => attentionRank[left.status] - attentionRank[right.status]);
@@ -122,9 +123,6 @@ function attentionNotes(repository: FleetRepository): readonly string[] {
 	}
 	if (repository.status === 'review') {
 		parts.push(`${repository.totals.review} need review`);
-	}
-	if (repository.status === 'blocked') {
-		parts.push(`${repository.totals.blocked} blocked`);
 	}
 	if (repository.checks === 'failure') {
 		parts.push('CI failing');
@@ -188,7 +186,7 @@ function findingRow(finding: Finding): string {
 		`<div style="${metaLine}"><span>${escapeHtml(sectionLabels[finding.section])}</span> · ${escapeHtml(versions)}</div>`,
 		`<div style="${metaLine}">${escapeHtml(finding.reason)}</div>`,
 	];
-	return `<tr><td style="padding:8px 10px;${separator};vertical-align:top;font-size:13px;word-break:break-word">${lines.join('')}</td><td style="width:110px;padding:8px 10px;${separator};vertical-align:top;font-size:13px;white-space:nowrap;text-align:right">${escapeHtml(finding.status)}</td></tr>`;
+	return `<tr><td style="padding:8px 10px;${separator};vertical-align:top;font-size:13px;word-break:break-word">${lines.join('')}</td><td style="width:170px;padding:8px 10px;${separator};vertical-align:top;font-size:13px;white-space:nowrap;text-align:right">${escapeHtml(findingLabels[finding.status])}</td></tr>`;
 }
 
 function findingsList(findings: readonly Finding[]): string {
@@ -289,10 +287,12 @@ export function renderFleetText(report: FleetReport): string {
 	);
 	for (const repository of report.repositories) {
 		lines.push(
-			`- ${repository.name} [${repository.status}] ${repository.totals.outdated} outdated, ${repository.totals.eligible} eligible, ${repository.totals.problems} problem(s)`,
+			`- ${repository.name} [${statusLabels[repository.status]}] ${repository.totals.outdated} outdated, ${repository.totals.eligible} eligible, ${repository.totals.problems} problem(s)`,
 		);
 		for (const finding of repository.findings) {
-			lines.push(`    ${finding.status} ${finding.package}: ${finding.current ?? '?'} → ${finding.latest ?? '?'} (${finding.reason})`);
+			lines.push(
+				`    ${findingLabels[finding.status]} ${finding.package}: ${finding.current ?? '?'} → ${finding.latest ?? '?'} (${finding.reason})`,
+			);
 		}
 		for (const problem of problemText(repository.problems)) {
 			lines.push(`    ${problem}`);
