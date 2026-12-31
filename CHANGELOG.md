@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0](https://github.com/doberkofler/dependency-maintainer/compare/v0.3.0...v0.4.0) (2026-12-31)
+
+### Features
+
+- **dashboard:** show release commits and combine attention counts ([f57b31d](https://github.com/doberkofler/dependency-maintainer/commit/f57b31d2b2e0f7304a8c61319814b06ce5feb033))
+
 ## [0.3.0](https://github.com/doberkofler/dependency-maintainer/compare/v0.2.0...v0.3.0) (2026-12-31)
 
 ### Features
