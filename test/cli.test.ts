@@ -119,7 +119,7 @@ async function initializeGit(context: TestContext, root: string, files: readonly
 	return remote;
 }
 
-test('npm leaves failed updates in place and commits and pushes a verified lockfile-only update', async (context) => {
+test('npm leaves failed updates in place and commits and pushes a verified update', async (context) => {
 	const registry = await fixtureRegistry(context);
 	const root = await temporary(context);
 	const manifest = join(root, 'package.json');
@@ -140,24 +140,24 @@ test('npm leaves failed updates in place and commits and pushes a verified lockf
 	assert.equal(report.code, 0, report.stderr || report.stdout);
 	const data = fixtureReport.parse(JSON.parse(report.stdout));
 	assert.equal(data.problems.length, 0);
-	assert.deepEqual(data.findings, [{id: `.:dependencies:${name}`, status: 'update', current: '1.0.0', target: '1.1.0', latest: '2.0.0'}]);
-	assert.match(await readFile(join(root, 'report.html'), 'utf8'), /1\.0\.0.*2\.0\.0.*1\.1\.0/);
+	assert.deepEqual(data.findings, [{id: `.:dependencies:${name}`, status: 'update', current: '1.0.0', target: '2.0.0', latest: '2.0.0'}]);
+	assert.match(await readFile(join(root, 'report.html'), 'utf8'), /1\.0\.0.*2\.0\.0/);
 	const explanation = await run(root, 'explain', `.:dependencies:${name}`);
 	assert.equal(explanation.code, 0, explanation.stderr);
-	assert.match(explanation.stdout, /1\.0\.0 → 2\.0\.0 \[candidate: 1\.1\.0\]/);
+	assert.match(explanation.stdout, /1\.0\.0 → 2\.0\.0 \[candidate: 2\.0\.0\]/);
 	assert.match(explanation.stdout, /1 outdated, 1 eligible/);
 	const preview = await run(root, 'update', '--all');
 	assert.equal(preview.code, 0, preview.stderr);
-	assert.match(preview.stdout, /1\.0\.0 → 1\.1\.0/);
+	assert.match(preview.stdout, /1\.0\.0 → 2\.0\.0/);
 	assert.equal(await readFile(lock, 'utf8'), originalLock);
 
 	const rejected = await run(root, 'update', '--all', '--apply');
 	assert.equal(rejected.code, 1, rejected.stderr || rejected.stdout);
 	assert.match(rejected.stderr, /verification rejected/);
-	assert.match(await readFile(lock, 'utf8'), /"version": "1\.1\.0"/);
-	assert.equal(await readFile(manifest, 'utf8'), manifestText);
+	assert.match(await readFile(lock, 'utf8'), /"version": "2\.0\.0"/);
+	assert.match(await readFile(manifest, 'utf8'), /"\^2\.0\.0"/);
 	assert.equal((await exec('git', ['log', '-1', '--format=%s'], {cwd: root})).stdout.trim(), 'fixture');
-	await exec('git', ['checkout', '--', 'package-lock.json'], {cwd: root});
+	await exec('git', ['checkout', '--', 'package-lock.json', 'package.json'], {cwd: root});
 
 	const editDuringVerification = `require('node:fs').appendFileSync(${JSON.stringify(npmrc)}, '# concurrent edit\\n')`;
 	await writeFile(config, JSON.stringify({verify: ['node', '-e', editDuringVerification]}));
@@ -165,18 +165,19 @@ test('npm leaves failed updates in place and commits and pushes a verified lockf
 	assert.equal(raced.code, 1, raced.stderr || raced.stdout);
 	assert.match(raced.stderr, /File changed during the update: .*\.npmrc/);
 	assert.match(await readFile(npmrc, 'utf8'), /# concurrent edit/);
-	assert.match(await readFile(lock, 'utf8'), /"version": "1\.1\.0"/);
+	assert.match(await readFile(lock, 'utf8'), /"version": "2\.0\.0"/);
 	await writeFile(npmrc, originalNpmrc);
-	await exec('git', ['checkout', '--', 'package-lock.json'], {cwd: root});
+	await exec('git', ['checkout', '--', 'package-lock.json', 'package.json'], {cwd: root});
 
-	const verifiesVersion = `if (require('${name}/package.json').version !== '1.1.0') process.exit(1)`;
+	const verifiesVersion = `if (require('${name}/package.json').version !== '2.0.0') process.exit(1)`;
 	await writeFile(config, JSON.stringify({verify: ['node', '-e', verifiesVersion]}));
 	const applied = await run(root, 'update', `.:dependencies:${name}`, '--apply');
 	assert.equal(applied.code, 0, applied.stderr || applied.stdout);
 	assert.match(applied.stdout, /Updated package-lock\.json/);
+	assert.match(applied.stdout, /Updated package\.json/);
 	assert.match(applied.stdout, /Committed and pushed verified changes\./);
-	assert.match(await readFile(lock, 'utf8'), /"version": "1\.1\.0"/);
-	assert.equal(await readFile(manifest, 'utf8'), manifestText);
+	assert.match(await readFile(lock, 'utf8'), /"version": "2\.0\.0"/);
+	assert.match(await readFile(manifest, 'utf8'), /"\^2\.0\.0"/);
 	assert.equal((await exec('git', ['log', '-1', '--format=%s'], {cwd: root})).stdout.trim(), 'chore(deps): update dependencies');
 	const status = (await exec('git', ['status', '--porcelain', '--untracked-files=no'], {cwd: root})).stdout.trim();
 	assert.equal(status, '');
@@ -249,7 +250,7 @@ test('--apply requires a clean synchronized Git checkout and refuses collateral 
 	assert.equal(collateral.code, 1);
 	assert.match(collateral.stderr, /Verification changed files outside the selected dependency inputs: README\.md/);
 	assert.match(await readFile(join(root, 'README.md'), 'utf8'), /changed during verification/);
-	assert.match(await readFile(join(root, 'package-lock.json'), 'utf8'), /"version": "1\.1\.0"/);
+	assert.match(await readFile(join(root, 'package-lock.json'), 'utf8'), /"version": "2\.0\.0"/);
 	const localHead = (await exec('git', ['rev-parse', 'HEAD'], {cwd: root})).stdout.trim();
 	assert.equal(localHead, (await exec('git', ['rev-parse', 'origin/main'], {cwd: root})).stdout.trim());
 	assert.equal((await exec('git', ['--git-dir', remote, 'rev-parse', 'main'])).stdout.trim(), localHead);
@@ -329,7 +330,7 @@ test('pnpm applies a selected workspace member update and verifies from the lock
 		'packages/api/package.json',
 	]);
 	registry.publish();
-	const requireWebVersion = `if(require('./packages/web/node_modules/${name}/package.json').version !== '1.1.0') process.exit(1)`;
+	const requireWebVersion = `if(require('./packages/web/node_modules/${name}/package.json').version !== '2.0.0') process.exit(1)`;
 	await writeFile(
 		join(root, 'dependency-maintainer.config.json'),
 		JSON.stringify({verifyByProject: {'.': ['node', '-e', requireWebVersion]}}),
@@ -342,9 +343,9 @@ test('pnpm applies a selected workspace member update and verifies from the lock
 	const applied = await run(root, 'update', '--all', '--project', 'packages/web', '--apply');
 	assert.equal(applied.code, 0, applied.stderr || applied.stdout);
 	assert.match(applied.stdout, /Updated packages\/web\/package\.json/);
-	assert.match(await readFile(join(root, 'packages/web/package.json'), 'utf8'), /"1\.1\.0"/);
+	assert.match(await readFile(join(root, 'packages/web/package.json'), 'utf8'), /"2\.0\.0"/);
 	assert.match(await readFile(join(root, 'packages/api/package.json'), 'utf8'), /"1\.0\.0"/);
-	assert.match(await readFile(join(root, 'pnpm-lock.yaml'), 'utf8'), /specifier: 1\.1\.0/);
+	assert.match(await readFile(join(root, 'pnpm-lock.yaml'), 'utf8'), /specifier: 2\.0\.0/);
 });
 
 test('pnpm catalogs are scanned and updated once for all workspace members', async (context) => {
@@ -385,11 +386,11 @@ test('pnpm catalogs are scanned and updated once for all workspace members', asy
 	const applied = await run(root, 'update', `packages/web:dependencies:${name}`, '--apply');
 	assert.equal(applied.code, 0, applied.stderr || applied.stdout);
 	assert.match(applied.stdout, /Updated pnpm-workspace\.yaml/);
-	assert.match(await readFile(join(root, 'pnpm-workspace.yaml'), 'utf8'), new RegExp(`${name}: 1\\.1\\.0`));
+	assert.match(await readFile(join(root, 'pnpm-workspace.yaml'), 'utf8'), new RegExp(`${name}: 2\\.0\\.0`));
 	assert.match(await readFile(join(root, 'packages/web/package.json'), 'utf8'), /"catalog:"/);
 	assert.match(await readFile(join(root, 'packages/api/package.json'), 'utf8'), /"catalog:"/);
 	const lock = await readFile(join(root, 'pnpm-lock.yaml'), 'utf8');
-	assert.match(lock, /specifier: 'catalog:'\n\s+version: 1\.1\.0/);
+	assert.match(lock, /specifier: 'catalog:'\n\s+version: 2\.0\.0/);
 });
 
 test('pnpm hides updates that are still inside the minimum release age', async (context) => {

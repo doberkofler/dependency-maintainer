@@ -300,7 +300,7 @@ test('fleet serve scans a mapped local checkout, updates, refreshes, persists de
 	const finding = repository?.report?.findings.find(({package: dependency}) => dependency === packageName);
 	assert.deepEqual(
 		{current: finding?.current, target: finding?.target, status: finding?.status},
-		{current: '1.0.0', target: '1.1.0', status: 'update'},
+		{current: '1.0.0', target: '2.0.0', status: 'update'},
 	);
 	assert(finding);
 
@@ -356,14 +356,15 @@ test('fleet serve scans a mapped local checkout, updates, refreshes, persists de
 	const finished = updated.jobs.find((job) => job.id === updateJob.id);
 	assert.equal(finished?.status, 'succeeded', JSON.stringify(finished));
 	assert.equal(finished?.result?.updated, 1);
-	assert.deepEqual(finished?.result?.changedFiles, [{repository: packageName, path: 'package-lock.json'}]);
+	assert.deepEqual(finished?.result?.changedFiles, [
+		{repository: packageName, path: 'package.json'},
+		{repository: packageName, path: 'package-lock.json'},
+	]);
 	const updatedRepository = updated.repositories.find(({name}) => name === packageName);
 	const remaining = updatedRepository?.report?.findings ?? [];
-	assert.equal(remaining.filter(({status}) => status === 'update').length, 0);
-	assert.equal(remaining.find(({package: dependency}) => dependency === packageName)?.status, 'manual');
-	assert.equal(remaining.find(({package: dependency}) => dependency === packageName)?.current, '1.1.0');
-	assert.equal(await readFile(join(repoRoot, 'package.json'), 'utf8'), manifestText);
-	assert.match(await readFile(join(repoRoot, 'package-lock.json'), 'utf8'), /"version": "1\.1\.0"/);
+	assert.deepEqual(remaining, []);
+	assert.match(await readFile(join(repoRoot, 'package.json'), 'utf8'), /"\^2\.0\.0"/);
+	assert.match(await readFile(join(repoRoot, 'package-lock.json'), 'utf8'), /"version": "2\.0\.0"/);
 	assert.equal((await exec('git', ['log', '-1', '--format=%s'], {cwd: repoRoot})).stdout.trim(), 'chore(deps): update dependencies');
 	assert.equal(
 		(await exec('git', ['rev-parse', 'HEAD'], {cwd: repoRoot})).stdout.trim(),

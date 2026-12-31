@@ -41,15 +41,17 @@ beforeEach(() => {
 
 test.each([
 	{current: '0.2.1', latest: '0.2.2', declared: '~0.2.1', replacement: '~0.2.1'},
-	{current: '0.2.1', latest: '0.3.0', declared: '^0.2.1'},
-	{current: '0.0.1', latest: '0.0.2', declared: '0.0.1'},
-	{current: '1.0.0', latest: '2.0.0', declared: '^1.0.0'},
+	{current: '0.2.1', latest: '0.3.0', declared: '^0.2.1', replacement: '^0.3.0'},
+	{current: '0.0.1', latest: '0.0.2', declared: '0.0.1', replacement: '0.0.2'},
+	{current: '0.80.0', latest: '0.85.0', declared: '^0.80.0', replacement: '^0.85.0'},
+	{current: '1.0.0', latest: '2.0.0', declared: '^1.0.0', replacement: '^2.0.0'},
+	{current: '14.0.9', latest: '15.0.20', declared: '^14.0.9', replacement: '^15.0.20'},
 	{current: '1.0.0', latest: '1.1.0-beta.1', declared: '1.0.0'},
 	{current: '1.0.0-beta.1', latest: '1.0.0', declared: '1.0.0-beta.1'},
 	{current: '1.0.0', latest: '1.1.0', declared: '>=1.0.0 <1.1.0'},
 	{current: '1.0.0', latest: '1.1.0', declared: '~1.0.0', replacement: '~1.1.0'},
 ])(
-	'$declared locked at $current with latest $latest respects compatibility and declaration syntax',
+	'$declared locked at $current with latest $latest selects supported stable releases',
 	async ({current, latest, declared, replacement}) => {
 		vi.mocked(readLock).mockResolvedValue(() => ({specifier: declared, version: current}));
 		vi.mocked(runCommand).mockResolvedValue(JSON.stringify({versions: [current, latest, 'invalid'], 'dist-tags': {latest}}));
@@ -62,6 +64,17 @@ test.each([
 		expect(report.findings[0]?.replacement).toBe(replacement);
 	},
 );
+
+test('selects the latest stable release when the registry latest is a prerelease', async () => {
+	vi.mocked(readLock).mockResolvedValue(() => ({specifier: '^1.0.0', version: '1.0.0'}));
+	vi.mocked(runCommand).mockResolvedValue(
+		JSON.stringify({versions: ['1.0.0', '1.1.0', '2.0.0-beta.1'], 'dist-tags': {latest: '2.0.0-beta.1'}}),
+	);
+	const report = await check(project('^1.0.0'));
+	expect(report.problems).toEqual([]);
+	expect(report.findings[0]).toMatchObject({status: 'update', target: '1.1.0', replacement: '^1.0.0'});
+	expect(report.findings[0]?.reason).toContain('Latest 2.0.0-beta.1 requires review.');
+});
 
 test('duplicate declarations share a lookup but cannot be updated automatically', async () => {
 	const item = project('1.0.0');
@@ -76,6 +89,13 @@ test('duplicate declarations share a lookup but cannot be updated automatically'
 test('an otherwise eligible update requires verification for local application', async () => {
 	const {findings} = await check(project('1.0.0', {...SCOPE, verify: undefined}));
 	expect(findings[0]).toMatchObject({status: 'manual', target: '1.1.0', reason: 'Configure verification before applying updates.'});
+});
+
+test('allows updates without verification when verification is not required', async () => {
+	const report = await scan({projects: [project('1.0.0', {...SCOPE, verify: undefined})], problems: []}, undefined, CONFIG, SIGNAL, {
+		requireVerification: false,
+	});
+	expect(report.findings[0]).toMatchObject({status: 'update', target: '1.1.0'});
 });
 
 test('invalid lock entries, local links and peer-only declarations never cause registry requests', async () => {
@@ -240,7 +260,12 @@ test('blocks an eligible update when an installed direct dependency requires an 
 test('blocks an update when the candidate package requires a newer peer than installed', async () => {
 	const dependencies = {typescript: '^1.0.0', typedoc: '^0.28.0'};
 	mockRegistry(dependencies, {
-		typescript: {current: '1.0.0', versions: ['1.0.0', '1.1.0'], latest: '1.1.0', peers: {'1.1.0': {typedoc: '>=2.0.0'}}},
+		typescript: {
+			current: '1.0.0',
+			versions: ['1.0.0', '1.1.0'],
+			latest: '1.1.0',
+			peers: {'1.1.0': {typedoc: '>=2.0.0', typescript: '^1.0.0'}},
+		},
 		typedoc: {current: '0.28.0'},
 	});
 	const {findings} = await check(multiProject(dependencies));
@@ -252,7 +277,7 @@ test('blocks an update when the candidate package requires a newer peer than ins
 	});
 });
 
-test('blocks a major release and reports the package that prevents it', async () => {
+test('blocks a major update and reports the package that prevents it', async () => {
 	const dependencies = {typescript: '^6.0.0', typedoc: '^0.28.0'};
 	mockRegistry(dependencies, {
 		typescript: {current: '6.0.0', versions: ['6.0.0', '7.0.0'], latest: '7.0.0'},
@@ -278,10 +303,59 @@ test('selects the highest compatible older release when the latest violates a pe
 	expect(findings[0]?.reason).toContain('Blocked by typedoc@0.28.0 requires typescript <1.2.0. Selected 1.1.0 instead.');
 });
 
+test('selects the highest compatible older release across major versions when the latest violates a peer range', async () => {
+	const dependencies = {typescript: '^1.0.0', typedoc: '^0.28.0'};
+	mockRegistry(dependencies, {
+		typescript: {current: '1.0.0', versions: ['1.0.0', '1.1.0', '2.0.0'], latest: '2.0.0'},
+		typedoc: {current: '0.28.0', peers: {'0.28.0': {typescript: '<2.0.0'}}},
+	});
+	const {findings} = await check(multiProject(dependencies));
+	expect(findings[0]).toMatchObject({package: 'typescript', status: 'update', target: '1.1.0', replacement: '^1.0.0'});
+	expect(findings[0]?.reason).toContain('Blocked by typedoc@0.28.0 requires typescript <2.0.0. Selected 1.1.0 instead.');
+});
+
+test('keeps a peer fallback manual when the package is declared in multiple sections', async () => {
+	const dependencies = {typescript: '^1.0.0', typedoc: '^0.28.0'};
+	mockRegistry(dependencies, {
+		typescript: {current: '1.0.0', versions: ['1.0.0', '1.1.0', '2.0.0'], latest: '2.0.0'},
+		typedoc: {current: '0.28.0', peers: {'0.28.0': {typescript: '<2.0.0'}}},
+	});
+	const item = multiProject(dependencies);
+	const report = await check({...item, manifest: {...item.manifest, devDependencies: {typescript: '^1.0.0'}}});
+	expect(report.findings[0]).toMatchObject({package: 'typescript', status: 'manual', target: '1.1.0'});
+	expect(report.findings[0]?.reason).toContain('Selected 1.1.0 instead.');
+});
+
+test('applies a peer fallback without verification when verification is not required', async () => {
+	const dependencies = {typescript: '^1.0.0', typedoc: '^0.28.0'};
+	mockRegistry(dependencies, {
+		typescript: {current: '1.0.0', versions: ['1.0.0', '1.1.0', '2.0.0'], latest: '2.0.0'},
+		typedoc: {current: '0.28.0', peers: {'0.28.0': {typescript: '<2.0.0'}}},
+	});
+	const item = {...multiProject(dependencies), scope: {...SCOPE, verify: undefined}};
+	const report = await scan({projects: [item], problems: []}, undefined, CONFIG, SIGNAL, {requireVerification: false});
+	expect(report.findings[0]).toMatchObject({package: 'typescript', status: 'update', target: '1.1.0'});
+});
+
+test('blocks a prerelease target that conflicts with an installed peer and records the candidate', async () => {
+	const dependencies = {typescript: '^1.0.0', typedoc: '^0.28.0'};
+	mockRegistry(dependencies, {
+		typescript: {current: '1.0.0', versions: ['1.0.0', '2.0.0-beta.1'], latest: '2.0.0-beta.1'},
+		typedoc: {current: '0.28.0', peers: {'0.28.0': {typescript: '<2.0.0-beta.1'}}},
+	});
+	const {findings} = await check(multiProject(dependencies));
+	expect(findings[0]).toMatchObject({
+		package: 'typescript',
+		status: 'blocked',
+		target: '2.0.0-beta.1',
+		reason: 'Blocked by typedoc@0.28.0 requires typescript <2.0.0-beta.1.',
+	});
+});
+
 test('suggests a coordinated update when both direct dependencies can move together', async () => {
 	const dependencies = {typescript: '^1.0.0', typedoc: '^1.0.0'};
 	mockRegistry(dependencies, {
-		typescript: {current: '1.0.0', versions: ['1.0.0', '1.1.0'], latest: '1.1.0'},
+		typescript: {current: '1.0.0', versions: ['1.0.0', '1.1.0'], latest: '1.1.0', peers: {'1.1.0': {typescript: '^1.0.0'}}},
 		typedoc: {
 			current: '1.0.0',
 			versions: ['1.0.0', '1.1.0'],

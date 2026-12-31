@@ -170,7 +170,7 @@ export function dashboardPrompt(selected: readonly DashboardSelection[]): string
 	const lines = [
 		'Work in the local checkouts of the repositories below.',
 		'Apply only the selected dependency updates. Use each project’s package manager and change declarations only when needed.',
-		'Treat major or potentially breaking upgrades as warnings; review them and continue with the other selected updates when one is blocked.',
+		'Treat blocked or unsupported updates as warnings; review them and continue with the other selected updates when one is blocked.',
 		'For each changed project, run local verification once after its updates and report the result.',
 	];
 	for (const [name, repository] of repositories) {

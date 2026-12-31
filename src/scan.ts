@@ -1,5 +1,5 @@
 import {minimatch} from 'minimatch';
-import {gt, lte, major, minor, patch, prerelease, rcompare, satisfies, valid, validRange} from 'semver';
+import {gt, lte, major, prerelease, rcompare, satisfies, valid, validRange} from 'semver';
 import {z} from 'zod';
 
 import {runCommand} from './command.js';
@@ -187,13 +187,8 @@ function rejection(declaration: Declaration): Rejection | undefined {
 	return undefined;
 }
 
-function isNonBreaking(current: string, target: string): boolean {
-	return (
-		!prerelease(current) &&
-		!prerelease(target) &&
-		major(current) === major(target) &&
-		(major(current) !== 0 || (minor(current) === minor(target) && (minor(current) !== 0 || patch(current) === patch(target))))
-	);
+function isStableRelease(current: string, target: string): boolean {
+	return !prerelease(current) && !prerelease(target);
 }
 
 function replacementFor(range: string, target: string): string | undefined {
@@ -290,7 +285,11 @@ function pickTarget(
 ): {target: string; replacement: string} | undefined {
 	for (const version of versions) {
 		const replacement = replacementFor(declaration.declared, version);
-		if (isNonBreaking(current, version) && replacement !== undefined && deferReason(config, project, declaration, version) === undefined) {
+		if (
+			isStableRelease(current, version) &&
+			replacement !== undefined &&
+			deferReason(config, project, declaration, version) === undefined
+		) {
 			return {target: version, replacement};
 		}
 	}
@@ -359,7 +358,7 @@ function decide(
 	}
 	return available.latestDeferred !== undefined
 		? {...result, status: 'deferred', reason: available.latestDeferred}
-		: {...result, status: 'manual', reason: 'Potentially breaking release or unsupported declaration change.'};
+		: {...result, status: 'manual', reason: 'Prerelease target or unsupported declaration change.'};
 }
 
 type PeerReader = (scope: Scope, name: string, version: string) => Promise<Readonly<Record<string, string>>>;
@@ -589,7 +588,7 @@ async function applyPeerChecks(
 							}
 							const replacement = replacementFor(finding.declared, version);
 							if (
-								isNonBreaking(record.current, version) &&
+								isStableRelease(record.current, version) &&
 								replacement !== undefined &&
 								deferReason(config, record.project, record.declaration, version) === undefined &&
 								(await findPeerBlockers(records, record.project, reader, finding.package, version)).length === 0

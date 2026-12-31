@@ -457,7 +457,7 @@ test('fleet check defaults to the authenticated owner and renders a digest witho
 	assert.equal(sample.latestRelease?.tag, 'v1.2.3');
 	assert.deepEqual(
 		sample.findings.map(({package: dependency, current, latest, target}) => ({dependency, current, latest, target})),
-		[{dependency: packageName, current: '1.0.0', latest: '2.0.0', target: '1.1.0'}],
+		[{dependency: packageName, current: '1.0.0', latest: '2.0.0', target: '2.0.0'}],
 	);
 	assert.equal(sample.totals.outdated, 1);
 	assert.equal(sample.totals.eligible, 1);

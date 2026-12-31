@@ -83,8 +83,8 @@ test('dashboardPrompt groups selected findings by repository and project', () =>
 			section: 'dependencies',
 			status: 'manual',
 			target: null,
-			reason: 'Potentially breaking release or unsupported declaration change.',
-			line: '- @scope/manual (Prod): declared ^1.0.0, locked 1.0.0, latest 2.0.0. Potentially breaking release.',
+			reason: 'Prerelease target or unsupported declaration change.',
+			line: '- @scope/manual (Prod): declared ^1.0.0, locked 1.0.0, latest 2.0.0. Prerelease target or unsupported declaration change.',
 		}),
 		selection({
 			repository: 'other-repo',
