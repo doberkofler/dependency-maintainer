@@ -14,6 +14,7 @@ type Declaration = {
 	readonly package: string;
 	readonly declared: string;
 };
+type DeclaredPeer = {readonly declaration: Declaration; readonly project: Project};
 type State = 'update' | 'manual' | 'blocked' | 'deferred' | 'linked' | 'unsupported';
 export type PeerBlocker = {
 	readonly package: string;
@@ -167,9 +168,6 @@ type Rejection = {readonly status: 'linked' | 'unsupported'; readonly reason: st
 const localLink = /^(file|link|portal|workspace):/;
 
 function rejection(declaration: Declaration): Rejection | undefined {
-	if (declaration.section === 'peerDependencies') {
-		return {status: 'unsupported', reason: 'Peer dependency compatibility ranges require manual review.'};
-	}
 	if (localLink.test(declaration.declared)) {
 		return {status: 'linked', reason: 'Local package link; not compared against the registry.'};
 	}
@@ -517,6 +515,20 @@ function blockerMessage(blockers: readonly PeerBlocker[], name: string, candidat
 	return `Blocked by ${details.join('; ')}.${resolutions.length > 0 ? ` ${resolutions.join(' ')}` : ''}`;
 }
 
+function applyDeclaredPeerChecks(peers: readonly DeclaredPeer[], installed: readonly Installed[], findings: Finding[]): void {
+	for (const {declaration, project} of peers) {
+		const provider = providerFor(installed, project, declaration.package);
+		if (provider === undefined || peerRangeAllows(provider.current, declaration.declared)) {
+			continue;
+		}
+		findings.push({
+			...declaration,
+			status: 'manual',
+			reason: `Locked ${declaration.package}@${provider.current} does not satisfy the declared peer range ${declaration.declared}.`,
+		});
+	}
+}
+
 function peerCandidate(finding: Finding): string | undefined {
 	if ((finding.status !== 'update' && finding.status !== 'manual') || finding.current === undefined) {
 		return undefined;
@@ -646,6 +658,7 @@ function taskQueue(
 	policies: ReadonlyMap<Scope, Policy>,
 	report: {findings: Finding[]; problems: Problem[]},
 	installed: Installed[],
+	peers: DeclaredPeer[],
 	config: Config,
 	options: DecideOptions,
 	signal: AbortSignal,
@@ -662,6 +675,10 @@ function taskQueue(
 				const rejected = rejection(declaration);
 				if (rejected) {
 					report.findings.push({...declaration, ...rejected});
+					return;
+				}
+				if (declaration.section === 'peerDependencies') {
+					peers.push({declaration, project});
 					return;
 				}
 				if (!lock || !policy) {
@@ -722,6 +739,7 @@ export async function scan(
 	const problems = inventory.problems.filter(({project}) => requestedProject === undefined || relevantPaths.has(project));
 	const findings: Finding[] = [];
 	const installed: Installed[] = [];
+	const peers: DeclaredPeer[] = [];
 	const locks = new Map<Scope, Lock>();
 	const policies = new Map<Scope, Policy>();
 	const scopes = new Set(
@@ -744,7 +762,7 @@ export async function scan(
 			}
 		}),
 	);
-	const tasks = taskQueue(projects, locks, policies, {findings, problems}, installed, config, options, signal);
+	const tasks = taskQueue(projects, locks, policies, {findings, problems}, installed, peers, config, options, signal);
 	let next = 0;
 	async function worker(): Promise<void> {
 		for (;;) {
@@ -763,6 +781,7 @@ export async function scan(
 			throw new Error(`Scan worker failed: ${errorMessage(result.reason)}`, {cause: result.reason});
 		}
 	}
+	applyDeclaredPeerChecks(peers, installed, findings);
 	await applyPeerChecks(installed, {findings, problems}, config, options, policies, signal);
 	findings.sort((left, right) => left.id.localeCompare(right.id, 'en'));
 	problems.sort((left, right) => left.project.localeCompare(right.project, 'en') || left.message.localeCompare(right.message, 'en'));

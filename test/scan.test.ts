@@ -78,7 +78,7 @@ test('an otherwise eligible update requires verification for local application',
 	expect(findings[0]).toMatchObject({status: 'manual', target: '1.1.0', reason: 'Configure verification before applying updates.'});
 });
 
-test('invalid lock entries, local links and peer ranges never cause registry requests', async () => {
+test('invalid lock entries, local links and peer-only declarations never cause registry requests', async () => {
 	const item = project('1.0.0');
 	vi.mocked(readLock).mockResolvedValue((_member, _section, name) => {
 		if (name === 'missing') {
@@ -95,11 +95,39 @@ test('invalid lock entries, local links and peer ranges never cause registry req
 		},
 	});
 	expect(runCommand).not.toHaveBeenCalled();
-	expect(findings.map((itemFinding) => itemFinding.package)).toEqual(['alias', 'linked', 'peer']);
+	expect(findings.map((itemFinding) => itemFinding.package)).toEqual(['alias', 'linked']);
 	expect(findings.every(({status}) => status === 'unsupported')).toBe(true);
 	expect(problems.map(({message}) => message)).toEqual([
 		expect.stringContaining('missing: No matching'),
 		expect.stringContaining('stale: Locked version'),
+	]);
+});
+
+test('peer declarations satisfied by a locked provider are not reported', async () => {
+	const dependencies = {zod: '^4.6.7'};
+	mockRegistry(dependencies, {zod: {current: '4.6.7'}});
+	const item = multiProject(dependencies);
+	const report = await check({...item, manifest: {...item.manifest, peerDependencies: {zod: '^4.3.6'}}});
+	expect(report.problems).toEqual([]);
+	expect(report.findings).toEqual([]);
+});
+
+test('peer declarations conflicting with a locked provider require review', async () => {
+	const dependencies = {zod: '^4.2.0'};
+	mockRegistry(dependencies, {zod: {current: '4.2.0'}});
+	const item = multiProject(dependencies);
+	const report = await check({...item, manifest: {...item.manifest, peerDependencies: {zod: '^4.3.6'}}});
+	expect(report.problems).toEqual([]);
+	expect(report.findings).toEqual([
+		{
+			id: '.:peerDependencies:zod',
+			project: '.',
+			section: 'peerDependencies',
+			package: 'zod',
+			declared: '^4.3.6',
+			status: 'manual',
+			reason: 'Locked zod@4.2.0 does not satisfy the declared peer range ^4.3.6.',
+		},
 	]);
 });
 

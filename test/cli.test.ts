@@ -367,7 +367,7 @@ test('linked and unsupported findings stay out of update eligibility', async (co
 		JSON.stringify({
 			packageManager: 'npm@12',
 			dependencies: {local: 'file:../lib'},
-			peerDependencies: {peer: '^1'},
+			peerDependencies: {peer: 'npm:lib'},
 		}),
 	);
 	const inventory = await run(root, 'discover');
