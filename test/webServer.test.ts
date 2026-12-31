@@ -383,7 +383,8 @@ test('live server serves the shell, protects API requests, and reports increment
 	assert.doesNotMatch(html, /id="repo-sort"/);
 	assert.doesNotMatch(html, />Sort</);
 	assert.match(html, /id="operation-progress"/);
-	assert.match(html, /id="show-linked"/);
+	assert.match(html, /id="show-inactive"/);
+	assert.match(html, /id="hidden-repository-count"/);
 	assert.match(html, /class="repo-select"/);
 	assert.doesNotMatch(html, /class="project-select"/);
 	assert.match(htmlResponse.headers.get('content-security-policy') ?? '', /default-src 'none'/);
@@ -1226,7 +1227,10 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 			'copyRepositoryPath: function(path) { state = {repositories: [], jobs: []}; const element = new Element(); element.dataset = {action: "copy-path", path: path}; handleRepositoryClick({target: element}); }, ' +
 			'copyRepositoryLogs: function(job, repoName) { state = {repositories: [], jobs: [job]}; const element = new Element(); element.dataset = {action: "copy-logs", job: job.id, repository: repoName}; handleRepositoryClick({target: element}); }, ' +
 			'orderRepositories: function(repos, jobs) { state = {repositories: repos, jobs: jobs || []}; statusFilter.value = "all"; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
-			'setShowLinked: function(value) { showLinkedInput.checked = value; }, ' +
+			'filterRepositories: function(repos, filter) { state = {repositories: repos, jobs: []}; statusFilter.value = filter; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
+			'showInactiveCount: function(repos) { state = {repositories: repos, jobs: []}; updateHiddenRepositoryCount(); return hiddenRepositoryCount.textContent; }, ' +
+			'setShowInactive: function(value) { showInactive = value; showInactiveInput.checked = value; persistShowInactivePreference(value); }, ' +
+			'setShowLinked: function(value) { showLinked = value; }, ' +
 			'renderProgress: function(job) { state = {repositories: [], jobs: [job]}; renderOperationProgress(); return operationProgressEl.innerHTML; }, ' +
 			'acceptJob: function(currentJobs, incomingJob) { state = {repositories: [], jobs: currentJobs}; acceptQueuedJob({job: incomingJob}); return state.jobs; }, ' +
 			'renderMetrics: function(jobs) { state = {repositories: [], jobs: jobs}; renderMetrics(); return document.querySelector("#metric-active").textContent; } ' +
@@ -1240,9 +1244,21 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 		}
 	}
 	let copiedPath = '';
+	const storage = new Map<string, string>();
 	const context = {
 		document,
-		window: {scrollY: 0, scrollTo() {}},
+		window: {
+			scrollY: 0,
+			scrollTo() {},
+			localStorage: {
+				getItem(key: string) {
+					return storage.get(key) ?? null;
+				},
+				setItem(key: string, value: string) {
+					storage.set(key, value);
+				},
+			},
+		},
 		HTMLInputElement: FakeInput,
 		Element: FakeElement,
 		navigator: {
@@ -1272,6 +1288,9 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 				copyRepositoryPath: (path: string) => void;
 				copyRepositoryLogs: (job: unknown, repoName: string) => void;
 				orderRepositories: (repos: readonly unknown[], jobs?: readonly unknown[]) => string[];
+				filterRepositories: (repos: readonly unknown[], filter: string) => string[];
+				showInactiveCount: (repos: readonly unknown[]) => string;
+				setShowInactive: (value: boolean) => void;
 				setShowLinked: (value: boolean) => void;
 				renderProgress: (job: unknown) => string;
 				acceptJob: (
@@ -1404,6 +1423,8 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	const hiddenLinkedHtml = dashboardTest.renderRepository(dashboardRepo);
 	assert.doesNotMatch(hiddenLinkedHtml, /<details open>/);
 	assert.doesNotMatch(hiddenLinkedHtml, /internal-package/);
+	assert.match(hiddenLinkedHtml, /class="show-linked-toggle"/);
+	assert.match(hiddenLinkedHtml, /Show linked dependencies \(1\)/);
 	assert.match(hiddenLinkedHtml, /1 linked hidden/);
 	assert.match(
 		hiddenLinkedHtml,
@@ -1430,7 +1451,9 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.doesNotMatch(hiddenLinkedHtml, /class="row-blocker"/);
 	dashboardTest.setShowLinked(true);
 	const shownLinkedHtml = dashboardTest.renderRepository(dashboardRepo);
+	assert.match(shownLinkedHtml, /class="show-linked-toggle" checked/);
 	assert.match(shownLinkedHtml, /internal-package/);
+	dashboardTest.setShowLinked(false);
 	const readyHtml = dashboardTest.renderRepository({
 		...dashboardRepo,
 		report: {...dashboardRepo.report, status: 'updates', problems: []},
@@ -1655,6 +1678,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 		{...dashboardRepo, name: 'golf-unsupported', report: {...dashboardRepo.report, status: 'unsupported'}},
 		{...dashboardRepo, name: 'hotel-pending', report: null},
 	];
+	const expectedVisibleOrder = ['alpha-clean', 'beta-error', 'charlie-updates', 'delta-review', 'echo-deferred', 'hotel-pending'];
 	const expectedOrder = [
 		'alpha-clean',
 		'beta-error',
@@ -1665,11 +1689,20 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 		'golf-unsupported',
 		'hotel-pending',
 	];
-	assert.deepEqual(dashboardTest.orderRepositories(orderedRepos), expectedOrder);
+	assert.deepEqual(dashboardTest.orderRepositories(orderedRepos), expectedVisibleOrder);
 	assert.deepEqual(
 		dashboardTest.orderRepositories(orderedRepos, [{id: 'active', kind: 'refresh', status: 'running', repositoryNames: ['alpha-clean']}]),
-		expectedOrder,
+		expectedVisibleOrder,
 	);
+	assert.equal(dashboardTest.showInactiveCount(orderedRepos), '(2)');
+	assert.deepEqual(dashboardTest.filterRepositories(orderedRepos, 'skipped'), ['foxtrot-skipped']);
+	assert.deepEqual(dashboardTest.filterRepositories(orderedRepos, 'unsupported'), ['golf-unsupported']);
+	dashboardTest.setShowInactive(true);
+	assert.equal(storage.get('dependency-maintainer.showInactiveRepositories'), 'true');
+	assert.deepEqual(dashboardTest.orderRepositories(orderedRepos), expectedOrder);
+	dashboardTest.setShowInactive(false);
+	assert.equal(storage.get('dependency-maintainer.showInactiveRepositories'), 'false');
+	assert.deepEqual(dashboardTest.orderRepositories(orderedRepos), expectedVisibleOrder);
 	const startedAt = new Date(Date.now() - 12_000).toISOString();
 	const progressJob = {
 		id: 'job-1',

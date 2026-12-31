@@ -133,6 +133,7 @@ body.has-selection .toolbar { position: fixed; left: 50%; bottom: 14px; width: m
 .filter-field select { height: 36px; min-width: 170px; padding: 0 34px 0 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: .82rem; font-weight: 400; line-height: 1.2; letter-spacing: normal; text-transform: none; cursor: pointer; appearance: none; -webkit-appearance: none; }
 .filter-field select:hover { border-color: var(--accent); }
 .toggle-label { align-self: flex-end; height: 36px; padding: 0 6px; white-space: nowrap; }
+.linked-toggle { align-self: flex-start; height: auto; margin: 10px 0 0; padding: 0; }
 .notice { margin: 0; font-size: .82rem; }
 .notice:empty { display: none; }
 .notice.error, .notice.ok { margin-bottom: 12px; padding: 9px 12px; border: 1px solid var(--line); border-left-width: 3px; border-radius: 8px; }
@@ -378,7 +379,9 @@ const clientScript = `<script>
 	const noticeEl = document.querySelector('#notice');
 	const connectionEl = document.querySelector('#connection');
 	const operationProgressEl = document.querySelector('#operation-progress');
-	const showLinkedInput = document.querySelector('#show-linked');
+	const showInactiveInput = document.querySelector('#show-inactive');
+	const hiddenRepositoryCount = document.querySelector('#hidden-repository-count');
+	const showInactivePreferenceKey = 'dependency-maintainer.showInactiveRepositories';
 	const drawer = document.querySelector('#repository-drawer');
 	const drawerTitle = document.querySelector('#drawer-title');
 	const drawerBody = document.querySelector('#drawer-body');
@@ -409,6 +412,9 @@ const clientScript = `<script>
 	const copyCommands = document.querySelector('#copy-cli-commands');
 	let state = null;
 	let selected = new Map();
+	let showLinked = false;
+	let showInactive = readShowInactivePreference();
+	showInactiveInput.checked = showInactive;
 	let drawerRepositoryName = null;
 	let drawerReturnFocus = null;
 	let modalAction = null;
@@ -426,6 +432,36 @@ const clientScript = `<script>
 
 	function esc(value) {
 		return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+	}
+
+	function readShowInactivePreference() {
+		try {
+			return window.localStorage.getItem(showInactivePreferenceKey) === 'true';
+		} catch {
+			return false;
+		}
+	}
+
+	function persistShowInactivePreference(value) {
+		try {
+			window.localStorage.setItem(showInactivePreferenceKey, value ? 'true' : 'false');
+		} catch {
+			// Storage can be unavailable in private or restricted contexts.
+		}
+	}
+
+	function inactiveRepositoryCount() {
+		if (!state) {
+			return 0;
+		}
+		return state.repositories.filter((repo) => {
+			const status = repo.report ? repo.report.status : 'pending';
+			return status === 'skipped' || status === 'unsupported';
+		}).length;
+	}
+
+	function updateHiddenRepositoryCount() {
+		hiddenRepositoryCount.textContent = '(' + inactiveRepositoryCount() + ')';
 	}
 
 	function problemSeverity(problem) {
@@ -901,10 +937,14 @@ const clientScript = `<script>
 		}
 		const query = (searchInput.value || '').trim().toLowerCase();
 		const filter = statusFilter.value;
+		const showInactiveRepositories = showInactive || filter === 'skipped' || filter === 'unsupported';
 		const visible = state.repositories.filter((repo) => {
 			const report = repo.report;
 			const status = report ? report.status : 'pending';
 			const attention = attentionRepo(repo);
+			if (!showInactiveRepositories && (status === 'skipped' || status === 'unsupported')) {
+				return false;
+			}
 			let statusMatch = true;
 			const projectStatuses = report ? report.projects.map((project) => projectStatus(report, project)) : [];
 			if (filter === 'attention') {
@@ -1029,12 +1069,19 @@ const clientScript = `<script>
 		return 'clean';
 	}
 
+	function renderLinkedToggle(report) {
+		const linkedCount = report.findings.filter((finding) => finding.status === 'linked').length;
+		if (linkedCount === 0) {
+			return '';
+		}
+		return '<label class="toggle-label linked-toggle"><input type="checkbox" class="show-linked-toggle"' + (showLinked ? ' checked' : '') + '> <span>Show linked dependencies (' + linkedCount + ')</span></label>';
+	}
+
 	function renderProjects(repo) {
 		const report = repo.report;
 		if (!report) {
 			return '';
 		}
-		const showLinked = showLinkedInput.checked;
 		const groups = new Map();
 		for (const project of report.projects) {
 			groups.set(project.path, []);
@@ -1298,6 +1345,7 @@ const clientScript = `<script>
 			+ summaryMetrics
 			+ readiness
 			+ (report ? renderProblems(report, repo) : '')
+			+ (report ? renderLinkedToggle(report) : '')
 			+ renderProjects(repo)
 			+ renderExcludeRules(repo)
 			+ renderDeferRules(repo)
@@ -1578,6 +1626,7 @@ const clientScript = `<script>
 		document.querySelector('#page-meta').textContent =
 			state.owner + ' · ' + state.root + (active.length ? ' · scanning in progress' : ' · all scans complete') + (lastFinished ? ' · last operation ' + formatTime(lastFinished) : '');
 		renderMetrics();
+		updateHiddenRepositoryCount();
 		renderOperationProgress();
 		const refreshBusy = state.jobs.some((job) => (job.status === 'queued' || job.status === 'running') && job.kind === 'refresh' && job.repositoryNames.length > 1);
 		refreshChanged.disabled = refreshBusy;
@@ -1998,7 +2047,11 @@ const clientScript = `<script>
 		syncSelection();
 	});
 	searchInput.addEventListener('input', renderRepositories);
-	showLinkedInput.addEventListener('change', renderRepositories);
+	showInactiveInput.addEventListener('change', () => {
+		showInactive = showInactiveInput.checked;
+		persistShowInactivePreference(showInactive);
+		renderRepositories();
+	});
 	statusFilter.addEventListener('change', renderRepositories);
 	modalCancel.addEventListener('click', closeModal);
 	modalConfirm.addEventListener('click', () => {
@@ -2042,6 +2095,18 @@ const clientScript = `<script>
 			if (repo && gitReady(repo)) {
 				setFindingsSelection(repo, selectableFindings(repo), target.checked);
 				syncSelection();
+			}
+		} else if (target.classList.contains('show-linked-toggle')) {
+			showLinked = target.checked;
+			if (drawerRepositoryName !== null) {
+				const repo = repoByName(drawerRepositoryName);
+				if (repo) {
+					renderRepositoryDetails(repo);
+					const toggle = drawerBody.querySelector('.show-linked-toggle');
+					if (toggle && typeof toggle.focus === 'function') {
+						toggle.focus();
+					}
+				}
 			}
 		}
 	}
@@ -2265,7 +2330,7 @@ export function renderWebDashboard(token: string): string {
 		<option value="unsupported">No npm/pnpm project</option>
 		<option value="skipped">Skipped</option>
 	</select></label>
-	<label class="toggle-label"><input type="checkbox" id="show-linked"> <span>Show linked dependencies</span></label>
+	<label class="toggle-label"><input type="checkbox" id="show-inactive"> <span>Show skipped and unsupported repositories <span id="hidden-repository-count" class="muted"></span></span></label>
 </section>
 <section id="operation-progress" class="operation-progress" role="status" aria-live="polite" hidden></section>
 <div id="notice" class="notice" role="status" aria-live="polite"></div>
