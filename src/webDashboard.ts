@@ -1992,7 +1992,7 @@ const clientScript = `<script>
 			const message = name
 				? 'Refresh queued for ' + name + '.'
 				: body.mode === 'all'
-					? 'Full refresh queued for all repositories.'
+					? 'Full refresh queued: reloading repositories and rescanning all repositories.'
 					: 'Changed-repository check queued.';
 			setNotice(message, 'ok');
 		} catch (error) {
@@ -2319,7 +2319,7 @@ export function renderWebDashboard(token: string): string {
 			<button type="button" id="refresh-toggle" aria-label="More refresh options" aria-haspopup="menu" aria-expanded="false">▾</button>
 			<div id="refresh-menu" class="refresh-menu" role="menu" hidden>
 				<button type="button" id="refresh-all" role="menuitem">Refresh all</button>
-				<small>Rescan every repository, including remote changes and new dependency releases.</small>
+				<small>Reload the repository list and rescan every repository, including remote changes and new dependency releases.</small>
 			</div>
 		</div>
 		<button type="button" id="update-all" class="primary" disabled>Update all</button>

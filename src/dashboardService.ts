@@ -156,8 +156,10 @@ export type DeferInput = {
 type RefreshSpec = {
 	readonly kind: 'refresh';
 	readonly mode: DashboardRefreshMode;
-	readonly repositoryNames: readonly string[];
+	repositoryNames: readonly string[];
 	readonly label: string;
+	/** Reload the GitHub repository inventory before scanning a fleet refresh. */
+	readonly reload?: boolean;
 };
 
 type UpdateSpec = {
@@ -174,13 +176,13 @@ type JobRecord = {
 	readonly kind: DashboardJobKind;
 	readonly label: string;
 	status: DashboardJobStatus;
-	readonly repositoryNames: readonly string[];
+	repositoryNames: readonly string[];
 	readonly findingIds: readonly string[];
 	readonly createdAt: string;
 	startedAt: string | null;
 	finishedAt: string | null;
 	completed: number;
-	readonly total: number;
+	total: number;
 	current: string | null;
 	message: string | null;
 	readonly logs: string[];
@@ -233,7 +235,8 @@ export class DashboardService {
 	private readonly defaultMinimumReleaseAge: number | undefined;
 	private readonly extraDefer: readonly Config['defer'][number][];
 	private readonly dependencies: DashboardDependencies;
-	private readonly ownerName: string;
+	private readonly ownerOption: string | undefined;
+	private ownerName: string;
 	private readonly repositories = new Map<string, RepositoryState>();
 	private readonly jobs: JobRecord[] = [];
 	private readonly running = new Map<string, {readonly record: JobRecord; readonly promise: Promise<void>}>();
@@ -245,6 +248,7 @@ export class DashboardService {
 	private configOperations: Promise<void> = Promise.resolve();
 	private stopping = false;
 	private stopPromise: Promise<void> | undefined;
+	private reloadingInventory = false;
 
 	constructor(options: DashboardServiceOptions, listed: {readonly owner: string; readonly repositories: readonly Repository[]}) {
 		this.root = options.root;
@@ -255,6 +259,7 @@ export class DashboardService {
 		this.extraDefer = options.extraDefer ?? [];
 		this.dependencies = {...defaults, ...options.dependencies};
 		this.persistedConfig = options.config;
+		this.ownerOption = options.owner ?? options.config.owner;
 		this.ownerName = listed.owner;
 		for (const repository of listed.repositories) {
 			this.repositories.set(repository.name, {
@@ -503,6 +508,10 @@ export class DashboardService {
 		}
 	}
 
+	private static isReloadJob(record: Pick<JobRecord, 'spec'>): boolean {
+		return record.spec.kind === 'refresh' && record.spec.reload === true;
+	}
+
 	private pump(): void {
 		if (this.stopping) {
 			this.resolveIdleIfReady();
@@ -510,6 +519,9 @@ export class DashboardService {
 		}
 		const limit = this.persistedConfig.concurrency;
 		while (this.running.size < limit) {
+			if (this.reloadingInventory) {
+				break;
+			}
 			const busyNames = new Set(
 				[...this.running.values()].flatMap(({record}) =>
 					record.kind === 'refresh'
@@ -517,8 +529,25 @@ export class DashboardService {
 						: record.repositoryNames,
 				),
 			);
-			const record = this.jobs.find((job) => job.status === 'queued' && job.repositoryNames.every((name) => !busyNames.has(name)));
+			const reloadIndex = this.jobs.findIndex((job) => job.status === 'queued' && DashboardService.isReloadJob(job));
+			let record: JobRecord | undefined;
+			for (const [index, job] of this.jobs.entries()) {
+				if (reloadIndex !== -1 && index > reloadIndex) {
+					break;
+				}
+				if (job.status === 'queued' && job.repositoryNames.every((name) => !busyNames.has(name))) {
+					record = job;
+					break;
+				}
+			}
 			if (!record) {
+				break;
+			}
+			if (DashboardService.isReloadJob(record)) {
+				if (this.running.size > 0) {
+					break;
+				}
+				this.startJob(record);
 				break;
 			}
 			this.startJob(record);
@@ -646,9 +675,77 @@ export class DashboardService {
 		}
 	}
 
-	private async executeRefresh(record: JobRecord, spec: RefreshSpec, signal: AbortSignal): Promise<void> {
+	private replaceRepositories(listed: readonly Repository[]): {readonly added: number; readonly removed: number} {
+		const listedNames = new Set(listed.map((repository) => repository.name));
+		let removed = 0;
+		for (const name of [...this.repositories.keys()]) {
+			if (!listedNames.has(name)) {
+				this.repositories.delete(name);
+				removed++;
+			}
+		}
+		let added = 0;
+		for (const repository of listed) {
+			if (!this.repositories.has(repository.name)) {
+				added++;
+			}
+			this.repositories.set(repository.name, {
+				repository,
+				report: null,
+				scannedAt: null,
+				workingCopy: null,
+				git: null,
+				refreshFingerprint: null,
+			});
+		}
+		return {added, removed};
+	}
+
+	private async reloadRepositories(record: JobRecord, signal: AbortSignal): Promise<string[]> {
+		record.message = 'Reloading repositories from GitHub...';
+		this.emit();
+		const listed = await this.dependencies.listRepositories({
+			owner: this.ownerOption,
+			apiUrl: this.apiUrl,
+			token: this.token,
+			signal,
+		});
+		signal.throwIfAborted();
+		const {added, removed} = this.replaceRepositories(listed.repositories);
+		this.ownerName = listed.owner;
+		record.logs.push(`Repository list reloaded: ${added} added, ${removed} removed.`);
 		this.workingCopyDiscovery = await discoverWorkingCopies(this.root, this.persistedConfig, signal);
-		const names = spec.repositoryNames;
+		await this.prepareRepositories();
+		const active: string[] = [];
+		for (const [name, state] of this.repositories) {
+			const reason = fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories);
+			if (reason === null) {
+				active.push(name);
+			} else {
+				state.report = skippedFleetRepository(state.repository, reason, state.workingCopy);
+				state.scannedAt = new Date().toISOString();
+			}
+		}
+		record.repositoryNames = active;
+		record.total = active.length;
+		this.emit();
+		return active;
+	}
+
+	private async executeRefresh(record: JobRecord, spec: RefreshSpec, signal: AbortSignal): Promise<void> {
+		let names: readonly string[];
+		if (spec.reload === true) {
+			this.reloadingInventory = true;
+			try {
+				names = await this.reloadRepositories(record, signal);
+			} finally {
+				this.reloadingInventory = false;
+				this.pump();
+			}
+		} else {
+			this.workingCopyDiscovery = await discoverWorkingCopies(this.root, this.persistedConfig, signal);
+			names = spec.repositoryNames;
+		}
 		let next = 0;
 		let completed = 0;
 		let refreshed = 0;
@@ -804,7 +901,8 @@ export class DashboardService {
 		const names = [...this.repositories.values()]
 			.filter((state) => fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) === null)
 			.map((state) => state.repository.name);
-		if (names.length === 0) {
+		const reload = mode === 'all';
+		if (names.length === 0 && !(reload && this.repositories.size === 0)) {
 			throw new DashboardError('No repositories are selected for scanning.', 409);
 		}
 		return this.enqueue({
@@ -812,6 +910,7 @@ export class DashboardService {
 			mode,
 			repositoryNames: names,
 			label: mode === 'changed' ? 'Refresh changed repositories' : 'Refresh all repositories',
+			...(reload ? {reload: true} : {}),
 		});
 	}
 
@@ -975,6 +1074,15 @@ export class DashboardService {
 				selections,
 				repositoryNames: record.spec.repositoryNames,
 				label: `Retry: ${record.spec.label}`,
+			});
+		}
+		if (record.spec.reload === true) {
+			return this.enqueue({
+				kind: 'refresh',
+				mode: record.spec.mode,
+				repositoryNames: [],
+				label: `Retry: ${record.spec.label}`,
+				reload: true,
 			});
 		}
 		for (const name of record.spec.repositoryNames) {

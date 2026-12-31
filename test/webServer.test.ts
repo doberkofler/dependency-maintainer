@@ -685,6 +685,90 @@ test('changed refresh skips repositories whose scan inputs and remote branch are
 	assert.equal(invalidMode.status, 400);
 });
 
+test('refresh all reloads the repository inventory and removes deleted repositories', async (context) => {
+	const root = await temporary(context);
+	await writeFile(join(root, 'dependency-maintainer.fleet.json'), JSON.stringify({discoveryRoots: []}));
+	const config = await readFleetConfig(root, undefined);
+	let repositories = [repository('alpha'), repository('beta')];
+	let failListing = false;
+	let listCalls = 0;
+	const scanCalls: string[] = [];
+	const server = await startDashboardServer({
+		root,
+		config,
+		configPath: join(root, 'dependency-maintainer.fleet.json'),
+		token: 'github-token',
+		apiUrl: 'https://api.github.example',
+		dependencies: {
+			listRepositories: () => {
+				listCalls++;
+				if (failListing) {
+					return Promise.reject(new Error('GitHub listing failed.'));
+				}
+				return Promise.resolve({owner: 'owner', repositories});
+			},
+			scanRepository: (repo) => {
+				scanCalls.push(repo.name);
+				return Promise.resolve(report(repo.name));
+			},
+			ensureWorkingCopy: () => Promise.reject(new Error('Unused.')),
+			updateRepository: () => Promise.reject(new Error('Unused.')),
+			changes: () => Promise.reject(new Error('Unused.')),
+		},
+	});
+	context.onTestFinished(async () => {
+		await server.close();
+	});
+	await server.whenIdle();
+	assert.equal(listCalls, 1);
+	assert.deepEqual(
+		server.service
+			.snapshot()
+			.repositories.map((entry) => entry.name)
+			.sort(),
+		['alpha', 'beta'],
+	);
+
+	repositories = [repository('alpha'), repository('gamma')];
+	const reloaded = server.service.refresh();
+	await server.whenIdle();
+	const reloadedJob = server.service.snapshot().jobs.find((job) => job.id === reloaded.id);
+	assert.equal(reloadedJob?.status, 'succeeded');
+	assert.match(reloadedJob?.logs.join('\n') ?? '', /Repository list reloaded: 1 added, 1 removed/);
+	assert.equal(listCalls, 2);
+	const afterReload = server.service.snapshot();
+	assert.deepEqual(afterReload.repositories.map((entry) => entry.name).sort(), ['alpha', 'gamma']);
+	assert.ok(afterReload.repositories.every((entry) => entry.report !== null && entry.scannedAt !== null));
+	assert.equal(scanCalls.filter((name) => name === 'alpha').length, 2);
+	assert.equal(scanCalls.filter((name) => name === 'beta').length, 1);
+	assert.equal(scanCalls.filter((name) => name === 'gamma').length, 1);
+
+	failListing = true;
+	const failed = server.service.refresh();
+	await server.whenIdle();
+	const failedJob = server.service.snapshot().jobs.find((job) => job.id === failed.id);
+	assert.equal(failedJob?.status, 'failed');
+	assert.match(failedJob?.logs.join('\n') ?? '', /GitHub listing failed/);
+	assert.deepEqual(
+		server.service
+			.snapshot()
+			.repositories.map((entry) => entry.name)
+			.sort(),
+		['alpha', 'gamma'],
+	);
+
+	failListing = false;
+	repositories = [repository('alpha')];
+	const retried = server.service.retryJob(failed.id);
+	await server.whenIdle();
+	const retriedJob = server.service.snapshot().jobs.find((job) => job.id === retried.id);
+	assert.equal(retriedJob?.status, 'succeeded');
+	assert.deepEqual(
+		server.service.snapshot().repositories.map((entry) => entry.name),
+		['alpha'],
+	);
+});
+
 test('fleet refresh releases completed repositories and reports currently active repositories', async (context) => {
 	const root = await temporary(context);
 	await writeFile(join(root, 'dependency-maintainer.fleet.json'), JSON.stringify({concurrency: 2, discoveryRoots: []}));
