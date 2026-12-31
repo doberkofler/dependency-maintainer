@@ -160,6 +160,7 @@ async function fixture(
 	options: {
 		readonly extraDefer?: readonly {readonly package: string; readonly to: string; readonly reason: string}[];
 		readonly allSkipped?: boolean;
+		readonly concurrency?: number;
 	} = {},
 ): Promise<Fixture> {
 	const root = await temporary(context);
@@ -172,7 +173,7 @@ async function fixture(
 	await writeFile(
 		join(root, 'dependency-maintainer.fleet.json'),
 		JSON.stringify({
-			concurrency: 1,
+			concurrency: options.concurrency ?? 1,
 			localPaths: {alpha: 'alpha', beta: 'beta', missing: 'missing', problem: 'problem'},
 			repositories: {exclude: ['skip']},
 			scan: {verify: ['npm', 'test']},
@@ -708,6 +709,53 @@ test('fleet refresh releases completed repositories and reports currently active
 	assert.equal(snapshot.jobs[0]?.progress.completed, 2);
 });
 
+test('fleet refresh lets a queued update run once its repository has finished', async (context) => {
+	const fixtureValue = await fixture(context, {concurrency: 2});
+	await fixtureValue.server.whenIdle();
+	const gate = deferred<FleetRepository>();
+	const betaStarted = deferred<void>();
+	fixtureValue.scanOverrides.set('beta', () => {
+		betaStarted.resolve();
+		return gate.promise;
+	});
+	const refreshResponse = await http(fixtureValue.base, '/api/refresh', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {mode: 'all'},
+	});
+	assert.equal(refreshResponse.status, 202);
+	const refreshJob = jobFrom(refreshResponse);
+	await betaStarted.promise;
+	let current = await state(fixtureValue.base, fixtureValue.token);
+	for (let attempt = 0; attempt < 50 && current.repositories.find(({name}) => name === 'alpha')?.busy !== false; attempt++) {
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		current = await state(fixtureValue.base, fixtureValue.token);
+	}
+	assert.equal(current.repositories.find(({name}) => name === 'alpha')?.busy, false);
+	assert.equal(current.jobs.find(({id}) => id === refreshJob.id)?.status, 'running');
+
+	const updateResponse = await http(fixtureValue.base, '/api/update', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {selection: [{repository: 'alpha', id: '.:dependencies:pkg-a', target: '1.1.0'}]},
+	});
+	assert.equal(updateResponse.status, 202);
+	const updateJob = jobFrom(updateResponse);
+	try {
+		let status = updateJob.status;
+		for (let attempt = 0; attempt < 50 && status !== 'succeeded'; attempt++) {
+			await new Promise((resolve) => setTimeout(resolve, 10));
+			current = await state(fixtureValue.base, fixtureValue.token);
+			status = current.jobs.find(({id}) => id === updateJob.id)?.status ?? status;
+		}
+		assert.equal(status, 'succeeded');
+		assert.equal(current.jobs.find(({id}) => id === refreshJob.id)?.status, 'running');
+	} finally {
+		gate.resolve(report('beta'));
+	}
+	await fixtureValue.server.whenIdle();
+});
+
 test('update validates selections against current state and reports per-repository results', async (context) => {
 	const fixtureValue = await fixture(context);
 	await fixtureValue.server.whenIdle();
@@ -996,7 +1044,7 @@ test('server shutdown cancels operations, aborts through its signal, and handles
 	assert.ok(snapshot.jobs.some((job) => job.status === 'cancelled'));
 });
 
-test('renderWebDashboard escapes its token and embeds a valid browser script', () => {
+test('renderWebDashboard escapes its token and embeds a valid browser script', async () => {
 	const html = renderWebDashboard('abc<&"');
 	assert.match(html, /<meta name="dashboard-token" content="abc&lt;&amp;&quot;">/);
 	assert.match(html, /Refresh changed/);
@@ -1059,6 +1107,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 			'openRepository: function(repo) { state = {repositories: [repo], jobs: []}; openRepositoryDetails(repo.name); }, ' +
 			'selectRepository: function(repo, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "repo-select"; }}; input.dataset = {repository: repo.name}; handleRepositoryChange({target: input}); }, ' +
 			'selectDependency: function(repo, id, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "update-select"; }}; input.dataset = {repository: repo.name, id: id}; handleRepositoryChange({target: input}); }, ' +
+			'copyRepositoryPath: function(path) { state = {repositories: [], jobs: []}; const element = new Element(); element.dataset = {action: "copy-path", path: path}; handleRepositoryClick({target: element}); }, ' +
 			'orderRepositories: function(repos, jobs) { state = {repositories: repos, jobs: jobs || []}; statusFilter.value = "all"; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
 			'setShowLinked: function(value) { showLinkedInput.checked = value; }, ' +
 			'renderProgress: function(job) { state = {repositories: [], jobs: [job]}; renderOperationProgress(); return operationProgressEl.innerHTML; }, ' +
@@ -1068,10 +1117,26 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 			'};',
 	);
 	class FakeInput {}
+	class FakeElement {
+		dataset: Record<string, string> = {};
+		closest(selector: string): FakeElement | null {
+			return selector === 'button[data-action]' ? this : null;
+		}
+	}
+	let copiedPath = '';
 	const context = {
 		document,
 		window: {scrollY: 0, scrollTo() {}},
 		HTMLInputElement: FakeInput,
+		Element: FakeElement,
+		navigator: {
+			clipboard: {
+				writeText(value: string) {
+					copiedPath = value;
+					return Promise.resolve();
+				},
+			},
+		},
 		setInterval() {
 			return 0;
 		},
@@ -1086,6 +1151,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 				openRepository: (repo: unknown) => void;
 				selectRepository: (repo: unknown, checked: boolean) => void;
 				selectDependency: (repo: unknown, id: string, checked: boolean) => void;
+				copyRepositoryPath: (path: string) => void;
 				orderRepositories: (repos: readonly unknown[], jobs?: readonly unknown[]) => string[];
 				setShowLinked: (value: boolean) => void;
 				renderProgress: (job: unknown) => string;
@@ -1178,9 +1244,18 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	assert.doesNotMatch(hiddenLinkedHtml, /<details open>/);
 	assert.doesNotMatch(hiddenLinkedHtml, /internal-package/);
 	assert.match(hiddenLinkedHtml, /1 linked hidden/);
-	assert.match(hiddenLinkedHtml, /class="repo-select"/);
+	assert.match(
+		hiddenLinkedHtml,
+		/<table class="outdated"><thead><tr><th class="select-cell"><label class="select-box" title="Select repository"><input type="checkbox" class="repo-select" aria-label="Select updates in sample" data-repository="sample">/,
+	);
+	assert.doesNotMatch(hiddenLinkedHtml, /class="select-label"/);
 	assert.doesNotMatch(hiddenLinkedHtml, /class="project-select"/);
 	assert.doesNotMatch(hiddenLinkedHtml, /Root project/);
+	assert.match(
+		hiddenLinkedHtml,
+		/<p class="repo-path"><button type="button" class="copy-path" data-action="copy-path" data-path="\/work\/sample" title="Copy path" aria-label="Copy path \/work\/sample"><code>\/work\/sample<\/code><\/button><\/p>/,
+	);
+	assert.match(hiddenLinkedHtml, /Discovered working copy<\/span>/);
 	assert.match(hiddenLinkedHtml, /pnpm · workspace root \. · pnpm-lock\.yaml/);
 	assert.match(hiddenLinkedHtml, /Scan problems \(3\)/);
 	assert.match(hiddenLinkedHtml, /No npm or pnpm manager evidence\..*2 locations/);
@@ -1313,6 +1388,10 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	assert.equal(manualSelect.checked, false);
 	assert.equal(rowSelect.checked, false);
 	assert.equal(selectionDetails['hidden'], true);
+	dashboardTest.copyRepositoryPath('/work/sample');
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(copiedPath, '/work/sample');
+	assert.equal(elements.get('#notice')?.['textContent'], 'Copied to clipboard.');
 	dashboardTest.selectDependency(dashboardRepo, '.:dependencies:ready-package', true);
 	assert.equal(updateSelect.checked, true);
 	assert.equal(manualSelect.checked, false);

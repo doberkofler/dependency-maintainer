@@ -449,7 +449,13 @@ export class DashboardService {
 		}
 		const limit = this.persistedConfig.concurrency;
 		while (this.running.size < limit) {
-			const busyNames = new Set([...this.running.values()].flatMap(({record}) => record.repositoryNames));
+			const busyNames = new Set(
+				[...this.running.values()].flatMap(({record}) =>
+					record.kind === 'refresh'
+						? record.repositoryNames.filter((name) => !record.finishedRepositories.has(name))
+						: record.repositoryNames,
+				),
+			);
 			const record = this.jobs.find((job) => job.status === 'queued' && job.repositoryNames.every((name) => !busyNames.has(name)));
 			if (!record) {
 				break;
@@ -615,6 +621,7 @@ export class DashboardService {
 					record.completed = completed;
 					record.current = [...record.activeRepositories].join(', ') || null;
 					this.emit();
+					this.pump();
 				}
 			}
 		};

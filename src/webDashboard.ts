@@ -171,7 +171,6 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .repo-ready { border-left: 3px solid var(--good); background: var(--good-soft); color: var(--good); }
 .repo-blockers strong { display: block; margin-bottom: 2px; font-weight: 650; }
 .repo-blockers ul { margin: 4px 0 0; padding-left: 20px; }
-.select-label { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px; color: var(--ink-2); font-size: .78rem; cursor: pointer; }
 .verification { margin-top: 4px; color: var(--muted); font-size: .76rem; }
 .verification.warn { color: var(--warn); }
 .row-blocker { margin: 4px 0 0; color: var(--warn); font-size: .75rem; }
@@ -205,6 +204,10 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .repo-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .repo-counts { color: var(--muted); font-size: .77rem; }
 .repo-meta { color: var(--muted); font-size: .76rem; }
+.repo-path { margin: 0 0 12px; }
+.copy-path { max-width: 100%; justify-content: flex-start; padding: 0; border: 0; background: none; color: inherit; text-align: left; white-space: normal; cursor: copy; box-shadow: none; }
+.copy-path:hover:not(:disabled) { background: none; }
+.copy-path:hover code { color: var(--accent); text-decoration: underline; }
 .repo-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 9px 14px; }
 .repo-links { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; color: var(--muted); font-size: .78rem; }
 .repo-links .muted { font-size: inherit; }
@@ -212,7 +215,7 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .repo-actions { justify-content: flex-end; gap: 6px; }
 .repository-detail { display: flex; flex-direction: column; }
 .repo-detail-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.repository-detail > .repo-meta { margin: 6px 0 12px; }
+.repository-detail > .repo-meta { margin: 6px 0 4px; }
 .repository-detail > .repo-toolbar { padding-bottom: 2px; }
 .status { display: inline-flex; align-items: center; justify-content: center; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: .7rem; font-weight: 650; line-height: 1.45; white-space: nowrap; }
 .status-updates, .status-review { color: var(--warn); background: var(--warn-soft); }
@@ -875,8 +878,11 @@ const clientScript = `<script>
 			const header = showHeadings
 				? '<header class="project-header"><div><h4>' + esc(heading) + '</h4>' + summary + '</div></header>'
 				: '<div class="project-meta">' + summary + '</div>';
+			const selector = selectableFindings(repo).length > 0
+				? '<label class="select-box" title="Select repository"><input type="checkbox" class="repo-select" aria-label="Select updates in ' + esc(repo.name) + '" data-repository="' + esc(repo.name) + '"><span class="visually-hidden">Select repository</span></label>'
+				: '<span class="visually-hidden">Select</span>';
 			return '<section class="project" data-project="' + esc(path) + '">' + header
-				+ '<div class="table-scroll"><table class="outdated"><thead><tr><th class="select-cell"><span class="visually-hidden">Select</span></th><th>Package</th><th>Versions</th><th>Action</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
+				+ '<div class="table-scroll"><table class="outdated"><thead><tr><th class="select-cell">' + selector + '</th><th>Package</th><th>Versions</th><th>Action</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
 		}).join('');
 	}
 
@@ -911,19 +917,18 @@ const clientScript = `<script>
 		if (!repo.localPath) {
 			return '<span class="muted">No working copy available</span>';
 		}
-		const code = '<code>' + esc(repo.localPath) + '</code>';
 		if (repo.localKind === 'managed') {
 			return repo.localReady
-				? '<span class="muted">Managed working copy: ' + code + '</span>'
-				: '<span class="muted">Managed working copy (created on update): ' + code + '</span>';
+				? '<span class="muted">Managed working copy</span>'
+				: '<span class="muted">Managed working copy (created on update)</span>';
 		}
 		if (repo.localKind === 'discovered') {
-			return '<span class="muted">Discovered working copy: ' + code + '</span>';
+			return '<span class="muted">Discovered working copy</span>';
 		}
 		if (repo.localKind === 'configured' && !repo.localReady) {
-			return '<span class="muted">Configured working copy missing: ' + code + '</span>';
+			return '<span class="muted">Configured working copy missing</span>';
 		}
-		return '<span class="muted">Local path: ' + code + '</span>';
+		return '<span class="muted">Local path</span>';
 	}
 
 	function repositoryStatusHtml(report, status, activity, busy) {
@@ -990,7 +995,6 @@ const clientScript = `<script>
 		const activity = activityLabel(repo);
 		const eligible = updateSelections(repo);
 		const blockers = updateBlockers(repo);
-		const selectableCount = selectableFindings(repo).length;
 		const repoPayload = selectedPayloads().filter((item) => item.repository === repo.name);
 		const repoCliBlocked = dashboardCliBlockReason(repoPayload) !== '';
 		const canRefresh = report ? report.status !== 'skipped' : true;
@@ -1013,17 +1017,20 @@ const clientScript = `<script>
 			? '<details class="technical"><summary>Metadata warnings (' + report.warnings.length + ')</summary><ul>' + report.warnings.map((warning) => '<li>' + esc(warning) + '</li>').join('') + '</ul></details>'
 			: '';
 		const updateTitle = canUpdateRepo ? '' : ' title="' + esc(blockers[0] || 'No eligible automatic updates.') + '"';
+		const pathLine = repo.localPath
+			? '<p class="repo-path"><button type="button" class="copy-path" data-action="copy-path" data-path="' + esc(repo.localPath) + '" title="Copy path" aria-label="Copy path ' + esc(repo.localPath) + '"><code>' + esc(repo.localPath) + '</code></button></p>'
+			: '';
 		return '<section class="repository-detail" data-repository="' + esc(repo.name) + '">'
 			+ '<div class="repo-detail-head"><div class="repo-heading">' + repositoryStatusHtml(report, status, activity, repo.busy) + '</div>'
 			+ '<span class="repo-counts">' + esc(counts(repo)) + '</span></div>'
 			+ '<p class="repo-meta muted">' + meta.join(' · ') + '</p>'
+			+ pathLine
 			+ '<div class="repo-toolbar"><div class="repo-links">' + (repo.url ? '<a href="' + esc(repo.url) + '" rel="noreferrer">View on GitHub</a>' : '')
 			+ (repo.writable
 				? '<span class="muted">' + (repo.localReady ? 'Local updates enabled' : 'Working copy will be created on update') + '</span>'
 				: '<span class="muted">Read-only</span>')
 			+ (repo.scannedAt ? '<span class="muted">Scanned ' + esc(formatTime(repo.scannedAt)) + '</span>' : '')
 			+ '</div><div class="repo-actions">'
-			+ (selectableCount > 0 ? '<label class="select-label"><input type="checkbox" class="repo-select" data-repository="' + esc(repo.name) + '"> Select repository</label>' : '')
 			+ '<button type="button" data-action="refresh" data-repository="' + esc(repo.name) + '"' + (!canRefresh || repo.busy ? ' disabled' : '') + '>Refresh</button>'
 			+ '<button type="button" class="primary" data-action="update-repo" data-repository="' + esc(repo.name) + '"' + (!canUpdateRepo ? ' disabled' : '') + updateTitle + '>Update repository</button>'
 			+ '<button type="button" data-action="changes" data-repository="' + esc(repo.name) + '"' + (!canInspect ? ' disabled' : '') + '>View changes</button>'
@@ -1723,6 +1730,8 @@ const clientScript = `<script>
 			openPostpone(repoName, findingFor(repoName, target.dataset.id));
 		} else if (action === 'changes' && repoName) {
 			void showChanges(repoName);
+		} else if (action === 'copy-path' && target.dataset.path) {
+			void copyText(target.dataset.path);
 		} else if ((action === 'copy-repo-ai' || action === 'copy-repo-cli') && repoName) {
 			const repoPayload = selectedPayloads().filter((item) => item.repository === repoName);
 			if (action === 'copy-repo-ai') {
