@@ -429,7 +429,7 @@ function dashboardTotals(report: FleetReport): {updates: number; review: number;
 	const findings = report.repositories.flatMap((repository) => repository.findings);
 	return {
 		updates: findings.filter(({status}) => status === 'update').length,
-		review: findings.filter(({status}) => status === 'manual').length,
+		review: findings.filter(({status}) => status === 'manual' || status === 'unsupported').length,
 		blocked: findings.filter(({status}) => status === 'blocked').length,
 		deferred: findings.filter(({status}) => status === 'deferred').length,
 		errors: report.repositories.filter(({status}) => status === 'error').length,
@@ -629,7 +629,7 @@ function repositoryCard(repository: FleetRepository): string {
 		),
 	);
 	const selectable = repository.findings.filter(isSelectable).length;
-	const review = repository.findings.filter(({status}) => status === 'manual').length;
+	const review = repository.findings.filter(({status}) => status === 'manual' || status === 'unsupported').length;
 	const blocked = repository.findings.filter(({status}) => status === 'blocked').length;
 	const deferred = repository.findings.filter(({status}) => status === 'deferred').length;
 	const counts = [
@@ -779,7 +779,7 @@ input[type='checkbox'] { width: 15px; height: 15px; accent-color: var(--accent);
 export function renderLocalDashboard(report: Report, root: string): string {
 	const findings = report.findings;
 	const updates = findings.filter(({status}) => status === 'update').length;
-	const review = findings.filter(({status}) => status === 'manual').length;
+	const review = findings.filter(({status}) => status === 'manual' || status === 'unsupported').length;
 	const blocked = findings.filter(({status}) => status === 'blocked').length;
 	const deferred = findings.filter(({status}) => status === 'deferred').length;
 	const outdated = findings.filter(({status}) => status !== 'linked' && status !== 'unsupported').length;

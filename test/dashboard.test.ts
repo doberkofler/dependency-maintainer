@@ -233,7 +233,7 @@ test('renderFleetDashboard summarises dependency states and renders interactive 
 	assert.match(html, /<title>Dependency maintenance dashboard<\/title>/);
 	assert.match(html, /fleet-owner · generated 2026-12-30 08:37 UTC/);
 	assert.match(html, /Compatible updates<\/span><strong class="metric-count">1<\/strong>/);
-	assert.match(html, /Manual review<\/span><strong class="metric-count">1<\/strong>/);
+	assert.match(html, /Manual review<\/span><strong class="metric-count">2<\/strong>/);
 	assert.match(html, /Scan errors<\/span><strong class="metric-count">1<\/strong>/);
 	assert.match(html, /Postponed<\/span><strong class="metric-count">1<\/strong>/);
 	assert.match(html, /id="select-all-updates"/);
@@ -493,7 +493,7 @@ test('renderFleetDashboard pluralises repository counts and renders fallback pro
 		],
 	};
 	const html = renderFleetDashboard(report);
-	assert.match(html, /2 updates · 2 reviews · 2 postponed · 2 problems/);
+	assert.match(html, /2 updates · 3 reviews · 2 postponed · 2 problems/);
 	assert.match(html, /unknown · no lockfile/);
 	assert.match(html, /<h4>packages\/web<\/h4>/);
 });

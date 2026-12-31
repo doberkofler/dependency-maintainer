@@ -117,7 +117,7 @@ const emptyTotals: FleetTotals = {
 	problems: 0,
 };
 
-/** Classifies a repository from its scan results. Blocked repositories have no actionable update or manual review. */
+/** Classifies a repository from its scan results. Blocked repositories have no actionable update or review-required finding. */
 export function repositoryStatus(projects: number, findings: readonly Pick<Finding, 'status'>[], problems: number): FleetStatus {
 	if (problems > 0) {
 		return 'error';
@@ -146,7 +146,7 @@ function totals(projects: number, findings: readonly Finding[], problems: number
 		projects,
 		outdated,
 		eligible: findings.filter((finding) => finding.status === 'update').length,
-		review: findings.filter((finding) => finding.status === 'manual').length,
+		review: findings.filter((finding) => finding.status === 'manual' || finding.status === 'unsupported').length,
 		blocked: findings.filter((finding) => finding.status === 'blocked').length,
 		deferred: findings.filter((finding) => finding.status === 'deferred').length,
 		linked: findings.filter((finding) => finding.status === 'linked').length,

@@ -1398,6 +1398,15 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 		reason: 'Local package link; not compared against the registry.',
 	};
 	const manual: Finding = {...update('manual-package'), status: 'manual', reason: 'No "verify" or "ci" script found.'};
+	const unsupported: Finding = {
+		id: '.:dependencies:xlsx',
+		project: '.',
+		section: 'dependencies',
+		package: 'xlsx',
+		declared: 'https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz',
+		status: 'unsupported',
+		reason: 'Only registry packages with SemVer declarations are compared.',
+	};
 	const dashboardRepo = {
 		name: 'sample',
 		url: 'https://github.com/owner/sample',
@@ -1613,6 +1622,19 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	});
 	assert.match(reviewOnlyHtml, /Automatic updates unavailable/);
 	assert.match(reviewOnlyHtml, /No automatic updates are ready: 1 dependency requires review\./);
+	const unsupportedReviewHtml = dashboardTest.renderRepository({
+		...dashboardRepo,
+		report: {
+			...dashboardRepo.report,
+			status: 'review',
+			problems: [],
+			findings: [unsupported],
+			totals: {...dashboardRepo.report.totals, eligible: 0, review: 1, unsupported: 1},
+		},
+	});
+	assert.match(unsupportedReviewHtml, /<strong>1<\/strong><small>Review<\/small>/);
+	assert.match(unsupportedReviewHtml, /No automatic updates are ready: 1 dependency requires review\./);
+	assert.match(unsupportedReviewHtml, /1 review/);
 	const pendingHtml = dashboardTest.renderRepository({...dashboardRepo, report: null});
 	assert.doesNotMatch(pendingHtml, /<details open>/);
 	const multiProjectHtml = dashboardTest.renderRepository({

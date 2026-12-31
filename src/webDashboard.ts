@@ -844,7 +844,7 @@ const clientScript = `<script>
 		}
 		const ready = report.findings.filter((finding) => finding.status === 'update').length;
 		if (blockers.length === 0 && ready === 0) {
-			const review = report.findings.filter((finding) => finding.status === 'manual').length;
+			const review = report.findings.filter((finding) => finding.status === 'manual' || finding.status === 'unsupported').length;
 			const blocked = report.findings.filter((finding) => finding.status === 'blocked').length;
 			const reasons = [];
 			if (review > 0) {
@@ -989,7 +989,7 @@ const clientScript = `<script>
 		if (!report) {
 			return 'Not scanned yet';
 		}
-		const review = report.findings.filter((finding) => finding.status === 'manual').length;
+		const review = report.findings.filter((finding) => finding.status === 'manual' || finding.status === 'unsupported').length;
 		const blocked = report.findings.filter((finding) => finding.status === 'blocked').length;
 		const deferred = report.findings.filter((finding) => finding.status === 'deferred').length;
 		const parts = [];
@@ -1296,7 +1296,7 @@ const clientScript = `<script>
 		const status = report ? report.status : 'pending';
 		const activity = activityLabel(repo);
 		const selectableCount = selectableFindings(repo).length;
-		const review = report ? report.findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked').length : 0;
+		const review = report ? report.findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked' || finding.status === 'unsupported').length : 0;
 		const updates = report ? report.totals.eligible : 0;
 		const problems = report ? blockingProblemCount(report) : 0;
 		const numberCell = (value) => (value > 0 ? String(value) : '<span class="muted">—</span>');
@@ -1336,7 +1336,7 @@ const clientScript = `<script>
 		const status = projectStatus(report, project);
 		const findings = report ? report.findings.filter((finding) => finding.project === project.path) : [];
 		const updates = findings.filter((finding) => finding.status === 'update').length;
-		const review = findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked').length;
+		const review = findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked' || finding.status === 'unsupported').length;
 		const problems = projectProblemsFor(report, project).length;
 		const numberCell = (value) => (value > 0 ? String(value) : '<span class="muted">—</span>');
 		const label = project.path === '.' ? 'Root project' : project.path;
@@ -1384,7 +1384,7 @@ const clientScript = `<script>
 			...(report && report.checks !== 'none' ? ['CI ' + esc(report.checks)] : []),
 		].filter(Boolean);
 		const blockingCount = report ? blockingProblemCount(report) : 0;
-		const reviewCount = report ? report.findings.filter((finding) => finding.status === 'manual').length : 0;
+		const reviewCount = report ? report.findings.filter((finding) => finding.status === 'manual' || finding.status === 'unsupported').length : 0;
 		const blockedCount = report ? report.findings.filter((finding) => finding.status === 'blocked').length : 0;
 		const compatibleCount = report ? report.findings.filter((finding) => finding.status === 'update').length : 0;
 		const readyCount = report && blockingCount === 0 && repo.writable && !repo.busy && gitReady(repo) ? compatibleCount : 0;
@@ -1691,7 +1691,7 @@ const clientScript = `<script>
 		const values = {
 			repositories: state.repositories.length,
 			updates: findings.filter((finding) => finding.status === 'update').length,
-			review: findings.filter((finding) => finding.status === 'manual').length,
+			review: findings.filter((finding) => finding.status === 'manual' || finding.status === 'unsupported').length,
 			blocked: findings.filter((finding) => finding.status === 'blocked').length,
 			deferred: findings.filter((finding) => finding.status === 'deferred').length,
 			errors: reports.filter((report) => report.status === 'error').length,
