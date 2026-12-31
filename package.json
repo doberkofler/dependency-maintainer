@@ -25,6 +25,7 @@
 		"test": "pnpm run build && vitest run",
 		"test:coverage": "pnpm run test --coverage",
 		"verify": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test:coverage",
+		"check:release-tag": "node scripts/checkReleaseTag.ts",
 		"prepare": "husky",
 		"release": "release-it"
 	},
