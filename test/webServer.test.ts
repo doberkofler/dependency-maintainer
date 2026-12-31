@@ -1175,6 +1175,7 @@ test('server shutdown cancels operations, aborts through its signal, and handles
 test('renderWebDashboard escapes its token and embeds a valid browser script', async () => {
 	const html = renderWebDashboard('abc<&"');
 	assert.match(html, /<meta name="dashboard-token" content="abc&lt;&amp;&quot;">/);
+	assert.match(html, /\.release-cell > a \{[^}]*max-width: 20ch;[^}]*text-overflow: ellipsis;/);
 	assert.match(html, /Refresh changed/);
 	assert.match(html, /Refresh all/);
 	assert.match(html, /Copy AI prompt/);
@@ -1436,7 +1437,24 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	});
 	assert.match(
 		releaseRowHtml,
-		/class="release-cell"><a href="https:\/\/github\.example\/release" target="_blank" rel="noreferrer">v1\.2\.3<\/a><span class="release-commits"><a href="https:\/\/github\.example\/compare\/v1\.2\.3\.\.\.main" target="_blank" rel="noreferrer" title="4 commits since v1\.2\.3">\+4<\/a><\/span><\/td>/,
+		/class="release-cell"><a href="https:\/\/github\.example\/release" target="_blank" rel="noreferrer" title="v1\.2\.3">v1\.2\.3<\/a><span class="release-commits"><a href="https:\/\/github\.example\/compare\/v1\.2\.3\.\.\.main" target="_blank" rel="noreferrer" title="4 commits since v1\.2\.3">\+4<\/a><\/span><\/td>/,
+	);
+	const longReleaseRowHtml = dashboardTest.renderRepositoryRow({
+		...dashboardRepo,
+		report: {
+			...dashboardRepo.report,
+			latestRelease: {
+				tag: 'static-airport-proximity-finder-git-f0bf9946d345f87b972f964ae86fa520b78e1a0a',
+				url: 'https://github.example/release',
+				publishedAt: null,
+				commitsSince: 4,
+				compareUrl: 'https://github.example/compare/long...main',
+			},
+		},
+	});
+	assert.match(
+		longReleaseRowHtml,
+		/<a href="https:\/\/github\.example\/release" target="_blank" rel="noreferrer" title="static-airport-proximity-finder-git-f0bf9946d345f87b972f964ae86fa520b78e1a0a">static-airport-proximity-finder-git-f0bf9946d345f87b972f964ae86fa520b78e1a0a<\/a>/,
 	);
 	const currentReleaseRowHtml = dashboardTest.renderRepositoryRow({
 		...dashboardRepo,

@@ -120,6 +120,27 @@ test('repositories without a GitHub release fall back to the latest version tag 
 	expect(request.mock.calls[4]?.[0]).toBe(`${API.apiUrl}/repos/team/app/compare/v1.10.0...release%2Fv1`);
 });
 
+test('repositories without a semantic version tag do not treat arbitrary tags as releases', async () => {
+	const request = vi
+		.spyOn(globalThis, 'fetch')
+		.mockResolvedValueOnce(new Response(null, {status: 404}))
+		.mockResolvedValueOnce(
+			Response.json([{name: 'static-airport-proximity-finder-git-f0bf9946d345f87b972f964ae86fa520b78e1a0a'}, {name: 'preview-deployment'}]),
+		)
+		.mockResolvedValueOnce(Response.json({check_runs: []}))
+		.mockResolvedValueOnce(Response.json([]))
+		.mockRejectedValue(new Error('unexpected request'));
+	const {warnings, metadata} = await repositoryMetadata(REPO);
+	expect(warnings).toEqual([]);
+	expect(metadata.latestRelease).toBeNull();
+	expect(request.mock.calls.map(([url]) => url)).toEqual([
+		`${API.apiUrl}/repos/team/app/releases/latest`,
+		`${API.apiUrl}/repos/team/app/tags?per_page=100`,
+		`${API.apiUrl}/repos/team/app/commits/release%2Fv1/check-runs?per_page=100`,
+		`${API.apiUrl}/repos/team/app/deployments?per_page=1`,
+	]);
+});
+
 test('a failed comparison keeps the release without a commit count', async () => {
 	vi.spyOn(globalThis, 'fetch')
 		.mockResolvedValueOnce(Response.json({tag_name: 'v2', html_url: 'https://github.example/release', published_at: null}))

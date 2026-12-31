@@ -214,6 +214,7 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .attention-problem { color: var(--bad); }
 .attention-sep { color: var(--muted); }
 .release-cell { font-variant-numeric: tabular-nums; }
+.release-cell > a { display: inline-block; max-width: 20ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; white-space: nowrap; }
 .release-cell a { color: var(--ink-2); text-decoration: none; }
 .release-cell a:hover { color: var(--accent); text-decoration: underline; }
 .release-commits { margin-left: 4px; color: var(--muted); font-size: .74rem; font-weight: 550; }
@@ -773,7 +774,7 @@ const clientScript = `<script>
 		if (!release) {
 			return '<span class="muted">—</span>';
 		}
-		const version = '<a href="' + esc(release.url) + '" target="_blank" rel="noreferrer">' + esc(release.tag) + '</a>';
+		const version = '<a href="' + esc(release.url) + '" target="_blank" rel="noreferrer" title="' + esc(release.tag) + '">' + esc(release.tag) + '</a>';
 		if (release.commitsSince === null || release.commitsSince === undefined || release.commitsSince === 0) {
 			return version;
 		}

@@ -168,7 +168,7 @@ function latestVersionTag(tags: readonly Tag[]): string | null {
 			latest = {name: tag.name, version};
 		}
 	}
-	return latest?.name ?? tags[0]?.name ?? null;
+	return latest?.name ?? null;
 }
 
 /** Reads release, check, and deployment state. Failures become warnings, never hard errors. */
