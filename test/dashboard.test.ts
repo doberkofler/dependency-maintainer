@@ -11,7 +11,7 @@ import {
 	renderLocalDashboard,
 	type DashboardSelection,
 } from '../src/dashboard.js';
-import {type FleetReport, type FleetRepository} from '../src/fleet.js';
+import {repositoryStatus, type FleetReport, type FleetRepository} from '../src/fleet.js';
 import {type Finding, type Report} from '../src/scan.js';
 
 function repository(overrides: Partial<FleetRepository> & Pick<FleetRepository, 'name' | 'status'>): FleetRepository {
@@ -373,9 +373,22 @@ test('renderLocalDashboard shows blocked findings for review without offering an
 	};
 	const html = renderLocalDashboard(report, '/work/sample-repo');
 	assert.match(html, /Manual review<\/span><strong class="metric-count">1<\/strong>/);
+	assert.match(html, /<span class="status status-blocked">Blocked<\/span>/);
+	assert.match(html, /1 blocked/);
+	assert.doesNotMatch(html, /<span class="status status-review">/);
 	assert.match(html, /action-blocked">Blocked</);
 	assert.match(html, /Blocked by typedoc@0\.28\.0 requires typescript &lt;7\./);
 	assert.doesNotMatch(html, /class="update-select"/);
+});
+
+test('repositoryStatus distinguishes blocked repositories from manual review', () => {
+	const blocked = finding({id: '.:devDependencies:typescript', package: 'typescript', status: 'blocked'});
+	const manual = finding({id: '.:devDependencies:alpha', package: 'alpha', status: 'manual'});
+	const update = finding({id: '.:devDependencies:beta', package: 'beta', status: 'update'});
+	assert.equal(repositoryStatus(1, [blocked], 0), 'blocked');
+	assert.equal(repositoryStatus(1, [blocked, finding({id: '.:devDependencies:late', package: 'late', status: 'deferred'})], 0), 'blocked');
+	assert.equal(repositoryStatus(1, [blocked, manual], 0), 'review');
+	assert.equal(repositoryStatus(1, [blocked, update], 0), 'updates');
 });
 
 test('renderFleetDashboard renders repository metadata, warnings, and non-attention states', () => {

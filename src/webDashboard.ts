@@ -221,7 +221,7 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .status-updates, .status-review { color: var(--warn); background: var(--warn-soft); }
 .status-pending, .status-queued, .status-running { color: var(--accent); background: var(--accent-soft); }
 .status-clean, .status-succeeded { color: var(--good); background: var(--good-soft); }
-.status-error, .status-failed { color: var(--bad); background: var(--bad-soft); }
+.status-blocked, .status-error, .status-failed { color: var(--bad); background: var(--bad-soft); }
 a { color: var(--accent); text-decoration: none; font-weight: 550; }
 a:hover { text-decoration: underline; }
 code { padding: 1px 5px; border-radius: 5px; background: var(--code); color: var(--ink-2); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .78em; overflow-wrap: anywhere; }
@@ -343,7 +343,7 @@ const clientScript = `<script>
 	const dashboardPrompt = ${dashboardPrompt.toString()};
 	const dashboardCommands = ${dashboardCommands.toString()};
 	const dashboardCliBlockReason = ${dashboardCliBlockReason.toString()};
-	const statusLabels = {updates: 'Updates available', review: 'Needs review', deferred: 'Postponed', clean: 'Up to date', unsupported: 'No npm/pnpm project', skipped: 'Skipped', error: 'Needs attention'};
+	const statusLabels = {updates: 'Updates available', review: 'Needs review', blocked: 'Blocked', deferred: 'Postponed', clean: 'Up to date', unsupported: 'No npm/pnpm project', skipped: 'Skipped', error: 'Needs attention'};
 	const sectionLabels = {dependencies: 'Prod', devDependencies: 'Dev', optionalDependencies: 'Optional', peerDependencies: 'Peer'};
 	const jobStatusLabels = {queued: 'Queued', running: 'Running', succeeded: 'Succeeded', failed: 'Failed', cancelled: 'Cancelled'};
 	const repositoriesEl = document.querySelector('#repositories');
@@ -602,7 +602,7 @@ const clientScript = `<script>
 
 	function attentionRepo(repo) {
 		const report = repo.report;
-		return Boolean(report && (report.status === 'error' || report.status === 'updates' || report.status === 'review' || report.checks === 'failure'));
+		return Boolean(report && (report.status === 'error' || report.status === 'updates' || report.status === 'review' || report.status === 'blocked' || report.checks === 'failure'));
 	}
 
 	function activityLabel(repo) {
@@ -676,10 +676,18 @@ const clientScript = `<script>
 		}
 		const ready = report.findings.filter((finding) => finding.status === 'update').length;
 		if (blockers.length === 0 && ready === 0) {
-			const review = report.findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked').length;
+			const review = report.findings.filter((finding) => finding.status === 'manual').length;
+			const blocked = report.findings.filter((finding) => finding.status === 'blocked').length;
+			const reasons = [];
+			if (review > 0) {
+				reasons.push(review + ' dependenc' + (review === 1 ? 'y requires' : 'ies require') + ' review');
+			}
+			if (blocked > 0) {
+				reasons.push(blocked + ' dependenc' + (blocked === 1 ? 'y is' : 'ies are') + ' blocked');
+			}
 			blockers.push(
-				review > 0
-					? 'No automatic updates are ready: ' + review + ' dependenc' + (review === 1 ? 'y requires' : 'ies require') + ' review.'
+				reasons.length > 0
+					? 'No automatic updates are ready: ' + reasons.join('; ') + '.'
 					: 'No compatible automatic updates are available.',
 			);
 		}
@@ -736,7 +744,8 @@ const clientScript = `<script>
 		if (!report) {
 			return 'Not scanned yet';
 		}
-		const review = report.findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked').length;
+		const review = report.findings.filter((finding) => finding.status === 'manual').length;
+		const blocked = report.findings.filter((finding) => finding.status === 'blocked').length;
 		const deferred = report.findings.filter((finding) => finding.status === 'deferred').length;
 		const parts = [];
 		if (report.totals.eligible > 0) {
@@ -744,6 +753,9 @@ const clientScript = `<script>
 		}
 		if (review > 0) {
 			parts.push(review + ' review' + (review === 1 ? '' : 's'));
+		}
+		if (blocked > 0) {
+			parts.push(blocked + ' blocked');
 		}
 		if (deferred > 0) {
 			parts.push(deferred + ' postponed');
@@ -1901,6 +1913,7 @@ export function renderWebDashboard(token: string): string {
 		<option value="attention">Requiring attention</option>
 		<option value="updates">Updates available</option>
 		<option value="review">Needs review</option>
+		<option value="blocked">Blocked</option>
 		<option value="deferred">Postponed</option>
 		<option value="error">Scan errors</option>
 		<option value="clean">Up to date</option>

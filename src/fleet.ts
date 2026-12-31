@@ -10,7 +10,7 @@ import {discover, type Manager, type Problem} from './project.js';
 import {scan, type Finding} from './scan.js';
 import {resolveWorkingCopy, type WorkingCopy, type WorkingCopyKind} from './workingCopy.js';
 
-export type FleetStatus = 'updates' | 'review' | 'deferred' | 'clean' | 'unsupported' | 'skipped' | 'error';
+export type FleetStatus = 'updates' | 'review' | 'blocked' | 'deferred' | 'clean' | 'unsupported' | 'skipped' | 'error';
 
 export type FleetTotals = {
 	readonly projects: number;
@@ -84,6 +84,29 @@ export type FleetRun = {
 };
 
 const emptyTotals: FleetTotals = {projects: 0, outdated: 0, eligible: 0, review: 0, deferred: 0, linked: 0, unsupported: 0, problems: 0};
+
+/** Classifies a repository from its scan results. Blocked repositories have no actionable update or manual review. */
+export function repositoryStatus(projects: number, findings: readonly Pick<Finding, 'status'>[], problems: number): FleetStatus {
+	if (problems > 0) {
+		return 'error';
+	}
+	if (projects === 0) {
+		return 'unsupported';
+	}
+	if (findings.some(({status}) => status === 'update')) {
+		return 'updates';
+	}
+	if (findings.some(({status}) => status === 'manual' || status === 'unsupported')) {
+		return 'review';
+	}
+	if (findings.some(({status}) => status === 'blocked')) {
+		return 'blocked';
+	}
+	if (findings.some(({status}) => status === 'deferred')) {
+		return 'deferred';
+	}
+	return 'clean';
+}
 
 function totals(projects: number, findings: readonly Finding[], problems: number): FleetTotals {
 	const outdated = findings.filter((finding) => finding.status !== 'linked' && finding.status !== 'unsupported').length;
@@ -176,18 +199,7 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 		});
 		const problems = report.problems;
 		const summary = totals(inventory.projects.length, report.findings, problems.length);
-		const status: FleetStatus =
-			problems.length > 0
-				? 'error'
-				: inventory.projects.length === 0
-					? 'unsupported'
-					: summary.eligible > 0
-						? 'updates'
-						: summary.review > 0 || summary.unsupported > 0
-							? 'review'
-							: summary.deferred > 0
-								? 'deferred'
-								: 'clean';
+		const status = repositoryStatus(inventory.projects.length, report.findings, problems.length);
 		return {
 			...base(repository, workingCopy),
 			commit: checkout.commit,
@@ -318,6 +330,7 @@ export function fleetProblems(report: FleetReport): number {
 
 export function fleetAttention(report: FleetReport): readonly FleetRepository[] {
 	return report.repositories.filter(
-		(repository) => repository.status === 'error' || repository.status === 'review' || repository.checks === 'failure',
+		(repository) =>
+			repository.status === 'error' || repository.status === 'review' || repository.status === 'blocked' || repository.checks === 'failure',
 	);
 }

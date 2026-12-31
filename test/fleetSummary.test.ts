@@ -89,6 +89,15 @@ test('renderFleetSummary groups repeating causes and aligns totals', () => {
 	);
 });
 
+test('renderFleetSummary reports blocked repositories separately from review', () => {
+	const summary = renderFleetSummary(report([repository({name: 'alpha', status: 'blocked'})]), {
+		elapsedMilliseconds: 1_000,
+		detailed: false,
+	});
+	assert.match(summary, /Blocked\s+1/);
+	assert.doesNotMatch(summary, /Need review/);
+});
+
 test('renderFleetSummary truncates long causes and completes without errors', () => {
 	const longCause = `${'x'.repeat(150)}`;
 	const incomplete = renderFleetSummary(report([repository({name: 'alpha', status: 'error', reason: longCause})]), {

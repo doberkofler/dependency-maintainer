@@ -1,6 +1,6 @@
 import {basename} from 'node:path';
 
-import {type FleetProject, type FleetReport, type FleetRepository, type FleetStatus} from './fleet.js';
+import {repositoryStatus, type FleetProject, type FleetReport, type FleetRepository, type FleetStatus} from './fleet.js';
 import {type Section} from './project.js';
 import {type Finding, type Report} from './scan.js';
 import {type WorkingCopyKind} from './workingCopy.js';
@@ -42,6 +42,7 @@ function shellQuote(value: string): string {
 const statusLabels: Record<FleetStatus, string> = {
 	updates: 'Updates available',
 	review: 'Needs review',
+	blocked: 'Blocked',
 	deferred: 'Postponed',
 	clean: 'Up to date',
 	unsupported: 'No npm/pnpm project',
@@ -594,18 +595,24 @@ function repositoryCard(repository: FleetRepository): string {
 		),
 	);
 	const selectable = repository.findings.filter(isSelectable).length;
-	const review = repository.findings.filter(({status}) => status === 'manual' || status === 'blocked').length;
+	const review = repository.findings.filter(({status}) => status === 'manual').length;
+	const blocked = repository.findings.filter(({status}) => status === 'blocked').length;
 	const deferred = repository.findings.filter(({status}) => status === 'deferred').length;
 	const counts = [
 		repository.totals.eligible > 0 ? `${repository.totals.eligible} update${repository.totals.eligible === 1 ? '' : 's'}` : null,
 		review > 0 ? `${review} review${review === 1 ? '' : 's'}` : null,
+		blocked > 0 ? `${blocked} blocked` : null,
 		deferred > 0 ? `${deferred} postponed` : null,
 		repository.problems.length > 0 ? `${repository.problems.length} problem${repository.problems.length === 1 ? '' : 's'}` : null,
 	]
 		.filter((value): value is string => value !== null)
 		.join(' · ');
 	const attention =
-		repository.status === 'error' || repository.status === 'updates' || repository.status === 'review' || repository.checks === 'failure';
+		repository.status === 'error' ||
+		repository.status === 'updates' ||
+		repository.status === 'review' ||
+		repository.status === 'blocked' ||
+		repository.checks === 'failure';
 	const searchText = [
 		repository.name,
 		repository.reason ?? '',
@@ -692,7 +699,7 @@ h4 { margin: 0; font-size: .95rem; }
 .status { display: inline-block; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: .72rem; font-weight: 600; color: var(--muted); }
 .status-updates, .status-review { color: var(--warn); }
 .status-clean { color: var(--good); }
-.status-error { color: var(--bad); }
+.status-error, .status-blocked { color: var(--bad); }
 .repo-body { padding: 12px 14px 14px; }
 .repo-links { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: .84rem; }
 a { color: var(--accent); }
@@ -738,16 +745,7 @@ export function renderLocalDashboard(report: Report, root: string): string {
 	const review = findings.filter(({status}) => status === 'manual' || status === 'blocked').length;
 	const deferred = findings.filter(({status}) => status === 'deferred').length;
 	const outdated = findings.filter(({status}) => status !== 'linked' && status !== 'unsupported').length;
-	const status: FleetStatus =
-		report.problems.length > 0
-			? 'error'
-			: updates > 0
-				? 'updates'
-				: review > 0 || findings.some(({status: state}) => state === 'unsupported')
-					? 'review'
-					: deferred > 0
-						? 'deferred'
-						: 'clean';
+	const status = repositoryStatus(report.projects.length, findings, report.problems.length);
 	const repository: FleetRepository = {
 		name: basename(root) || root,
 		url: '',

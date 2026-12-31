@@ -19,6 +19,7 @@ export function renderReport(report: Report, root: string): string {
 const statusLabels: Record<FleetStatus, string> = {
 	updates: 'Updates available',
 	review: 'Needs review',
+	blocked: 'Blocked',
 	deferred: 'Postponed',
 	clean: 'Up to date',
 	unsupported: 'No npm/pnpm project',
@@ -29,6 +30,7 @@ const statusLabels: Record<FleetStatus, string> = {
 const statusColors: Record<FleetStatus, string> = {
 	updates: '#9a6700',
 	review: '#9a6700',
+	blocked: '#cf222e',
 	deferred: '#57606a',
 	clean: '#1a7f37',
 	unsupported: '#57606a',
@@ -40,7 +42,16 @@ const card = 'border:1px solid #d0d7de;border-radius:6px;padding:14px 16px;margi
 const linkStyle = 'color:#0969da';
 const separator = 'border-bottom:1px solid #d0d7de';
 const metaLine = 'margin-top:2px;color:#57606a;font-size:12px';
-const attentionRank: Record<FleetStatus, number> = {error: 0, updates: 1, review: 2, deferred: 3, clean: 4, unsupported: 5, skipped: 6};
+const attentionRank: Record<FleetStatus, number> = {
+	error: 0,
+	updates: 1,
+	review: 2,
+	blocked: 3,
+	deferred: 4,
+	clean: 5,
+	unsupported: 6,
+	skipped: 7,
+};
 
 const sectionLabels: Record<Section, string> = {
 	dependencies: 'Prod',
@@ -80,6 +91,7 @@ function summaryCounts(report: FleetReport): readonly {label: string; value: num
 		{label: 'Need attention', value: count('error')},
 		{label: 'Updates available', value: count('updates')},
 		{label: 'Need review', value: count('review')},
+		{label: 'Blocked', value: count('blocked')},
 		{label: 'Postponed', value: count('deferred')},
 		{label: 'Up to date', value: count('clean')},
 		{label: 'No npm/pnpm project', value: count('unsupported')},
@@ -94,6 +106,7 @@ function attention(report: FleetReport): readonly FleetRepository[] {
 				repository.status === 'error' ||
 				repository.status === 'updates' ||
 				repository.status === 'review' ||
+				repository.status === 'blocked' ||
 				repository.checks === 'failure',
 		)
 		.sort((left, right) => attentionRank[left.status] - attentionRank[right.status]);
@@ -109,6 +122,9 @@ function attentionNotes(repository: FleetRepository): readonly string[] {
 	}
 	if (repository.status === 'review') {
 		parts.push(`${repository.totals.review} need review`);
+	}
+	if (repository.status === 'blocked') {
+		parts.push(`${repository.totals.review} blocked`);
 	}
 	if (repository.checks === 'failure') {
 		parts.push('CI failing');
