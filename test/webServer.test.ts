@@ -1514,37 +1514,40 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.doesNotMatch(multiProjectHtml, /class="project-select"/);
 	assert.doesNotMatch(multiProjectHtml, /Update project/);
 	assert.match(multiProjectHtml, /Update repository/);
-	const projectsHtml = dashboardTest.setProjectsExpanded({
-		...dashboardRepo,
-		name: 'projects-sample',
-		report: {
-			...dashboardRepo.report,
-			projects: [
-				...dashboardRepo.report.projects,
-				{
-					path: 'packages/app',
-					manager: 'pnpm',
-					workspace: '.',
-					lockfile: 'pnpm-lock.yaml',
-					verify: ['pnpm', 'run', 'verify'],
-					verifySource: 'verify',
-					status: 'supported',
-				},
-				{
-					path: 'packages/legacy',
-					manager: null,
-					workspace: null,
-					lockfile: null,
-					verify: null,
-					status: 'unsupported',
-				},
-			],
-			problems: [
-				...dashboardRepo.report.problems,
-				problem({project: 'packages/legacy', code: 'unsupported-manager', message: 'No npm or pnpm manager evidence.'}),
-			],
+	const projectsHtml = dashboardTest.setProjectsExpanded(
+		{
+			...dashboardRepo,
+			name: 'projects-sample',
+			report: {
+				...dashboardRepo.report,
+				projects: [
+					...dashboardRepo.report.projects,
+					{
+						path: 'packages/app',
+						manager: 'pnpm',
+						workspace: '.',
+						lockfile: 'pnpm-lock.yaml',
+						verify: ['pnpm', 'run', 'verify'],
+						verifySource: 'verify',
+						status: 'supported',
+					},
+					{
+						path: 'packages/legacy',
+						manager: null,
+						workspace: null,
+						lockfile: null,
+						verify: null,
+						status: 'unsupported',
+					},
+				],
+				problems: [
+					...dashboardRepo.report.problems,
+					problem({project: 'packages/legacy', code: 'unsupported-manager', message: 'No npm or pnpm manager evidence.'}),
+				],
+			},
 		},
-	}, true);
+		true,
+	);
 	assert.match(projectsHtml, /class="project-row" data-repository="projects-sample" data-project="packages\/app"/);
 	assert.match(projectsHtml, /class="project-row" data-repository="projects-sample" data-project="packages\/legacy"/);
 	assert.match(projectsHtml, /data-project="packages\/legacy".*No npm\/pnpm project/);
