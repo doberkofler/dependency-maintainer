@@ -27,7 +27,7 @@ const HELP = `Usage: dependency-maintainer <command> [options]
   discover                     List supported projects and workspace ownership
   check                        Report outdated dependencies found in lockfiles
   explain <id>                 Explain a finding from a fresh scan
-  update <id>... | --all       Preview eligible updates; --apply verifies and applies them
+  update <id>... | --all       Preview eligible updates; --apply updates, verifies, commits, and pushes them
   fleet inventory              Inventory repositories owned by the signed-in or selected GitHub account
   fleet check                  Clone, scan, and report every selected repository
   fleet serve                  Start the interactive local web dashboard and scan repositories
@@ -89,7 +89,7 @@ async function updateCommand(
 			...excluded.map(describe),
 			...report.problems.map(({project, message}) => `! ${project}: ${message}`),
 			...changed.map((path) => `Updated ${path}`),
-			...(changed.length > 0 ? ['Refresh installed dependencies with your package manager.'] : []),
+			...(changed.length > 0 ? ['Committed and pushed verified changes.'] : []),
 		].join('\n'),
 	);
 	return canApply ? (options.apply && specific && !updates.length ? 1 : 0) : 2;

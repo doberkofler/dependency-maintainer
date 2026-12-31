@@ -1,24 +1,71 @@
-import {cp, lstat, mkdir, mkdtemp, realpath, rm, rmdir, writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {basename, dirname, join} from 'node:path';
+import {lstat, mkdir, readFile, realpath, rm, rmdir, writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
 
 import {applyEdits, findNodeAtLocation, parseTree, type Edit} from 'jsonc-parser';
 import {parseDocument} from 'yaml';
 
 import {runCommand} from './command.js';
+import {isMissing} from './config.js';
 import {readLock, type Lock} from './lockfile.js';
-import {catalogReference, portablePath, sections, skipDirectory, type Project, type Scope} from './project.js';
-import {ensureUnchanged, publish, RecoveryRequired, snapshot, type Change, type Snapshot} from './publishFiles.js';
+import {catalogReference, portablePath, sections, type Project, type Scope} from './project.js';
 import {type Update} from './scan.js';
 
 type Planned = {readonly project: Project; readonly update: Update};
 type OutputCallback = (line: string) => void;
 type CommandOptions = {readonly cwd: string; readonly signal: AbortSignal; readonly timeoutMs?: number};
-const STAGE_TIMEOUT_MS = 15 * 60_000;
+type Snapshot = {readonly bytes: Buffer; readonly mode: number};
+type Change = {readonly path: string; readonly original: Snapshot; readonly updated: Snapshot};
+const COMMAND_TIMEOUT_MS = 15 * 60_000;
+const COMMIT_MESSAGE = 'chore(deps): update dependencies';
 
 async function run(command: readonly [string, ...string[]], options: CommandOptions, onOutput?: OutputCallback): Promise<void> {
 	onOutput?.(`$ ${command.join(' ')}`);
 	await runCommand(command, {...options, ...(onOutput === undefined ? {} : {onOutput})});
+}
+
+async function git(
+	root: string,
+	args: readonly string[],
+	signal: AbortSignal,
+	onOutput?: OutputCallback,
+	gitConfig: readonly string[] = [],
+): Promise<string> {
+	onOutput?.(`$ git ${args.join(' ')}`);
+	return await runCommand(['git', ...gitConfig, ...args], {
+		cwd: root,
+		signal,
+		timeoutMs: COMMAND_TIMEOUT_MS,
+		...(onOutput === undefined ? {} : {onOutput}),
+	});
+}
+
+async function snapshot(path: string): Promise<Snapshot | null> {
+	try {
+		const info = await lstat(path);
+		if (!info.isFile() || (await realpath(path)) !== path) {
+			throw new Error(`Not a regular file at its expected location: ${path}`);
+		}
+		return {bytes: await readFile(path), mode: info.mode & 0o777};
+	} catch (error) {
+		if (isMissing(error)) {
+			return null;
+		}
+		throw error;
+	}
+}
+
+function sameSnapshot(left: Snapshot | null, right: Snapshot | null): boolean {
+	return left !== null && right !== null && left.mode === right.mode && left.bytes.equals(right.bytes);
+}
+
+async function ensureSnapshot(path: string, expected: Snapshot | null): Promise<void> {
+	const current = await snapshot(path);
+	if (current === null && expected === null) {
+		return;
+	}
+	if (!sameSnapshot(current, expected)) {
+		throw new Error(`File changed during the update: ${path}`);
+	}
 }
 
 function groupUpdates(projects: readonly Project[], updates: readonly Update[]): Map<Scope, Planned[]> {
@@ -34,19 +81,6 @@ function groupUpdates(projects: readonly Project[], updates: readonly Update[]):
 		groups.set(project.scope, group);
 	}
 	return groups;
-}
-
-async function copySource(root: string, stage: string): Promise<void> {
-	await cp(root, stage, {
-		recursive: true,
-		filter: async (path) => {
-			const info = await lstat(path);
-			if (info.isDirectory()) {
-				return path === root || !skipDirectory(basename(path));
-			}
-			return info.isFile();
-		},
-	});
 }
 
 function trackedPaths(projects: readonly Project[], groups: ReadonlyMap<Scope, Planned[]>): Set<string> {
@@ -126,7 +160,7 @@ function editCatalog(text: string, file: string, planned: readonly Planned[], ex
 }
 
 async function manifestChanges(
-	stage: string,
+	root: string,
 	planned: readonly Planned[],
 ): Promise<readonly {file: string; exact: Snapshot; final: Snapshot}[]> {
 	const manifests = new Map<string, Update[]>();
@@ -135,12 +169,12 @@ async function manifestChanges(
 		const {project, update} = item;
 		const reference = catalogReference(project, update.section, update.package);
 		if (reference) {
-			const file = join(stage, project.scope.path, 'pnpm-workspace.yaml');
+			const file = join(root, project.scope.path, 'pnpm-workspace.yaml');
 			const catalogUpdates = catalogs.get(file) ?? [];
 			catalogUpdates.push(item);
 			catalogs.set(file, catalogUpdates);
 		} else {
-			const file = join(stage, project.path, 'package.json');
+			const file = join(root, project.path, 'package.json');
 			const updates = manifests.get(file) ?? [];
 			updates.push(update);
 			manifests.set(file, updates);
@@ -207,8 +241,8 @@ function checkUnselected(before: Lock, after: Lock, projects: readonly Project[]
 	}
 }
 
-async function stageGroup(
-	stage: string,
+async function updateGroup(
+	root: string,
 	scope: Scope,
 	projects: readonly Project[],
 	planned: readonly Planned[],
@@ -218,8 +252,8 @@ async function stageGroup(
 	if (!scope.verify) {
 		throw new Error(`Verification is required for ${scope.path}.`);
 	}
-	const directory = join(stage, scope.path);
-	const options = {cwd: directory, signal, timeoutMs: STAGE_TIMEOUT_MS};
+	const directory = join(root, scope.path);
+	const options = {cwd: directory, signal, timeoutMs: COMMAND_TIMEOUT_MS};
 	const before = await readLock(scope, directory);
 	checkVersions(scope, before, planned, 'original');
 
@@ -238,13 +272,13 @@ async function stageGroup(
 
 	// Resolve exact targets first. Restoring ranges must preserve the targets, even
 	// when the original manifest needs no change and only the lockfile is refreshed.
-	const manifests = await manifestChanges(stage, planned);
+	const manifests = await manifestChanges(root, planned);
 	for (const {file, exact} of manifests) {
 		await writeFile(file, exact.bytes);
 	}
 	await run(lockOnly, options, onOutput);
 	for (const {file, exact, final} of manifests) {
-		await ensureUnchanged(file, exact);
+		await ensureSnapshot(file, exact);
 		if (!exact.bytes.equals(final.bytes)) {
 			await writeFile(file, final.bytes);
 		}
@@ -259,10 +293,10 @@ async function stageGroup(
 	const lockContents = lockPath ? await snapshot(lockPath) : null;
 	await run(frozen, options, onOutput);
 	for (const {file, final} of manifests) {
-		await ensureUnchanged(file, final);
+		await ensureSnapshot(file, final);
 	}
 	if (lockPath) {
-		await ensureUnchanged(lockPath, lockContents);
+		await ensureSnapshot(lockPath, lockContents);
 	}
 }
 
@@ -284,19 +318,75 @@ function editablePaths(groups: ReadonlyMap<Scope, Planned[]>): Set<string> {
 	return paths;
 }
 
+async function assertGitReady(root: string, signal: AbortSignal, onOutput?: OutputCallback): Promise<void> {
+	let inside: string;
+	try {
+		inside = (await git(root, ['rev-parse', '--is-inside-work-tree'], signal, onOutput)).trim();
+	} catch (error) {
+		signal.throwIfAborted();
+		throw new Error(`Cannot update ${root}: expected a Git working copy.`, {cause: error});
+	}
+	if (inside !== 'true') {
+		throw new Error(`Cannot update ${root}: expected a Git working copy.`);
+	}
+	let branch: string;
+	try {
+		branch = (await git(root, ['symbolic-ref', '--short', '-q', 'HEAD'], signal, onOutput)).trim();
+	} catch (error) {
+		signal.throwIfAborted();
+		throw new Error(`Cannot update ${root}: detached HEAD cannot be pushed. Check out a branch first.`, {cause: error});
+	}
+	let upstream: string;
+	try {
+		upstream = (await git(root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], signal, onOutput)).trim();
+	} catch (error) {
+		signal.throwIfAborted();
+		throw new Error(`Cannot update ${root}: branch ${branch} has no upstream branch.`, {cause: error});
+	}
+	const status = await git(root, ['status', '--porcelain', '--untracked-files=no'], signal, onOutput);
+	if (status.trim() !== '') {
+		throw new Error(`Cannot update ${root}: working tree has uncommitted changes. Commit or stash them first.`);
+	}
+	const head = (await git(root, ['rev-parse', 'HEAD'], signal, onOutput)).trim();
+	const upstreamHead = (await git(root, ['rev-parse', '@{u}'], signal, onOutput)).trim();
+	if (head !== upstreamHead) {
+		throw new Error(`Cannot update ${root}: branch ${branch} is not synchronized with ${upstream}. Push or reconcile it first.`);
+	}
+}
+
+async function assertOnlyExpectedChanges(
+	root: string,
+	changes: readonly Change[],
+	signal: AbortSignal,
+	onOutput?: OutputCallback,
+): Promise<void> {
+	const prefix = (await git(root, ['rev-parse', '--show-prefix'], signal, onOutput)).trim();
+	const expected = new Set(changes.map(({path}) => `${prefix}${path.replaceAll('\\', '/')}`));
+	const diff = await git(root, ['diff', 'HEAD', '--name-only', '-z'], signal, onOutput);
+	const actual = new Set(diff.split('\0').filter((path) => path.length > 0));
+	const unexpected = [...actual].filter((path) => !expected.has(path));
+	if (unexpected.length > 0) {
+		throw new Error(`Verification changed files outside the selected dependency inputs: ${unexpected.join(', ')}`);
+	}
+	const missing = [...expected].filter((path) => !actual.has(path));
+	if (missing.length > 0) {
+		throw new Error(`Expected dependency files did not change: ${missing.join(', ')}`);
+	}
+}
+
 export async function apply(
 	root: string,
 	projects: readonly Project[],
 	updates: readonly Update[],
 	signal: AbortSignal,
 	onOutput?: OutputCallback,
+	gitConfig: readonly string[] = [],
 ): Promise<readonly string[]> {
 	const groups = groupUpdates(projects, updates);
 	const leases: string[] = [];
-	let temporary: string | undefined;
-	let retain = false;
 	try {
-		for (const directory of [...groups.keys()].map((scope) => scope.directory).sort()) {
+		await assertGitReady(root, signal, onOutput);
+		for (const directory of [...new Set([...groups.keys()].map((scope) => scope.directory))].sort()) {
 			const lease = join(directory, '.dependency-maintainer.lock');
 			try {
 				await mkdir(lease, {mode: 0o700});
@@ -305,24 +395,18 @@ export async function apply(
 			}
 			leases.push(lease);
 		}
-		temporary = await realpath(await mkdtemp(join(tmpdir(), 'dependency-maintainer-')));
-		const backup = join(temporary, 'originals');
-		const stage = join(temporary, 'checkout');
 		for (const lease of leases) {
-			await writeFile(join(lease, 'owner.json'), JSON.stringify({pid: process.pid, stage}));
+			await writeFile(join(lease, 'owner.json'), JSON.stringify({pid: process.pid, root}));
 		}
-		await copySource(root, stage);
 		const files = trackedPaths(projects, groups);
 		const baseline = new Map<string, Snapshot | null>();
 		for (const path of files) {
-			const original = await snapshot(join(stage, path));
-			await ensureUnchanged(join(root, path), original);
-			baseline.set(path, original);
+			baseline.set(path, await snapshot(join(root, path)));
 		}
 
 		for (const [scope, plans] of groups) {
-			await stageGroup(
-				stage,
+			await updateGroup(
+				root,
 				scope,
 				projects.filter((project) => project.scope === scope),
 				plans,
@@ -330,58 +414,51 @@ export async function apply(
 				onOutput,
 			);
 		}
+
 		const editable = editablePaths(groups);
 		const verifiedFiles = new Map<string, Snapshot | null>();
 		const changes: Change[] = [];
 		for (const [path, original] of baseline) {
-			if (!editable.has(path)) {
-				await ensureUnchanged(join(stage, path), original);
-			}
-			const updated = await snapshot(join(stage, path));
+			const updated = await snapshot(join(root, path));
 			verifiedFiles.set(path, updated);
-			if (editable.has(path)) {
-				if (!original || !updated) {
-					throw new Error(`Missing input or staged file: ${path}`);
+			if (!editable.has(path)) {
+				if (!(original === null && updated === null) && !sameSnapshot(original, updated)) {
+					throw new Error(`File changed during the update: ${join(root, path)}`);
 				}
-				if (!original.bytes.equals(updated.bytes)) {
-					changes.push({path, original, updated: {...updated, mode: original.mode}});
-				}
+			} else if (original && updated && !sameSnapshot(original, updated)) {
+				changes.push({path, original, updated});
+			} else if (!original || !updated) {
+				throw new Error(`Missing input or updated file: ${join(root, path)}`);
 			}
 		}
+
 		for (const [scope, plans] of groups) {
-			const directory = join(stage, scope.path);
+			const directory = join(root, scope.path);
 			checkVersions(scope, await readLock(scope, directory), plans, 'updated');
 			if (scope.verify) {
-				await run(scope.verify, {cwd: directory, signal, timeoutMs: STAGE_TIMEOUT_MS}, onOutput);
+				await run(scope.verify, {cwd: directory, signal, timeoutMs: COMMAND_TIMEOUT_MS}, onOutput);
 			}
 		}
 		for (const [path, file] of verifiedFiles) {
-			await ensureUnchanged(join(stage, path), file);
+			await ensureSnapshot(join(root, path), file);
 		}
-		for (const {path, original} of changes) {
-			const file = join(backup, path);
-			await mkdir(dirname(file), {recursive: true});
-			await writeFile(file, original.bytes, {mode: original.mode});
+		signal.throwIfAborted();
+
+		const changed = changes.map(({path}) => path);
+		if (changes.length > 0) {
+			await assertOnlyExpectedChanges(root, changes, signal, onOutput);
+			signal.throwIfAborted();
+			await git(root, ['add', '--', ...changed], signal, onOutput);
+			await git(root, ['commit', '-m', COMMIT_MESSAGE], signal, onOutput);
+			await git(root, ['push'], signal, onOutput, gitConfig);
 		}
-		await publish(root, changes, baseline, backup, signal);
-		return changes.map(({path}) => path);
-	} catch (error) {
-		retain = error instanceof RecoveryRequired;
-		throw error;
+		return changed;
 	} finally {
-		if (!retain) {
-			try {
-				if (temporary) {
-					await rm(temporary, {recursive: true, force: true});
-				}
-			} finally {
-				await Promise.all(
-					leases.map(async (lease) => {
-						await rm(join(lease, 'owner.json'), {force: true});
-						await rmdir(lease);
-					}),
-				);
-			}
-		}
+		await Promise.all(
+			leases.map(async (lease) => {
+				await rm(join(lease, 'owner.json'), {force: true});
+				await rmdir(lease);
+			}),
+		);
 	}
 }

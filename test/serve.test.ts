@@ -197,9 +197,15 @@ test('fleet serve scans a mapped local checkout, updates, refreshes, persists de
 		cwd: repoRoot,
 		env: {...process.env},
 	});
+	const remoteRoot = await temporary(context);
+	await exec('git', ['init', '--bare', remoteRoot]);
 	await exec('git', ['init', '-b', 'main'], {cwd: repoRoot});
+	await exec('git', ['config', 'user.name', 'Fixture'], {cwd: repoRoot});
+	await exec('git', ['config', 'user.email', 'fixture@example.com'], {cwd: repoRoot});
 	await exec('git', ['add', '.'], {cwd: repoRoot});
-	await exec('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-m', 'fixture'], {cwd: repoRoot});
+	await exec('git', ['commit', '-m', 'fixture'], {cwd: repoRoot});
+	await exec('git', ['remote', 'add', 'origin', remoteRoot], {cwd: repoRoot});
+	await exec('git', ['push', '-u', 'origin', 'main'], {cwd: repoRoot});
 	registry.publish();
 
 	const fleetRoot = await temporary(context);
@@ -358,6 +364,12 @@ test('fleet serve scans a mapped local checkout, updates, refreshes, persists de
 	assert.equal(remaining.find(({package: dependency}) => dependency === packageName)?.current, '1.1.0');
 	assert.equal(await readFile(join(repoRoot, 'package.json'), 'utf8'), manifestText);
 	assert.match(await readFile(join(repoRoot, 'package-lock.json'), 'utf8'), /"version": "1\.1\.0"/);
+	assert.equal((await exec('git', ['log', '-1', '--format=%s'], {cwd: repoRoot})).stdout.trim(), 'chore(deps): update dependencies');
+	assert.equal(
+		(await exec('git', ['rev-parse', 'HEAD'], {cwd: repoRoot})).stdout.trim(),
+		(await exec('git', ['--git-dir', remoteRoot, 'rev-parse', 'main'])).stdout.trim(),
+	);
+	assert.equal((await exec('git', ['status', '--porcelain', '--untracked-files=no'], {cwd: repoRoot})).stdout.trim(), '');
 
 	const changesResponse = await fetch(`${url}/api/repositories/${encodeURIComponent(packageName)}/changes`, {headers});
 	assert.equal(changesResponse.status, 200);
@@ -365,9 +377,8 @@ test('fleet serve scans a mapped local checkout, updates, refreshes, persists de
 		.object({repository: z.string(), files: z.array(z.string()), diff: z.string()})
 		.parse(parseJson(await changesResponse.text()));
 	assert.equal(changes.repository, packageName);
-	assert.ok(changes.files.includes('package-lock.json'));
-	assert.match(changes.diff, /1\.1\.0/);
-	assert.match(changes.diff, /package-lock\.json/);
+	assert.deepEqual(changes.files, []);
+	assert.equal(changes.diff, '');
 
 	child.kill('SIGTERM');
 	const exit = await new Promise<{code: number | null; signal: NodeJS.Signals | null}>((resolve) => {

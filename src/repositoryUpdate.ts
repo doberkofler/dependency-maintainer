@@ -12,6 +12,7 @@ export type RepositoryUpdateOptions = {
 	readonly signal: AbortSignal;
 	readonly defaultMinimumReleaseAge?: number;
 	readonly onOutput?: (line: string) => void;
+	readonly gitConfig?: readonly string[];
 };
 
 export type RepositoryUpdateResult = {
@@ -59,6 +60,6 @@ export async function updateRepository(options: RepositoryUpdateOptions): Promis
 		}
 		updates.push(finding);
 	}
-	const changed = await apply(options.root, inventory.projects, updates, options.signal, options.onOutput);
+	const changed = await apply(options.root, inventory.projects, updates, options.signal, options.onOutput, options.gitConfig);
 	return {changed, updates};
 }

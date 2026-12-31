@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {stripVTControlCharacters} from 'node:util';
 
+import {authorization} from './checkout.js';
 import {type Config, deferSchema, errorMessage} from './config.js';
 import {blockingProblems, discover, type Problem} from './project.js';
 import {
@@ -854,6 +855,7 @@ export class DashboardService {
 					selections: selections.map(({id, target}) => ({id, target})),
 					signal,
 					onOutput,
+					gitConfig: authorization(state.repository, this.token),
 					...(this.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: this.defaultMinimumReleaseAge}),
 				});
 				result.updated += updated.updates.length;

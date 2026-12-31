@@ -1,6 +1,6 @@
 import {strict as assert} from 'node:assert';
 import {execFile} from 'node:child_process';
-import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -106,7 +106,20 @@ async function fixtureRegistry(
 	};
 }
 
-test('npm finds a safe in-range alternative, leaves files untouched on failure, and applies a lockfile-only update', async (context) => {
+async function initializeGit(context: TestContext, root: string, files: readonly string[]): Promise<string> {
+	const remote = await temporary(context);
+	await exec('git', ['init', '--bare', remote]);
+	await exec('git', ['init', '-b', 'main'], {cwd: root});
+	await exec('git', ['config', 'user.name', 'Fixture'], {cwd: root});
+	await exec('git', ['config', 'user.email', 'fixture@example.com'], {cwd: root});
+	await exec('git', ['add', '--', ...files], {cwd: root});
+	await exec('git', ['commit', '-m', 'fixture'], {cwd: root});
+	await exec('git', ['remote', 'add', 'origin', remote], {cwd: root});
+	await exec('git', ['push', '-u', 'origin', 'main'], {cwd: root});
+	return remote;
+}
+
+test('npm leaves failed updates in place and commits and pushes a verified lockfile-only update', async (context) => {
 	const registry = await fixtureRegistry(context);
 	const root = await temporary(context);
 	const manifest = join(root, 'package.json');
@@ -118,6 +131,8 @@ test('npm finds a safe in-range alternative, leaves files untouched on failure, 
 	await writeFile(manifest, manifestText);
 	await exec('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], {cwd: root});
 	const originalLock = await readFile(lock, 'utf8');
+	const originalNpmrc = await readFile(npmrc, 'utf8');
+	const remote = await initializeGit(context, root, ['package.json', 'package-lock.json', '.npmrc']);
 	registry.publish();
 	await writeFile(config, JSON.stringify({verify: ['node', '-e', 'throw new Error("verification rejected")']}));
 
@@ -139,8 +154,10 @@ test('npm finds a safe in-range alternative, leaves files untouched on failure, 
 	const rejected = await run(root, 'update', '--all', '--apply');
 	assert.equal(rejected.code, 1, rejected.stderr || rejected.stdout);
 	assert.match(rejected.stderr, /verification rejected/);
-	assert.equal(await readFile(lock, 'utf8'), originalLock);
+	assert.match(await readFile(lock, 'utf8'), /"version": "1\.1\.0"/);
 	assert.equal(await readFile(manifest, 'utf8'), manifestText);
+	assert.equal((await exec('git', ['log', '-1', '--format=%s'], {cwd: root})).stdout.trim(), 'fixture');
+	await exec('git', ['checkout', '--', 'package-lock.json'], {cwd: root});
 
 	const editDuringVerification = `require('node:fs').appendFileSync(${JSON.stringify(npmrc)}, '# concurrent edit\\n')`;
 	await writeFile(config, JSON.stringify({verify: ['node', '-e', editDuringVerification]}));
@@ -148,19 +165,94 @@ test('npm finds a safe in-range alternative, leaves files untouched on failure, 
 	assert.equal(raced.code, 1, raced.stderr || raced.stdout);
 	assert.match(raced.stderr, /File changed during the update: .*\.npmrc/);
 	assert.match(await readFile(npmrc, 'utf8'), /# concurrent edit/);
-	assert.equal(await readFile(lock, 'utf8'), originalLock);
+	assert.match(await readFile(lock, 'utf8'), /"version": "1\.1\.0"/);
+	await writeFile(npmrc, originalNpmrc);
+	await exec('git', ['checkout', '--', 'package-lock.json'], {cwd: root});
 
 	const verifiesVersion = `if (require('${name}/package.json').version !== '1.1.0') process.exit(1)`;
 	await writeFile(config, JSON.stringify({verify: ['node', '-e', verifiesVersion]}));
 	const applied = await run(root, 'update', `.:dependencies:${name}`, '--apply');
 	assert.equal(applied.code, 0, applied.stderr || applied.stdout);
 	assert.match(applied.stdout, /Updated package-lock\.json/);
+	assert.match(applied.stdout, /Committed and pushed verified changes\./);
 	assert.match(await readFile(lock, 'utf8'), /"version": "1\.1\.0"/);
 	assert.equal(await readFile(manifest, 'utf8'), manifestText);
+	assert.equal((await exec('git', ['log', '-1', '--format=%s'], {cwd: root})).stdout.trim(), 'chore(deps): update dependencies');
+	const status = (await exec('git', ['status', '--porcelain', '--untracked-files=no'], {cwd: root})).stdout.trim();
+	assert.equal(status, '');
+	const remoteHead = (await exec('git', ['--git-dir', remote, 'rev-parse', 'main'])).stdout.trim();
+	const localHead = (await exec('git', ['rev-parse', 'HEAD'], {cwd: root})).stdout.trim();
+	assert.equal(remoteHead, localHead);
 
 	const missing = await run(root, 'update', '.:dependencies:missing-a', '.:dependencies:missing-b');
 	assert.equal(missing.code, 1);
 	assert.match(missing.stderr, /No current findings with IDs \.:dependencies:missing-a, \.:dependencies:missing-b\./);
+});
+
+test('--apply requires a clean synchronized Git checkout and refuses collateral changes', async (context) => {
+	const registry = await fixtureRegistry(context);
+	const root = await temporary(context);
+	const manifest = join(root, 'package.json');
+	const config = join(root, 'dependency-maintainer.config.json');
+	await writeFile(join(root, '.npmrc'), `registry=${registry.url}\ncache=${join(root, '.cache')}\n`);
+	await writeFile(join(root, 'README.md'), 'fixture\n');
+	await writeFile(manifest, JSON.stringify({private: true, dependencies: {[name]: '^1.0.0'}}));
+	await writeFile(config, JSON.stringify({verify: ['node', '-e', '']}));
+	await exec('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], {cwd: root});
+	registry.publish();
+	const update = async (): Promise<{code: number; stderr: string; stdout: string}> =>
+		run(root, 'update', `.:dependencies:${name}`, '--apply');
+
+	const nonGit = await update();
+	assert.equal(nonGit.code, 1);
+	assert.match(nonGit.stderr, /expected a Git working copy/);
+
+	const remote = await initializeGit(context, root, ['package.json', 'package-lock.json', '.npmrc', 'README.md']);
+	await writeFile(join(root, '.npmrc'), `registry=${registry.url}\ncache=${join(root, '.cache')}\n# dirty\n`);
+	const dirty = await update();
+	assert.equal(dirty.code, 1);
+	assert.match(dirty.stderr, /working tree has uncommitted changes/);
+	await exec('git', ['checkout', '--', '.npmrc'], {cwd: root});
+
+	await exec('git', ['checkout', '--detach', 'HEAD'], {cwd: root});
+	const detached = await update();
+	assert.equal(detached.code, 1);
+	assert.match(detached.stderr, /detached HEAD cannot be pushed/);
+	await exec('git', ['checkout', 'main'], {cwd: root});
+
+	await exec('git', ['checkout', '-b', 'local-only'], {cwd: root});
+	const noUpstream = await update();
+	assert.equal(noUpstream.code, 1);
+	assert.match(noUpstream.stderr, /has no upstream branch/);
+	await exec('git', ['checkout', 'main'], {cwd: root});
+	await exec('git', ['branch', '-D', 'local-only'], {cwd: root});
+
+	await writeFile(join(root, 'README.md'), 'local commit\n');
+	await exec('git', ['add', 'README.md'], {cwd: root});
+	await exec('git', ['commit', '-m', 'local change'], {cwd: root});
+	const unsynchronized = await update();
+	assert.equal(unsynchronized.code, 1);
+	assert.match(unsynchronized.stderr, /is not synchronized with origin\/main/);
+	await exec('git', ['reset', '--hard', 'origin/main'], {cwd: root});
+
+	await mkdir(join(root, '.dependency-maintainer.lock'));
+	const locked = await update();
+	assert.equal(locked.code, 1);
+	assert.match(locked.stderr, /Could not acquire update lock/);
+	await rm(join(root, '.dependency-maintainer.lock'), {recursive: true, force: true});
+
+	await writeFile(
+		config,
+		JSON.stringify({verify: ['node', '-e', `require('node:fs').appendFileSync('README.md', 'changed during verification\\n')`]}),
+	);
+	const collateral = await update();
+	assert.equal(collateral.code, 1);
+	assert.match(collateral.stderr, /Verification changed files outside the selected dependency inputs: README\.md/);
+	assert.match(await readFile(join(root, 'README.md'), 'utf8'), /changed during verification/);
+	assert.match(await readFile(join(root, 'package-lock.json'), 'utf8'), /"version": "1\.1\.0"/);
+	const localHead = (await exec('git', ['rev-parse', 'HEAD'], {cwd: root})).stdout.trim();
+	assert.equal(localHead, (await exec('git', ['rev-parse', 'origin/main'], {cwd: root})).stdout.trim());
+	assert.equal((await exec('git', ['--git-dir', remote, 'rev-parse', 'main'])).stdout.trim(), localHead);
 });
 
 test('--defer postpones matching updates for a single run', async (context) => {
@@ -228,6 +320,14 @@ test('pnpm applies a selected workspace member update and verifies from the lock
 		await writeFile(join(path, 'package.json'), JSON.stringify({name: member, dependencies: {[name]: '1.0.0'}}));
 	}
 	await exec('pnpm', ['install', '--lockfile-only', '--ignore-scripts'], {cwd: root});
+	await initializeGit(context, root, [
+		'.npmrc',
+		'package.json',
+		'pnpm-workspace.yaml',
+		'pnpm-lock.yaml',
+		'packages/web/package.json',
+		'packages/api/package.json',
+	]);
 	registry.publish();
 	const requireWebVersion = `if(require('./packages/web/node_modules/${name}/package.json').version !== '1.1.0') process.exit(1)`;
 	await writeFile(
@@ -260,6 +360,14 @@ test('pnpm catalogs are scanned and updated once for all workspace members', asy
 	}
 	await writeFile(join(root, 'dependency-maintainer.config.json'), JSON.stringify({verify: ['node', '-e', '']}));
 	await exec('pnpm', ['install', '--lockfile-only', '--ignore-scripts'], {cwd: root});
+	await initializeGit(context, root, [
+		'.npmrc',
+		'package.json',
+		'pnpm-workspace.yaml',
+		'pnpm-lock.yaml',
+		'packages/web/package.json',
+		'packages/api/package.json',
+	]);
 	registry.publish();
 	const checked = await run(root, 'check', '--json');
 	assert.equal(checked.code, 0, checked.stderr || checked.stdout);
