@@ -211,7 +211,7 @@ jobs:
           path: .tool
       - uses: pnpm/action-setup@v6
         with:
-          version: 12.26.0
+          version: latest
       - uses: actions/setup-node@v7
         with:
           node-version: 26
