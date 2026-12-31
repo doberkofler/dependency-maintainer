@@ -3,7 +3,7 @@ import {afterEach, expect, test, vi} from 'vitest';
 import {listRepositories, repositoryMetadata} from '../src/github.js';
 
 const API = {apiUrl: 'https://api.example.test', token: 'fixture', signal: new AbortController().signal};
-const REPO = {...API, fullName: 'team/app', branch: 'release/v1'};
+const REPO = {...API, fullName: 'team/app', branch: 'release/v1', repositoryUrl: 'https://github.example/team/app'};
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -60,6 +60,7 @@ test.each([
 	const request = vi
 		.spyOn(globalThis, 'fetch')
 		.mockResolvedValueOnce(new Response(null, {status: 404}))
+		.mockResolvedValueOnce(Response.json([]))
 		.mockResolvedValueOnce(Response.json({check_runs: runs}))
 		.mockResolvedValueOnce(Response.json([{id: 42, environment: 'prod', created_at: 'yesterday'}]))
 		.mockResolvedValueOnce(Response.json([{state: 'success', created_at: 'today'}]));
@@ -68,8 +69,8 @@ test.each([
 		warnings: [],
 		metadata: {latestRelease: null, checks: expected, deployment: {environment: 'prod', state: 'success', createdAt: 'today'}},
 	});
-	expect(request.mock.calls[1]?.[0]).toContain('/commits/release%2Fv1/check-runs');
-	expect(request.mock.calls[3]?.[0]).toContain('/deployments/42/statuses');
+	expect(request.mock.calls[2]?.[0]).toContain('/commits/release%2Fv1/check-runs');
+	expect(request.mock.calls[4]?.[0]).toContain('/deployments/42/statuses');
 });
 
 test('API, schema and network errors remain distinct metadata warnings', async () => {
@@ -90,9 +91,48 @@ test('a failed deployment status request preserves the other metadata', async ()
 		.mockResolvedValueOnce(Response.json({tag_name: 'v1', html_url: 'url', published_at: null}))
 		.mockResolvedValueOnce(Response.json({check_runs: []}))
 		.mockResolvedValueOnce(Response.json([{id: 9, environment: 'prod', created_at: 'today'}]))
-		.mockResolvedValueOnce(new Response(null, {status: 503}));
+		.mockResolvedValueOnce(new Response(null, {status: 503}))
+		.mockResolvedValueOnce(Response.json({ahead_by: 2, html_url: 'https://github.example/compare'}));
 	const {warnings, metadata} = await repositoryMetadata(REPO);
 	expect(warnings[0]).toContain('503');
 	expect(metadata.latestRelease?.tag).toBe('v1');
+	expect(metadata.latestRelease?.commitsSince).toBe(2);
 	expect(metadata.deployment).toBeNull();
+});
+
+test('repositories without a GitHub release fall back to the latest version tag and count commits since it', async () => {
+	const request = vi
+		.spyOn(globalThis, 'fetch')
+		.mockResolvedValueOnce(new Response(null, {status: 404}))
+		.mockResolvedValueOnce(Response.json([{name: 'v1.2.0'}, {name: 'not-a-version'}, {name: 'v1.10.0'}]))
+		.mockResolvedValueOnce(Response.json({check_runs: []}))
+		.mockResolvedValueOnce(Response.json([]))
+		.mockResolvedValueOnce(Response.json({ahead_by: 4, html_url: 'https://github.example/compare/v1.10.0'}));
+	const {warnings, metadata} = await repositoryMetadata(REPO);
+	expect(warnings).toEqual([]);
+	expect(metadata.latestRelease).toEqual({
+		tag: 'v1.10.0',
+		url: 'https://github.example/team/app/releases/tag/v1.10.0',
+		publishedAt: null,
+		commitsSince: 4,
+		compareUrl: 'https://github.example/compare/v1.10.0',
+	});
+	expect(request.mock.calls[4]?.[0]).toBe(`${API.apiUrl}/repos/team/app/compare/v1.10.0...release%2Fv1`);
+});
+
+test('a failed comparison keeps the release without a commit count', async () => {
+	vi.spyOn(globalThis, 'fetch')
+		.mockResolvedValueOnce(Response.json({tag_name: 'v2', html_url: 'https://github.example/release', published_at: null}))
+		.mockResolvedValueOnce(Response.json({check_runs: []}))
+		.mockResolvedValueOnce(Response.json([]))
+		.mockResolvedValueOnce(new Response(null, {status: 404}));
+	const {warnings, metadata} = await repositoryMetadata(REPO);
+	expect(warnings).toEqual([]);
+	expect(metadata.latestRelease).toEqual({
+		tag: 'v2',
+		url: 'https://github.example/release',
+		publishedAt: null,
+		commitsSince: null,
+		compareUrl: null,
+	});
 });

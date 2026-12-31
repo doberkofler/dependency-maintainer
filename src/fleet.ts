@@ -289,6 +289,7 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 			signal: options.signal,
 			fullName: repository.fullName,
 			branch: repository.defaultBranch,
+			repositoryUrl: repository.url,
 		});
 		const scanPromise = useLocal
 			? readLocalCheckout(workingCopy.path, options.signal).then(inspectCheckout)

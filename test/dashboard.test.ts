@@ -199,7 +199,13 @@ test('renderFleetDashboard summarises dependency states and renders interactive 
 				status: 'updates',
 				localPath: '/work/sample-repo',
 				checks: 'success',
-				latestRelease: {tag: 'v1.2.3', url: 'https://github.example/release', publishedAt: '2026-02-15T00:00:00Z'},
+				latestRelease: {
+					tag: 'v1.2.3',
+					url: 'https://github.example/release',
+					publishedAt: '2026-02-15T00:00:00Z',
+					commitsSince: 3,
+					compareUrl: 'https://github.example/compare/v1.2.3...main',
+				},
 				totals: {projects: 1, outdated: 4, eligible: 1, review: 1, blocked: 0, deferred: 1, linked: 0, unsupported: 1, problems: 0},
 				projects: [
 					{

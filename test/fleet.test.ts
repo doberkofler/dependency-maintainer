@@ -27,7 +27,15 @@ const fleetReport = z.object({
 			localKind: z.string().optional(),
 			reason: z.string().nullable().optional(),
 			checks: z.string(),
-			latestRelease: z.object({tag: z.string(), url: z.string()}).nullable(),
+			latestRelease: z
+				.object({
+					tag: z.string(),
+					url: z.string(),
+					publishedAt: z.string().nullable(),
+					commitsSince: z.number().nullable(),
+					compareUrl: z.string().nullable(),
+				})
+				.nullable(),
 			totals: z.object({outdated: z.number(), eligible: z.number()}),
 			projects: z.array(
 				z.object({
@@ -192,6 +200,10 @@ async function githubServer(context: TestContext, cloneUrl: string): Promise<str
 			response
 				.writeHead(200, {'content-type': 'application/json'})
 				.end(JSON.stringify({tag_name: 'v1.2.3', html_url: 'https://github.example/release', published_at: '2026-02-15T00:00:00Z'}));
+		} else if (path === '/repos/fleet-owner/sample-repo/compare/v1.2.3...main') {
+			response
+				.writeHead(200, {'content-type': 'application/json'})
+				.end(JSON.stringify({ahead_by: 3, html_url: 'https://github.example/compare/v1.2.3...main'}));
 		} else if (path === '/repos/fleet-owner/sample-repo/commits/main/check-runs') {
 			response
 				.writeHead(200, {'content-type': 'application/json'})
@@ -475,6 +487,7 @@ test('fleet check defaults to the authenticated owner and renders a digest witho
 	assert(sample);
 	assert.equal(sample.checks, 'success');
 	assert.equal(sample.latestRelease?.tag, 'v1.2.3');
+	assert.equal(sample.latestRelease?.commitsSince, 3);
 	assert.deepEqual(
 		sample.findings.map(({package: dependency, current, latest, target}) => ({dependency, current, latest, target})),
 		[{dependency: packageName, current: '1.0.0', latest: '2.0.0', target: '2.0.0'}],

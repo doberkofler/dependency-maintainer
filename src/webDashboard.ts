@@ -209,7 +209,14 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .repo-status-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .repo-table .num-cell { width: 74px; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink-2); }
 .repo-table thead .num-cell { color: var(--muted); font-weight: 650; }
-.repo-table .num-problem { color: var(--bad); }
+.repo-table .attention-cell { width: auto; }
+.attention-review { color: var(--warn); }
+.attention-problem { color: var(--bad); }
+.attention-sep { color: var(--muted); }
+.release-cell { font-variant-numeric: tabular-nums; }
+.release-cell a { color: var(--ink-2); text-decoration: none; }
+.release-cell a:hover { color: var(--accent); text-decoration: underline; }
+.release-commits { margin-left: 4px; color: var(--muted); font-size: .74rem; font-weight: 550; }
 .wc-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: .7rem; font-weight: 600; }
 .wc-managed { color: var(--accent); background: var(--accent-soft); }
 .wc-discovered { color: var(--good); background: var(--good-soft); }
@@ -750,6 +757,34 @@ const clientScript = `<script>
 		return '<span class="status status-git-blocked" title="' + esc(gitBlocker(repo)) + '">Update blocked: ' + esc(git.summary || 'Git not ready') + '</span>';
 	}
 
+	function attentionCell(review, problems) {
+		const parts = [];
+		if (review > 0) {
+			parts.push('<span class="attention-review" title="' + review + (review === 1 ? ' dependency requires manual review' : ' dependencies require manual review') + '">' + review + ' review</span>');
+		}
+		if (problems > 0) {
+			parts.push('<span class="attention-problem" title="' + problems + (problems === 1 ? ' blocking problem' : ' blocking problems') + '">' + problems + ' problem' + (problems === 1 ? '' : 's') + '</span>');
+		}
+		return parts.length ? parts.join('<span class="attention-sep"> · </span>') : '<span class="muted">—</span>';
+	}
+
+	function releaseCell(repo) {
+		const release = repo.report && repo.report.latestRelease;
+		if (!release) {
+			return '<span class="muted">—</span>';
+		}
+		const version = '<a href="' + esc(release.url) + '" target="_blank" rel="noreferrer">' + esc(release.tag) + '</a>';
+		if (release.commitsSince === null || release.commitsSince === undefined || release.commitsSince === 0) {
+			return version;
+		}
+		const count = '+' + release.commitsSince;
+		const label = release.commitsSince + (release.commitsSince === 1 ? ' commit since ' : ' commits since ') + release.tag;
+		const commits = release.compareUrl
+			? '<a href="' + esc(release.compareUrl) + '" target="_blank" rel="noreferrer" title="' + esc(label) + '">' + count + '</a>'
+			: '<span title="' + esc(label) + '">' + count + '</span>';
+		return version + '<span class="release-commits">' + commits + '</span>';
+	}
+
 	function branchCell(repo) {
 		const branch = repo.git && repo.git.branch ? repo.git.branch : repo.report && repo.report.defaultBranch;
 		if (!branch) {
@@ -1225,7 +1260,13 @@ const clientScript = `<script>
 			'<dt>Checks</dt><dd>' + esc(report.checks) + '</dd>',
 		];
 		if (report.latestRelease) {
-			rows.push('<dt>Latest release</dt><dd><a href="' + esc(report.latestRelease.url) + '" rel="noreferrer">' + esc(report.latestRelease.tag) + '</a></dd>');
+			const commits = report.latestRelease.commitsSince;
+			const count = commits === null || commits === undefined || commits === 0
+				? ''
+				: ' (' + (report.latestRelease.compareUrl
+					? '<a href="' + esc(report.latestRelease.compareUrl) + '" target="_blank" rel="noreferrer">' + commits + (commits === 1 ? ' commit' : ' commits') + ' since</a>'
+					: commits + (commits === 1 ? ' commit' : ' commits') + ' since') + ')';
+			rows.push('<dt>Latest release</dt><dd><a href="' + esc(report.latestRelease.url) + '" target="_blank" rel="noreferrer">' + esc(report.latestRelease.tag) + '</a>' + count + '</dd>');
 		}
 		if (report.deployment) {
 			rows.push('<dt>Deployment</dt><dd>' + esc(report.deployment.environment + ': ' + report.deployment.state + ' (' + formatTime(report.deployment.createdAt) + ')') + '</dd>');
@@ -1315,8 +1356,8 @@ const clientScript = `<script>
 			+ '<th scope="row" class="repo-cell"><button type="button" class="repo-open" data-action="details" data-repository="' + esc(repo.name) + '">' + esc(repo.name) + '</button>' + projectToggle + tagHtml + '</th>'
 			+ '<td><div class="repo-status-cell">' + repositoryStatusHtml(report, status, activity, repo.busy) + gitStatusHtml(repo) + '</div></td>'
 			+ '<td class="num-cell">' + numberCell(updates) + '</td>'
-			+ '<td class="num-cell">' + numberCell(review) + '</td>'
-			+ '<td class="num-cell' + (problems > 0 ? ' num-problem' : '') + '">' + numberCell(problems) + '</td>'
+			+ '<td class="num-cell attention-cell">' + attentionCell(review, problems) + '</td>'
+			+ '<td class="release-cell">' + releaseCell(repo) + '</td>'
 			+ '<td>' + branchCell(repo) + '</td>'
 			+ '<td>' + (report && report.checks !== 'none' ? esc(report.checks) : '<span class="muted">—</span>') + '</td>'
 			+ '<td><span class="wc-badge wc-' + workingCopy.kind + '" title="' + esc(workingCopy.title) + '">' + esc(workingCopy.label) + '</span></td>'
@@ -1340,8 +1381,8 @@ const clientScript = `<script>
 			+ '<th scope="row" class="repo-cell project-cell"><button type="button" class="repo-open" data-action="details" data-repository="' + esc(repo.name) + '">' + esc(label) + '</button></th>'
 			+ '<td title="' + esc(title) + '">' + repositoryStatusHtml(report, status, '', false) + '</td>'
 			+ '<td class="num-cell">' + numberCell(updates) + '</td>'
-			+ '<td class="num-cell">' + numberCell(review) + '</td>'
-			+ '<td class="num-cell' + (problems > 0 ? ' num-problem' : '') + '">' + numberCell(problems) + '</td>'
+			+ '<td class="num-cell attention-cell">' + attentionCell(review, problems) + '</td>'
+			+ '<td><span class="muted">—</span></td>'
 			+ '<td><span class="muted">—</span></td>'
 			+ '<td><span class="muted">—</span></td>'
 			+ '<td><span class="muted">—</span></td>'
@@ -1445,7 +1486,7 @@ const clientScript = `<script>
 		}
 		const scrollY = window.scrollY;
 		repositoriesEl.innerHTML = visible.length
-			? '<div class="repo-table-scroll"><table class="repo-table"><thead><tr><th class="select-cell"><span class="visually-hidden">Select</span></th><th>Repository / Project</th><th>Status</th><th class="num-cell">Updates</th><th class="num-cell">Review</th><th class="num-cell">Problems</th><th>Branch</th><th>CI</th><th>Working copy</th><th><span class="visually-hidden">Actions</span></th></tr></thead><tbody>'
+			? '<div class="repo-table-scroll"><table class="repo-table"><thead><tr><th class="select-cell"><span class="visually-hidden">Select</span></th><th>Repository / Project</th><th>Status</th><th class="num-cell">Updates</th><th class="num-cell attention-cell">Attention</th><th>Release</th><th>Branch</th><th>CI</th><th>Working copy</th><th><span class="visually-hidden">Actions</span></th></tr></thead><tbody>'
 				+ visible.map((repo) => renderRepositoryRow(repo) + projectRows(repo)).join('')
 				+ '</tbody></table></div>'
 			: '<p class="muted">No repositories match the current filters.</p>';

@@ -1197,6 +1197,9 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(html, /<summary id="selection-summary"><\/summary>/);
 	assert.match(html, /\.repo-table thead th \{ position: sticky; top: 0;/);
 	assert.match(html, /body\.has-selection \.toolbar \{ position: fixed;/);
+	assert.match(html, /<th class="num-cell">Updates<\/th><th class="num-cell attention-cell">Attention<\/th><th>Release<\/th>/);
+	assert.doesNotMatch(html, /<th class="num-cell">Review<\/th>/);
+	assert.doesNotMatch(html, /<th class="num-cell">Problems<\/th>/);
 	assert.doesNotMatch(html, /\.toolbar \{ position: sticky;/);
 	const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
 	assert.doesNotThrow(() => new Script(script));
@@ -1414,6 +1417,41 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(rowHtml, />Details<\/button>/);
 	assert.match(rowHtml, /wc-discovered/);
 	assert.match(rowHtml, /Scan incomplete/);
+	assert.match(
+		rowHtml,
+		/class="num-cell attention-cell"><span class="attention-review" title="1 dependency requires manual review">1 review<\/span><span class="attention-sep"> · <\/span><span class="attention-problem" title="3 blocking problems">3 problems<\/span><\/td>/,
+	);
+	const releaseRowHtml = dashboardTest.renderRepositoryRow({
+		...dashboardRepo,
+		report: {
+			...dashboardRepo.report,
+			latestRelease: {
+				tag: 'v1.2.3',
+				url: 'https://github.example/release',
+				publishedAt: null,
+				commitsSince: 4,
+				compareUrl: 'https://github.example/compare/v1.2.3...main',
+			},
+		},
+	});
+	assert.match(
+		releaseRowHtml,
+		/class="release-cell"><a href="https:\/\/github\.example\/release" target="_blank" rel="noreferrer">v1\.2\.3<\/a><span class="release-commits"><a href="https:\/\/github\.example\/compare\/v1\.2\.3\.\.\.main" target="_blank" rel="noreferrer" title="4 commits since v1\.2\.3">\+4<\/a><\/span><\/td>/,
+	);
+	const currentReleaseRowHtml = dashboardTest.renderRepositoryRow({
+		...dashboardRepo,
+		report: {
+			...dashboardRepo.report,
+			latestRelease: {
+				tag: 'v1.2.3',
+				url: 'https://github.example/release',
+				publishedAt: null,
+				commitsSince: 0,
+				compareUrl: 'https://github.example/compare/v1.2.3...main',
+			},
+		},
+	});
+	assert.doesNotMatch(currentReleaseRowHtml, /class="release-commits"/);
 	const blockedGit = {
 		ready: false,
 		state: 'ahead',

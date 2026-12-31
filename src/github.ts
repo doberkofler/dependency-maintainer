@@ -1,3 +1,4 @@
+import {compare as compareVersions, valid} from 'semver';
 import {z} from 'zod';
 
 import {errorMessage} from './config.js';
@@ -15,8 +16,16 @@ export type Repository = {
 	readonly cloneUrl: string;
 };
 
+export type RepositoryRelease = {
+	readonly tag: string;
+	readonly url: string;
+	readonly publishedAt: string | null;
+	readonly commitsSince: number | null;
+	readonly compareUrl: string | null;
+};
+
 export type RepositoryMetadata = {
-	readonly latestRelease: {readonly tag: string; readonly url: string; readonly publishedAt: string | null} | null;
+	readonly latestRelease: RepositoryRelease | null;
 	readonly checks: 'success' | 'failure' | 'pending' | 'none';
 	readonly deployment: {readonly environment: string; readonly state: string; readonly createdAt: string} | null;
 };
@@ -39,6 +48,8 @@ const repositorySchema = z.object({
 });
 const repositoryListSchema = z.array(repositorySchema);
 const releaseSchema = z.object({tag_name: z.string(), html_url: z.string(), published_at: z.string().nullable()});
+const tagsSchema = z.array(z.object({name: z.string()}));
+const compareSchema = z.object({ahead_by: z.number().int().nonnegative(), html_url: z.string()});
 const checkRunSchema = z.object({status: z.string(), conclusion: z.string().nullable()});
 const checksSchema = z.object({check_runs: z.array(checkRunSchema)});
 const deploymentSchema = z.object({id: z.number(), environment: z.string(), created_at: z.string()});
@@ -144,14 +155,56 @@ export async function listRepositories(
 	}
 }
 
+type Tag = z.output<typeof tagsSchema>[number];
+
+function latestVersionTag(tags: readonly Tag[]): string | null {
+	let latest: {readonly name: string; readonly version: string} | null = null;
+	for (const tag of tags) {
+		const version = valid(tag.name);
+		if (version === null) {
+			continue;
+		}
+		if (latest === null || compareVersions(version, latest.version) > 0) {
+			latest = {name: tag.name, version};
+		}
+	}
+	return latest?.name ?? tags[0]?.name ?? null;
+}
+
 /** Reads release, check, and deployment state. Failures become warnings, never hard errors. */
 export async function repositoryMetadata(
-	options: ApiOptions & {readonly fullName: string; readonly branch: string},
+	options: ApiOptions & {readonly fullName: string; readonly branch: string; readonly repositoryUrl: string},
 ): Promise<MetadataResult> {
 	const warnings: string[] = [];
 	const release = await attempt(options, `/repos/${options.fullName}/releases/latest`, releaseSchema);
 	if (release.warning !== null) {
 		warnings.push(release.warning);
+	}
+	let latestRelease: RepositoryRelease | null =
+		release.value === null
+			? null
+			: {
+					tag: release.value.tag_name,
+					url: release.value.html_url,
+					publishedAt: release.value.published_at,
+					commitsSince: null,
+					compareUrl: null,
+				};
+	if (latestRelease === null && release.warning === null) {
+		const tags = await attempt(options, `/repos/${options.fullName}/tags?per_page=100`, tagsSchema);
+		if (tags.warning !== null) {
+			warnings.push(tags.warning);
+		}
+		const tag = tags.value === null ? null : latestVersionTag(tags.value);
+		if (tag !== null) {
+			latestRelease = {
+				tag,
+				url: `${options.repositoryUrl.replace(/\/$/u, '')}/releases/tag/${encodeURIComponent(tag)}`,
+				publishedAt: null,
+				commitsSince: null,
+				compareUrl: null,
+			};
+		}
 	}
 	const checks = await attempt(
 		options,
@@ -181,10 +234,22 @@ export async function repositoryMetadata(
 			deployment = {environment: latest.environment, state: status.state, createdAt: status.created_at};
 		}
 	}
+	if (latestRelease !== null) {
+		const compare = await attempt(
+			options,
+			`/repos/${options.fullName}/compare/${encodeURIComponent(latestRelease.tag)}...${encodeURIComponent(options.branch)}`,
+			compareSchema,
+		);
+		if (compare.warning !== null) {
+			warnings.push(compare.warning);
+		}
+		if (compare.value !== null) {
+			latestRelease = {...latestRelease, commitsSince: compare.value.ahead_by, compareUrl: compare.value.html_url};
+		}
+	}
 	return {
 		metadata: {
-			latestRelease:
-				release.value === null ? null : {tag: release.value.tag_name, url: release.value.html_url, publishedAt: release.value.published_at},
+			latestRelease,
 			checks: checks.value === null ? 'none' : classifyChecks(checks.value.check_runs),
 			deployment,
 		},
