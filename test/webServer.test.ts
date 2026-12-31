@@ -1574,6 +1574,10 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	const actionableRowHtml = dashboardTest.renderRepositoryRow(multiProject);
 	assert.match(actionableRowHtml, /class="project-toggle"[^>]*aria-expanded="false"/);
 	assert.match(actionableRowHtml, /data-action="toggle-projects" data-repository="actionable-sample"/);
+	assert.match(
+		actionableRowHtml,
+		/class="repo-open"[^>]*>actionable-sample<\/button><button type="button" class="project-toggle"[^>]*aria-expanded="false"/,
+	);
 	assert.equal(dashboardTest.projectRows(multiProject), '');
 	const expandedActionableProjects = dashboardTest.setProjectsExpanded(multiProject, true);
 	assert.match(expandedActionableProjects, /data-project="packages\/app"/);

@@ -198,7 +198,7 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .project-row .repo-open { font-size: .78rem; font-weight: 500; color: var(--ink-2); }
 .project-row .num-cell { font-weight: 500; }
 .repo-cell { min-width: 210px; font-weight: 400; white-space: normal !important; }
-.project-toggle { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin: 0 4px 0 0; padding: 0; border: 0; border-radius: 4px; background: none; box-shadow: none; color: var(--muted); font-size: .7rem; vertical-align: middle; }
+.project-toggle { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin: 0 0 0 4px; padding: 0; border: 0; border-radius: 4px; background: none; box-shadow: none; color: var(--muted); font-size: .7rem; vertical-align: middle; }
 .project-toggle:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
 .project-toggle .chevron { display: inline-block; line-height: 1; transition: transform .12s; }
 .project-toggle[aria-expanded="true"] .chevron { transform: rotate(90deg); }
@@ -1258,7 +1258,7 @@ const clientScript = `<script>
 			: '';
 		return '<tr class="repository-row" data-repository="' + esc(repo.name) + '">'
 			+ '<td class="select-cell">' + selector + '</td>'
-			+ '<th scope="row" class="repo-cell">' + projectToggle + '<button type="button" class="repo-open" data-action="details" data-repository="' + esc(repo.name) + '">' + esc(repo.name) + '</button>' + tagHtml + '</th>'
+			+ '<th scope="row" class="repo-cell"><button type="button" class="repo-open" data-action="details" data-repository="' + esc(repo.name) + '">' + esc(repo.name) + '</button>' + projectToggle + tagHtml + '</th>'
 			+ '<td><div class="repo-status-cell">' + repositoryStatusHtml(report, status, activity, repo.busy) + gitStatusHtml(repo) + '</div></td>'
 			+ '<td class="num-cell">' + numberCell(updates) + '</td>'
 			+ '<td class="num-cell">' + numberCell(review) + '</td>'
