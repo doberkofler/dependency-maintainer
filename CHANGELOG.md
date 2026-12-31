@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.1](https://github.com/doberkofler/dependency-maintainer/compare/v0.4.0...v0.4.1) (2026-12-31)
+
+### Bug Fixes
+
+- **release:** ignore non-version tags and truncate long release names ([a5957b9](https://github.com/doberkofler/dependency-maintainer/commit/a5957b9d6651c368e5d4ac8f6e2dc2c44577b6fb))
+
 ## [0.4.0](https://github.com/doberkofler/dependency-maintainer/compare/v0.3.0...v0.4.0) (2026-12-31)
 
 ### Features
