@@ -111,6 +111,8 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 
 ```json
 {
+	"description": "Projects maintained by this repository.",
+	"skip": {"reason": "Configuration and benchmark fixtures only."},
 	"exclude": ["examples/legacy", "fixtures/**"],
 	"discovery": {
 		"mode": "auto",
@@ -126,6 +128,8 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 }
 ```
 
+- `description` documents the repository's maintenance context.
+- `skip` excludes the repository from fleet scans and requires a non-empty `reason`. Standalone commands continue to scan the current checkout.
 - `exclude` matches relative directory globs; a matching directory and its descendants are skipped during discovery.
 - `discovery.mode` selects how projects are discovered. `auto` (default) uses Git-aware filesystem discovery, `workspace` limits discovery to the root and declared workspace members, and `recursive` restores the broad filesystem walk without Git-ignore filtering.
 - `discovery.respectGitignore` defaults to `true` in `auto` and `workspace` modes. Git-ignored project directories are skipped with an informational diagnostic, while tracked and newly created non-ignored projects remain discoverable.
@@ -137,6 +141,12 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 - A repository whose only findings are deferred is reported as `Postponed`, stays visible in the digest details, and is left out of **Needs attention**.
 - A `workspace:`, `file:`, `link:`, or `portal:` declaration is reported as `linked`, since it points at a local package rather than a registry release. Links never require review.
 
+### Repository-local configuration
+
+Each repository may contain an optional `dependency-maintainer.config.json`. Fleet scans read it from the repository checkout and layer it between the shared fleet `scan` settings and `repositories.scanOverrides`. List settings (`exclude` and `defer`) append across layers, `discovery` and `verify` replace lower layers, and `verifyByProject` merges per project. A local `description` and `skip.reason` are shown in the dashboard. Changes to the file trigger changed refreshes, including when a skip is added or removed.
+
+Repository-defined `verify` and `verifyByProject` commands are ignored during fleet scans unless `repositories.trustRepositoryConfig` is explicitly enabled in the fleet configuration. The dashboard reports ignored repository commands and shows the effective value and origin for discovery, verification, exclusions, deferrals, and skip decisions.
+
 ### Fleet configuration
 
 `fleet` uses `dependency-maintainer.fleet.json` at the scan root if present. An explicit `--config <path>` must exist. By default, `fleet check` includes all repository names, skips forks, archived and disabled repositories, and scans four repositories at a time. The scan section accepts the same keys as `dependency-maintainer.config.json`.
@@ -147,6 +157,10 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 	"repositories": {
 		"include": ["*"],
 		"exclude": ["archived-experiment"],
+		"skip": {
+			"documentation-only": {"reason": "No maintained dependencies."}
+		},
+		"trustRepositoryConfig": false,
 		"forks": false,
 		"archived": false,
 		"disabled": false,
@@ -176,7 +190,9 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 
 - `owner` is an optional user or organization login. The authenticated token must be able to read every repository that should appear. For a fine-grained token, grant read access to contents, checks, and deployments.
 - `repositories.include` and `exclude` match repository names. Forks, archived, and disabled repositories are listed but skipped unless enabled here.
-- `repositories.scanOverrides` maps a repository name to scan settings that apply only to that repository. `exclude` and `defer` entries append to `scan`; `verify`, `verifyByProject`, and `discovery` replace it. Use `discovery: {"mode": "workspace"}` for workspace repositories with fixture trees, or `exclude` to ignore directories the repository itself does not treat as projects.
+- `repositories.skip` maps repository names to a required `reason` and skips them with that explanation. It takes precedence over repository-local configuration.
+- `repositories.trustRepositoryConfig` enables repository-local `verify` and `verifyByProject` commands. It defaults to `false`; repository-local discovery, exclusions, deferrals, descriptions, and skips are always honored.
+- `repositories.scanOverrides` maps a repository name to scan settings that apply only to that repository. It is the highest-precedence configuration layer. `exclude` and `defer` entries append to lower layers; `verify` and `discovery` replace them, while `verifyByProject` merges per project. Use `discovery: {"mode": "workspace"}` for workspace repositories with fixture trees, or `exclude` to ignore directories the repository itself does not treat as projects.
 - `checkout` is the temporary directory used for shallow scan clones. Each clone is removed after its scan, and legacy persistent cache directories for scanned repositories are discarded. Keep it out of version control, for example by adding `.dependency-maintainer/` to `.gitignore`.
 - `discoveryRoots` lists directories searched recursively for Git checkouts whose `origin` remote matches a repository. It defaults to `["~"]`, expands a leading `~`, resolves relative paths against the scan root, and can be set to `[]` to disable automatic discovery. Directories may have any name; matching uses the Git remote.
 - `localPaths` optionally maps repository names to local working copies, resolved relative to the scan root. Explicit mappings take precedence over discovered checkouts. The static dashboard includes the resolved path in AI prompts and uses it as `--root` for copied update commands. `fleet serve` scans and updates the resolved working copies, creating a managed workspace under `.dependency-maintainer/workspaces/<owner>/<repository>` only when no local checkout exists and an update needs one. Managed workspaces are removed once clean and pushed; uncommitted or unpushed work is retained and reported. Configure verification explicitly or provide a `verify` or `ci` package script so those selected updates can be applied.

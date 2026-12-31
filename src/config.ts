@@ -17,16 +17,61 @@ export const discoverySchema = z.strictObject({
 	respectGitignore: z.boolean().default(true),
 	includeNestedRepositories: z.boolean().default(false),
 });
+export const skipSchema = z.strictObject({
+	reason: z.string().trim().min(1),
+});
 export const configSchema = z.strictObject({
+	description: z.string().trim().min(1).optional(),
+	skip: skipSchema.optional(),
 	exclude: z.array(z.string().min(1)).default([]),
 	discovery: discoverySchema.prefault({}),
 	verify: commandSchema.optional(),
 	verifyByProject: z.record(z.string(), commandSchema).default({}),
 	defer: z.array(deferSchema).default([]),
 });
+export const repositoryConfigSchema = z.strictObject({
+	description: z.string().trim().min(1).optional(),
+	skip: skipSchema.optional(),
+	exclude: z.array(z.string().min(1)).optional(),
+	discovery: discoverySchema.optional(),
+	verify: commandSchema.optional(),
+	verifyByProject: z.record(z.string(), commandSchema).optional(),
+	defer: z.array(deferSchema).optional(),
+});
 
 export type Config = z.output<typeof configSchema>;
+export type RepositoryConfig = z.output<typeof repositoryConfigSchema>;
 export type DeferRule = z.output<typeof deferSchema>;
+export type SkipConfig = z.output<typeof skipSchema>;
+
+export const repositoryConfigFilename = 'dependency-maintainer.config.json';
+
+/**
+ * Merges a higher-precedence configuration layer onto a complete scan configuration.
+ *
+ * Exclusions and deferrals append so stricter layers can only widen exceptions.
+ * Discovery and `verify` replace the lower layer, while `verifyByProject` merges
+ * per project so one project override does not discard other configured projects.
+ *
+ * @param base - Complete lower-precedence scan configuration.
+ * @param overlay - Partial higher-precedence configuration.
+ * @returns Effective scan configuration.
+ */
+export function mergeConfig(base: Config, overlay: RepositoryConfig): Config {
+	return {
+		...(overlay.description === undefined
+			? base.description === undefined
+				? {}
+				: {description: base.description}
+			: {description: overlay.description}),
+		...(overlay.skip === undefined ? (base.skip === undefined ? {} : {skip: base.skip}) : {skip: overlay.skip}),
+		exclude: [...base.exclude, ...(overlay.exclude ?? [])],
+		discovery: overlay.discovery ?? base.discovery,
+		...(overlay.verify === undefined ? (base.verify === undefined ? {} : {verify: base.verify}) : {verify: overlay.verify}),
+		verifyByProject: {...base.verifyByProject, ...(overlay.verifyByProject ?? {})},
+		defer: [...base.defer, ...(overlay.defer ?? [])],
+	};
+}
 
 const cliDeferReason = 'Postponed by --defer.';
 
@@ -62,7 +107,7 @@ export function isMissing(error: unknown): boolean {
 }
 
 export async function readConfig(root: string, explicitPath: string | undefined): Promise<Config> {
-	const path = explicitPath === undefined ? resolve(root, 'dependency-maintainer.config.json') : resolve(explicitPath);
+	const path = explicitPath === undefined ? resolve(root, repositoryConfigFilename) : resolve(explicitPath);
 	let text: string;
 	try {
 		text = await readFile(path, 'utf8');
@@ -74,6 +119,31 @@ export async function readConfig(root: string, explicitPath: string | undefined)
 	}
 	try {
 		return configSchema.parse(JSON.parse(text));
+	} catch (cause) {
+		throw new Error(`Invalid configuration ${path}: ${errorMessage(cause)}`, {cause});
+	}
+}
+
+/**
+ * Reads the optional repository-local configuration file.
+ *
+ * @param root - Repository root directory.
+ * @returns Parsed partial configuration, or null when the file is absent.
+ * @throws When the file exists but cannot be read or fails validation.
+ */
+export async function readRepositoryConfig(root: string): Promise<RepositoryConfig | null> {
+	const path = resolve(root, repositoryConfigFilename);
+	let text: string;
+	try {
+		text = await readFile(path, 'utf8');
+	} catch (error) {
+		if (isMissing(error)) {
+			return null;
+		}
+		throw error;
+	}
+	try {
+		return repositoryConfigSchema.parse(JSON.parse(text));
 	} catch (cause) {
 		throw new Error(`Invalid configuration ${path}: ${errorMessage(cause)}`, {cause});
 	}

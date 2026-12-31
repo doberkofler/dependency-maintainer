@@ -2,11 +2,19 @@ import {stat} from 'node:fs/promises';
 
 import {withTemporaryCheckout} from './checkout.js';
 import {runCommand} from './command.js';
-import {errorMessage} from './config.js';
-import {type FleetConfig, checkoutDirectory, scanConfigFor, selectedByFleetConfig} from './fleetConfig.js';
+import {errorMessage, readRepositoryConfig} from './config.js';
+import {
+	type FleetConfig,
+	type RepositoryConfiguration,
+	type SkipOrigin,
+	checkoutDirectory,
+	repositoryConfiguration,
+	scanConfigFor,
+	selectedByFleetConfig,
+} from './fleetConfig.js';
 import {listRepositories, repositoryMetadata, type Repository, type RepositoryMetadata} from './github.js';
-import {blockingProblems, discover, problem, type Problem} from './project.js';
-import {scan, type Finding} from './scan.js';
+import {blockingProblems, discover, problem, type Inventory, type Problem} from './project.js';
+import {scan, type Finding, type Report} from './scan.js';
 import {
 	cleanupManagedWorkingCopy,
 	discoverWorkingCopies,
@@ -67,6 +75,7 @@ export type FleetRepository = {
 	readonly findings: readonly Finding[];
 	readonly problems: readonly Problem[];
 	readonly warnings: readonly string[];
+	readonly configuration?: RepositoryConfiguration;
 };
 
 export type FleetReport = {
@@ -222,7 +231,6 @@ function retainedWorkingCopyProblem(
 async function inspect(repository: Repository, options: FleetRun): Promise<FleetRepository> {
 	options.onProgress?.({type: 'checkout', name: repository.name});
 	const checkoutParent = checkoutDirectory(options.root, options.config.checkout);
-	const scanConfig = scanConfigFor(options.config, repository.name);
 	let workingCopy: WorkingCopy | null = null;
 	try {
 		const discovery = options.discovery ?? (await discoverWorkingCopies(options.root, options.config, options.signal));
@@ -252,14 +260,32 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 			workingCopyProblems.push(retainedWorkingCopyProblem(cleanup, repository, managedPath, workingCopy.path));
 		}
 		const useLocal = (options.useLocalPaths ?? false) && workingCopy.ready;
-		const inspectCheckout = async (checkout: {readonly directory: string; readonly commit: string | null}) => {
+		type InspectCheckout =
+			| {
+					readonly checkout: {readonly directory: string; readonly commit: string | null};
+					readonly configuration: RepositoryConfiguration;
+					readonly skipped: string;
+			  }
+			| {
+					readonly checkout: {readonly directory: string; readonly commit: string | null};
+					readonly configuration: RepositoryConfiguration;
+					readonly inventory: Inventory;
+					readonly report: Report;
+			  };
+		const inspectCheckout = async (checkout: {readonly directory: string; readonly commit: string | null}): Promise<InspectCheckout> => {
+			const localConfig = await readRepositoryConfig(checkout.directory);
+			const configuration = repositoryConfiguration(options.config, repository.name, localConfig);
+			if (localConfig?.skip !== undefined) {
+				return {checkout, configuration, skipped: localConfig.skip.reason};
+			}
+			const scanConfig = scanConfigFor(options.config, repository.name, localConfig);
 			options.onProgress?.({type: 'scan', name: repository.name});
 			const inventory = await discover(checkout.directory, scanConfig);
 			const report = await scan(inventory, undefined, scanConfig, options.signal, {
 				requireVerification: options.requireVerification ?? false,
 				...(options.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: options.defaultMinimumReleaseAge}),
 			});
-			return {checkout, inventory, report};
+			return {checkout, configuration, inventory, report};
 		};
 		const metadataPromise = repositoryMetadata({
 			apiUrl: options.apiUrl,
@@ -272,6 +298,27 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 			? readLocalCheckout(workingCopy.path, options.signal).then(inspectCheckout)
 			: withTemporaryCheckout({repository, parent: checkoutParent, token: options.token, signal: options.signal}, inspectCheckout);
 		const [metadata, scanned] = await Promise.all([metadataPromise, scanPromise]);
+		const warnings = [
+			...metadata.warnings,
+			...(scanned.configuration.verifyIgnored
+				? ['Repository verification commands are ignored because repositories.trustRepositoryConfig is not enabled.']
+				: []),
+		];
+		if (!('report' in scanned)) {
+			return {
+				...base(repository, workingCopy),
+				commit: scanned.checkout.commit,
+				...metadata.metadata,
+				status: 'skipped',
+				reason: scanned.skipped,
+				totals: emptyTotals,
+				projects: [],
+				findings: [],
+				problems: [],
+				warnings,
+				configuration: scanned.configuration,
+			};
+		}
 		const problems = [...workingCopyProblems, ...scanned.report.problems];
 		const blocking = blockingProblems(problems);
 		const summary = totals(scanned.inventory.projects.length, scanned.report.findings, blocking.length);
@@ -310,7 +357,8 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 			].sort((left, right) => left.path.localeCompare(right.path, 'en')),
 			findings: scanned.report.findings,
 			problems,
-			warnings: metadata.warnings,
+			warnings,
+			configuration: scanned.configuration,
 		};
 	} catch (error) {
 		options.signal.throwIfAborted();
@@ -341,25 +389,44 @@ export async function scanFleetRepository(repository: Repository, options: Fleet
 	return inspect(repository, options);
 }
 
+export type FleetRepositorySkip = {
+	readonly reason: string;
+	readonly origin: SkipOrigin;
+};
+
 /** Returns why a fleet configuration omits a repository, or null when it is selected. */
-export function fleetRepositorySkipReason(repository: Repository, config: FleetConfig['repositories']): string | null {
+export function fleetRepositorySkip(repository: Repository, config: FleetConfig['repositories']): FleetRepositorySkip | null {
+	const configured = config.skip[repository.name];
+	if (configured !== undefined) {
+		return {reason: configured.reason, origin: 'global'};
+	}
 	if (repository.disabled && !config.disabled) {
-		return 'Repository is disabled.';
+		return {reason: 'Repository is disabled.', origin: 'system'};
 	}
 	if (repository.archived && !config.archived) {
-		return 'Repository is archived.';
+		return {reason: 'Repository is archived.', origin: 'system'};
 	}
 	if (repository.fork && !config.forks) {
-		return 'Fork skipped.';
+		return {reason: 'Fork skipped.', origin: 'system'};
 	}
 	if (!selectedByFleetConfig(repository.name, config)) {
-		return 'Excluded by fleet configuration.';
+		return {reason: 'Excluded by fleet configuration.', origin: 'global'};
 	}
 	return null;
 }
 
+/** Returns why a fleet configuration omits a repository, or null when it is selected. */
+export function fleetRepositorySkipReason(repository: Repository, config: FleetConfig['repositories']): string | null {
+	return fleetRepositorySkip(repository, config)?.reason ?? null;
+}
+
 /** Builds the report entry for a repository that the fleet configuration skips. */
-export function skippedFleetRepository(repository: Repository, reason: string, workingCopy: WorkingCopy | null): FleetRepository {
+export function skippedFleetRepository(
+	repository: Repository,
+	reason: string,
+	workingCopy: WorkingCopy | null,
+	configuration?: RepositoryConfiguration,
+): FleetRepository {
 	return {
 		...base(repository, workingCopy),
 		status: 'skipped',
@@ -369,6 +436,7 @@ export function skippedFleetRepository(repository: Repository, reason: string, w
 		findings: [],
 		problems: [],
 		warnings: [],
+		...(configuration === undefined ? {} : {configuration}),
 	};
 }
 
@@ -396,15 +464,19 @@ export async function runFleet(options: FleetRun): Promise<FleetReport> {
 	const active: Repository[] = [];
 	const skipped: FleetRepository[] = [];
 	for (const repository of repositories) {
-		const reason = fleetRepositorySkipReason(repository, options.config.repositories);
-		if (reason === null) {
+		const skip = fleetRepositorySkip(repository, options.config.repositories);
+		if (skip === null) {
 			active.push(repository);
 		} else {
+			const configuration = repositoryConfiguration(options.config, repository.name, null, {
+				skip: {reason: skip.reason, origin: skip.origin},
+			});
 			skipped.push(
 				skippedFleetRepository(
 					repository,
-					reason,
+					skip.reason,
 					await resolveWorkingCopy(options.root, options.config, repository, options.signal, discovery),
+					configuration,
 				),
 			);
 		}

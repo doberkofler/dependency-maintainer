@@ -4,7 +4,7 @@ import {join} from 'node:path';
 
 import {authorization} from './checkout.js';
 import {runCommand} from './command.js';
-import {errorMessage, type Config} from './config.js';
+import {errorMessage, repositoryConfigFilename, type Config} from './config.js';
 import {type Repository} from './github.js';
 import {discover, portablePath} from './project.js';
 import {type WorkingCopy} from './workingCopy.js';
@@ -128,6 +128,7 @@ export async function checkoutFingerprint(
 		hash.update('\nproblems\0');
 		hash.update(JSON.stringify(problems));
 		add('.', '.npmrc');
+		add('.', repositoryConfigFilename);
 		const scopes = new Set<string>();
 		for (const project of inventory.projects) {
 			add(project.path, 'package.json');

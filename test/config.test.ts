@@ -1,11 +1,11 @@
-import {writeFile} from 'node:fs/promises';
+import {mkdir, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 
 import {expect, test} from 'vitest';
 
-import {parseDefer, readConfig} from '../src/config.js';
-import {checkoutDirectory, readFleetConfig, scanConfigFor, selectedByFleetConfig} from '../src/fleetConfig.js';
+import {mergeConfig, parseDefer, readConfig, readRepositoryConfig} from '../src/config.js';
+import {checkoutDirectory, readFleetConfig, repositoryConfiguration, scanConfigFor, selectedByFleetConfig} from '../src/fleetConfig.js';
 
 import {temporary} from './temporary.js';
 
@@ -67,6 +67,131 @@ test('repository discovery overrides replace the shared discovery settings', asy
 		includeNestedRepositories: true,
 	});
 	expect(scanConfigFor(config, 'ordinary').discovery).toEqual({mode: 'auto', respectGitignore: true, includeNestedRepositories: false});
+});
+
+test('repository configuration remains partial and merges between fleet defaults and explicit overrides', async (context) => {
+	const root = await temporary(context);
+	const repository = join(root, 'repository');
+	await mkdir(repository);
+	await writeFile(
+		join(root, 'dependency-maintainer.fleet.json'),
+		JSON.stringify({
+			scan: {
+				exclude: ['global-fixtures'],
+				verify: ['npm', 'test'],
+				defer: [{package: 'base', to: '2', reason: 'Base rule.'}],
+			},
+			repositories: {
+				trustRepositoryConfig: true,
+				scanOverrides: {
+					'app-web': {
+						exclude: ['override-fixtures'],
+						verify: ['pnpm', 'override'],
+						defer: [{package: 'override', to: '3', reason: 'Override rule.'}],
+					},
+				},
+			},
+		}),
+	);
+	await writeFile(
+		join(repository, 'dependency-maintainer.config.json'),
+		JSON.stringify({
+			description: 'Repository with integration fixtures.',
+			exclude: ['repository-fixtures'],
+			discovery: {mode: 'workspace'},
+			verify: ['pnpm', 'repository'],
+			verifyByProject: {'apps/web': ['pnpm', 'web']},
+			defer: [{package: 'local', to: '4', reason: 'Local rule.'}],
+		}),
+	);
+	const fleet = await readFleetConfig(root, undefined);
+	const local = await readRepositoryConfig(repository);
+	expect(local?.discovery).toEqual({mode: 'workspace', respectGitignore: true, includeNestedRepositories: false});
+	expect(local?.exclude).toEqual(['repository-fixtures']);
+	expect(local?.description).toBe('Repository with integration fixtures.');
+	const effective = scanConfigFor(fleet, 'app-web', local);
+	expect(effective.exclude).toEqual(['global-fixtures', 'repository-fixtures', 'override-fixtures']);
+	expect(effective.discovery.mode).toBe('workspace');
+	expect(effective.verify).toEqual(['pnpm', 'override']);
+	expect(effective.verifyByProject).toEqual({'apps/web': ['pnpm', 'web']});
+	expect(effective.defer.map((rule) => rule.package)).toEqual(['base', 'local', 'override']);
+
+	const untrusted = {...fleet, repositories: {...fleet.repositories, trustRepositoryConfig: false}};
+	const ignored = scanConfigFor(untrusted, 'app-api', local);
+	expect(ignored.verify).toEqual(['npm', 'test']);
+	expect(ignored.verifyByProject).toEqual({});
+	const summary = repositoryConfiguration(untrusted, 'app-api', local);
+	expect(summary).toMatchObject({
+		localConfig: 'dependency-maintainer.config.json',
+		description: 'Repository with integration fixtures.',
+		verifyIgnored: true,
+		verify: {command: ['npm', 'test'], origin: 'global'},
+		discovery: {origin: 'repository'},
+	});
+	expect(summary.excludes).toEqual([
+		{pattern: 'global-fixtures', origin: 'global'},
+		{pattern: 'repository-fixtures', origin: 'repository'},
+	]);
+	expect(summary.defers.map((entry) => ({package: entry.rule.package, origin: entry.origin}))).toEqual([
+		{package: 'base', origin: 'global'},
+		{package: 'local', origin: 'repository'},
+	]);
+	expect(summary.verifyByProject).toEqual([]);
+	const trustedSummary = repositoryConfiguration(fleet, 'app-web', local);
+	expect(trustedSummary).toMatchObject({
+		verify: {command: ['pnpm', 'override'], origin: 'fleet-override'},
+		discovery: {origin: 'repository'},
+		verifyIgnored: false,
+	});
+	expect(trustedSummary.excludes).toContainEqual({pattern: 'override-fixtures', origin: 'fleet-override'});
+	expect(trustedSummary.verifyByProject).toEqual([{project: 'apps/web', command: ['pnpm', 'web'], origin: 'repository'}]);
+	const untrustedByProject = repositoryConfiguration(untrusted, 'app-api', {verifyByProject: {'apps/api': ['pnpm', 'api']}});
+	expect(untrustedByProject.verifyIgnored).toBe(true);
+	expect(untrustedByProject.verifyByProject).toEqual([]);
+	const minimal = repositoryConfiguration(untrusted, 'app-api', {skip: {reason: 'Fixture only.'}});
+	expect(minimal).toMatchObject({
+		description: null,
+		localConfig: 'dependency-maintainer.config.json',
+		skip: {reason: 'Fixture only.', origin: 'repository'},
+	});
+	const baseWithSkip = mergeConfig({...fleet.scan, skip: {reason: 'Fleet default.'}}, {});
+	expect(baseWithSkip.skip).toEqual({reason: 'Fleet default.'});
+	const overridden = repositoryConfiguration(
+		{
+			...fleet,
+			repositories: {
+				...fleet.repositories,
+				scanOverrides: {
+					app: {discovery: {mode: 'recursive', respectGitignore: false, includeNestedRepositories: false}, verify: ['npm', 'custom']},
+				},
+			},
+		},
+		'app',
+		null,
+	);
+	expect(overridden.discovery.origin).toBe('fleet-override');
+	expect(overridden.verify.origin).toBe('fleet-override');
+});
+
+test('repository and fleet skip declarations require a reason', async (context) => {
+	const root = await temporary(context);
+	const repository = join(root, 'repository');
+	await mkdir(repository);
+	await writeFile(join(repository, 'dependency-maintainer.config.json'), JSON.stringify({skip: {reason: '  '}}));
+	await expect(readRepositoryConfig(repository)).rejects.toThrow(/Invalid configuration.*reason|Invalid configuration.*Too small/s);
+	await writeFile(join(repository, 'dependency-maintainer.config.json'), JSON.stringify({skip: {reason: 'Fixtures only.'}}));
+	expect((await readRepositoryConfig(repository))?.skip).toEqual({reason: 'Fixtures only.'});
+
+	await writeFile(
+		join(root, 'dependency-maintainer.fleet.json'),
+		JSON.stringify({repositories: {skip: {'sample-repo': {reason: 'Archived experiment.'}}}}),
+	);
+	const fleet = await readFleetConfig(root, undefined);
+	expect(fleet.repositories.skip['sample-repo']?.reason).toBe('Archived experiment.');
+	const summary = repositoryConfiguration(fleet, 'sample-repo', null, {
+		skip: {reason: 'Archived experiment.', origin: 'global'},
+	});
+	expect(summary.skip).toEqual({reason: 'Archived experiment.', origin: 'global'});
 });
 
 test('fleet configuration accepts explicit discovery roots and can disable discovery', async (context) => {

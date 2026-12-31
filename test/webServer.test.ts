@@ -1540,6 +1540,49 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(hiddenLinkedHtml, /3 blocking diagnostics/);
 	assert.match(hiddenLinkedHtml, /<span class="action action-update">Compatible<\/span>/);
 	assert.doesNotMatch(hiddenLinkedHtml, /class="row-blocker"/);
+	const configuredHtml = dashboardTest.renderRepository({
+		...dashboardRepo,
+		excludeRules: [],
+		configuration: {
+			localConfig: 'dependency-maintainer.config.json',
+			description: 'Repository with intentional test fixtures.',
+			skip: null,
+			discovery: {value: {mode: 'workspace', respectGitignore: true, includeNestedRepositories: false}, origin: 'repository'},
+			verify: {command: ['pnpm', 'run', 'verify'], origin: 'repository'},
+			verifyByProject: [],
+			verifyIgnored: false,
+			excludes: [{pattern: 'test/fixtures/local', origin: 'repository'}],
+			defers: [{rule: {package: 'typescript', to: '>=7', reason: 'Wait for tooling.'}, origin: 'repository'}],
+		},
+	});
+	assert.match(configuredHtml, /Effective configuration/);
+	assert.match(configuredHtml, /Repository with intentional test fixtures\./);
+	assert.match(configuredHtml, /dependency-maintainer\.config\.json/);
+	assert.match(configuredHtml, /<code>workspace<\/code> <span class="scope-badge">Repository<\/span>/);
+	assert.match(configuredHtml, /test\/fixtures\/local<\/code> <span class="scope-badge">Repository config<\/span>/);
+	assert.match(
+		configuredHtml,
+		/typescript<\/code> postponed to <code>&gt;=7<\/code>: Wait for tooling\. <span class="scope-badge">Repository config<\/span>/,
+	);
+	const localSkippedHtml = dashboardTest.renderRepository({
+		...dashboardRepo,
+		configuration: {
+			localConfig: 'dependency-maintainer.config.json',
+			description: 'Configuration repository.',
+			skip: {reason: 'Configuration and benchmark fixtures only.', origin: 'repository'},
+			discovery: {value: {mode: 'auto', respectGitignore: true, includeNestedRepositories: false}, origin: 'global'},
+			verify: {command: null, origin: 'default'},
+			verifyByProject: [],
+			verifyIgnored: false,
+			excludes: [],
+			defers: [],
+		},
+		report: {...dashboardRepo.report, status: 'skipped', reason: 'Configuration and benchmark fixtures only.', problems: []},
+	});
+	assert.match(localSkippedHtml, />Skipped</);
+	assert.match(localSkippedHtml, /Configuration and benchmark fixtures only\./);
+	assert.match(localSkippedHtml, /data-action="refresh" data-repository="sample"/);
+	assert.doesNotMatch(localSkippedHtml, /data-action="refresh" data-repository="sample" disabled/);
 	dashboardTest.setShowLinked(true);
 	const shownLinkedHtml = dashboardTest.renderRepository(dashboardRepo);
 	assert.match(shownLinkedHtml, /class="show-linked-toggle" checked/);

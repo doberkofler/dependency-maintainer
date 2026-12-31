@@ -6,7 +6,20 @@ import {basename, dirname, join, resolve} from 'node:path';
 import {minimatch} from 'minimatch';
 import {z} from 'zod';
 
-import {commandSchema, configSchema, deferSchema, discoverySchema, errorMessage, isMissing, type Config} from './config.js';
+import {
+	commandSchema,
+	configSchema,
+	deferSchema,
+	discoverySchema,
+	errorMessage,
+	isMissing,
+	mergeConfig,
+	repositoryConfigFilename,
+	skipSchema,
+	type Config,
+	type DeferRule,
+	type RepositoryConfig,
+} from './config.js';
 
 const scanOverrideSchema = z.strictObject({
 	exclude: z.array(z.string().min(1)).optional(),
@@ -22,10 +35,13 @@ const fleetSchema = z.strictObject({
 		.strictObject({
 			include: z.array(z.string().min(1)).default(['*']),
 			exclude: z.array(z.string().min(1)).default([]),
+			skip: z.record(z.string().min(1), skipSchema).default({}),
 			forks: z.boolean().default(false),
 			archived: z.boolean().default(false),
 			disabled: z.boolean().default(false),
 			scanOverrides: z.record(z.string().min(1), scanOverrideSchema).default({}),
+			/** Allow repository-local verify commands. Disabled by default because they execute code. */
+			trustRepositoryConfig: z.boolean().default(false),
 		})
 		.prefault({}),
 	checkout: z.string().min(1).default('.dependency-maintainer/checkouts'),
@@ -43,6 +59,25 @@ const fleetSchema = z.strictObject({
 });
 
 export type FleetConfig = z.output<typeof fleetSchema>;
+
+export type ConfigOrigin = 'global' | 'repository' | 'fleet-override';
+export type SkipOrigin = 'global' | 'repository' | 'system';
+
+export type RepositoryConfiguration = {
+	readonly localConfig: string | null;
+	readonly description: string | null;
+	readonly skip: {readonly reason: string; readonly origin: SkipOrigin} | null;
+	readonly discovery: {readonly value: Config['discovery']; readonly origin: ConfigOrigin};
+	readonly verify: {readonly command: readonly string[] | null; readonly origin: ConfigOrigin | 'default'};
+	readonly verifyByProject: readonly {
+		readonly project: string;
+		readonly command: readonly string[];
+		readonly origin: ConfigOrigin;
+	}[];
+	readonly verifyIgnored: boolean;
+	readonly excludes: readonly {readonly pattern: string; readonly origin: ConfigOrigin}[];
+	readonly defers: readonly {readonly rule: DeferRule; readonly origin: ConfigOrigin}[];
+};
 
 /** Expands a leading `~` and resolves the checkout cache against the fleet root. */
 export function checkoutDirectory(root: string, configured: string): string {
@@ -68,27 +103,114 @@ export function selectedByFleetConfig(name: string, config: FleetConfig['reposit
 	);
 }
 
+function trustedLocalConfig(config: FleetConfig, local: RepositoryConfig): RepositoryConfig {
+	if (config.repositories.trustRepositoryConfig) {
+		return local;
+	}
+	return {
+		...(local.description === undefined ? {} : {description: local.description}),
+		...(local.skip === undefined ? {} : {skip: local.skip}),
+		...(local.exclude === undefined ? {} : {exclude: local.exclude}),
+		...(local.discovery === undefined ? {} : {discovery: local.discovery}),
+		...(local.defer === undefined ? {} : {defer: local.defer}),
+	};
+}
+
 /**
- * Merges the shared scan settings with a repository-specific override.
+ * Resolves the scan configuration for one repository.
  *
- * List settings append the override values so a repository can only widen
- * exclusions and deferrals. `verify` and `verifyByProject` let the override win.
+ * Precedence is fleet defaults, repository-local configuration, then an explicit
+ * fleet repository override. Exclusions and deferrals append across layers;
+ * discovery and verification replace lower layers. Repository verification is
+ * ignored unless `repositories.trustRepositoryConfig` enables it.
  *
  * @param config - Fleet configuration.
  * @param repository - Repository name from GitHub.
+ * @param local - Optional repository-local configuration.
  * @returns Effective scan configuration for that repository.
  */
-export function scanConfigFor(config: FleetConfig, repository: string): Config {
+export function scanConfigFor(config: FleetConfig, repository: string, local: RepositoryConfig | null = null): Config {
+	const withLocal = local === null ? config.scan : mergeConfig(config.scan, trustedLocalConfig(config, local));
 	const override = config.repositories.scanOverrides[repository];
-	if (override === undefined) {
-		return config.scan;
+	return override === undefined ? withLocal : mergeConfig(withLocal, override);
+}
+
+/**
+ * Builds a dashboard-facing summary of the effective repository configuration and its origins.
+ *
+ * @param config - Fleet configuration.
+ * @param repository - Repository name from GitHub.
+ * @param local - Optional repository-local configuration.
+ * @param options - Explicit skip information when the repository is skipped before scanning.
+ * @returns Effective configuration summary.
+ */
+export function repositoryConfiguration(
+	config: FleetConfig,
+	repository: string,
+	local: RepositoryConfig | null = null,
+	options: {readonly skip?: {readonly reason: string; readonly origin: SkipOrigin}} = {},
+): RepositoryConfiguration {
+	const override = config.repositories.scanOverrides[repository];
+	const trusted = config.repositories.trustRepositoryConfig;
+	const resolved = scanConfigFor(config, repository, local);
+	const verifyIgnored = !trusted && local !== null && (local.verify !== undefined || local.verifyByProject !== undefined);
+
+	const excludes = new Map<string, ConfigOrigin>();
+	for (const pattern of config.scan.exclude) {
+		excludes.set(pattern, 'global');
 	}
+	for (const pattern of local?.exclude ?? []) {
+		excludes.set(pattern, 'repository');
+	}
+	for (const pattern of override?.exclude ?? []) {
+		excludes.set(pattern, 'fleet-override');
+	}
+
+	const defers = new Map<string, {readonly rule: DeferRule; readonly origin: ConfigOrigin}>();
+	const addDefers = (rules: readonly DeferRule[] | undefined, origin: ConfigOrigin): void => {
+		for (const rule of rules ?? []) {
+			defers.set(`${rule.package}\0${rule.project ?? ''}\0${rule.to}`, {rule, origin});
+		}
+	};
+	addDefers(config.scan.defer, 'global');
+	addDefers(local?.defer, 'repository');
+	addDefers(override?.defer, 'fleet-override');
+
+	const verifyByProject = new Map<string, {readonly command: readonly string[]; readonly origin: ConfigOrigin}>();
+	const addVerifyByProject = (commands: Record<string, readonly [string, ...string[]]> | undefined, origin: ConfigOrigin): void => {
+		for (const [project, command] of Object.entries(commands ?? {})) {
+			verifyByProject.set(project, {command, origin});
+		}
+	};
+	addVerifyByProject(config.scan.verifyByProject, 'global');
+	if (trusted) {
+		addVerifyByProject(local?.verifyByProject, 'repository');
+	}
+	addVerifyByProject(override?.verifyByProject, 'fleet-override');
+
+	const discoveryOrigin: ConfigOrigin =
+		override?.discovery !== undefined ? 'fleet-override' : local?.discovery !== undefined ? 'repository' : 'global';
+	const verifyOrigin: ConfigOrigin | 'default' =
+		override?.verify !== undefined
+			? 'fleet-override'
+			: trusted && local?.verify !== undefined
+				? 'repository'
+				: config.scan.verify !== undefined
+					? 'global'
+					: 'default';
+
 	return {
-		exclude: [...config.scan.exclude, ...(override.exclude ?? [])],
-		discovery: override.discovery ?? config.scan.discovery,
-		verify: override.verify ?? config.scan.verify,
-		verifyByProject: {...config.scan.verifyByProject, ...(override.verifyByProject ?? {})},
-		defer: [...config.scan.defer, ...(override.defer ?? [])],
+		localConfig: local === null ? null : repositoryConfigFilename,
+		description: local?.description ?? null,
+		skip: options.skip ?? (local?.skip === undefined ? null : {reason: local.skip.reason, origin: 'repository'}),
+		discovery: {value: resolved.discovery, origin: discoveryOrigin},
+		verify: {command: resolved.verify ?? null, origin: verifyOrigin},
+		verifyByProject: [...verifyByProject.entries()]
+			.sort(([left], [right]) => left.localeCompare(right, 'en'))
+			.map(([project, entry]) => ({project, ...entry})),
+		verifyIgnored,
+		excludes: [...excludes.entries()].map(([pattern, origin]) => ({pattern, origin})),
+		defers: [...defers.values()],
 	};
 }
 

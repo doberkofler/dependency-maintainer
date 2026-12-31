@@ -825,7 +825,7 @@ const clientScript = `<script>
 			return blockers;
 		}
 		if (report.status === 'skipped') {
-			blockers.push('Skipped by the fleet configuration.');
+			blockers.push(report.reason || 'Skipped by configuration.');
 			return blockers;
 		}
 		if (!repo.writable) {
@@ -913,17 +913,75 @@ const clientScript = `<script>
 	function renderExcludeRules(repo) {
 		const rules = repo.excludeRules || [];
 		const globalRules = repo.globalExcludeRules || [];
+		const localRules = repo.configuration
+			? repo.configuration.excludes.filter((entry) => entry.origin === 'repository').map((entry) => entry.pattern)
+			: [];
+		const localHtml = localRules.length
+			? '<ul>' + localRules.map((rule) => '<li><code>' + esc(rule) + '</code> <span class="scope-badge">Repository config</span></li>').join('') + '</ul>'
+			: '';
 		const repoHtml = rules.length
 			? '<ul>' + rules.map((rule) => '<li><code>' + esc(rule) + '</code> <span class="scope-badge">Repository</span> '
 				+ '<button type="button" data-action="edit-exclude" data-repository="' + esc(repo.name) + '" data-path="' + esc(rule) + '">Edit</button> '
 				+ '<button type="button" data-action="remove-exclude" data-repository="' + esc(repo.name) + '" data-path="' + esc(rule) + '">Restore</button></li>').join('') + '</ul>'
-			: '<p class="muted">No repository-specific exclusions.</p>';
+			: '<p class="muted">No fleet repository-specific exclusions.</p>';
 		const globalHtml = globalRules.length
 			? '<p class="muted">Global rules from the fleet scan configuration: ' + globalRules.map((rule) => '<code>' + esc(rule) + '</code>').join(' ') + '.</p>'
 			: '';
 		return '<section class="exclude-rules"><div class="problem-heading"><div><strong>Exclusions</strong><p class="muted">Excluded directories stay in the checkout and remain available during verification.</p></div>'
 			+ '<button type="button" data-action="manage-exclusions" data-repository="' + esc(repo.name) + '">Manage exclusions</button></div>'
-			+ repoHtml + globalHtml + '</section>';
+			+ localHtml + repoHtml + globalHtml + '</section>';
+	}
+
+	function originLabel(origin) {
+		return origin === 'fleet-override'
+			? 'Fleet override'
+			: origin === 'repository'
+				? 'Repository'
+				: origin === 'system'
+					? 'System'
+					: origin === 'default'
+						? 'Default'
+						: 'Global';
+	}
+
+	function renderConfiguration(repo) {
+		const configuration = repo.configuration;
+		if (!configuration) {
+			return '';
+		}
+		const rows = [
+			'<dt>Repository config</dt><dd>' + (configuration.localConfig ? '<code>' + esc(configuration.localConfig) + '</code>' : 'Not present') + '</dd>',
+		];
+		if (configuration.description) {
+			rows.push('<dt>Description</dt><dd>' + esc(configuration.description) + '</dd>');
+		}
+		if (configuration.skip) {
+			rows.push('<dt>Skipped</dt><dd>' + esc(configuration.skip.reason) + ' <span class="scope-badge">' + esc(originLabel(configuration.skip.origin)) + '</span></dd>');
+		}
+		rows.push(
+			'<dt>Discovery</dt><dd><code>' + esc(configuration.discovery.value.mode) + '</code> <span class="scope-badge">' + esc(originLabel(configuration.discovery.origin)) + '</span></dd>',
+		);
+		const verify = configuration.verify.command
+			? configuration.verify.command.map(esc).join(' ')
+			: 'Not configured';
+		rows.push(
+			'<dt>Verification</dt><dd><code>' + esc(verify) + '</code> <span class="scope-badge">' + esc(originLabel(configuration.verify.origin)) + '</span>'
+				+ (configuration.verifyIgnored ? '<p class="muted">Repository verification commands are ignored until <code>repositories.trustRepositoryConfig</code> is enabled.</p>' : '')
+				+ '</dd>',
+		);
+		if (configuration.verifyByProject.length) {
+			const projects = configuration.verifyByProject
+				.map((entry) => '<code>' + esc(entry.project) + '</code>: <code>' + esc(entry.command.join(' ')) + '</code> <span class="scope-badge">' + esc(originLabel(entry.origin)) + '</span>')
+				.join('<br>');
+			rows.push('<dt>Project verification</dt><dd>' + projects + '</dd>');
+		}
+		if (configuration.defers.length) {
+			const defers = configuration.defers
+				.map((entry) => '<code>' + esc(entry.rule.package) + '</code>' + (entry.rule.project ? ' in <code>' + esc(entry.rule.project) + '</code>' : '') + ' to <code>' + esc(entry.rule.to) + '</code>: ' + esc(entry.rule.reason) + ' <span class="scope-badge">' + esc(originLabel(entry.origin)) + '</span>')
+				.join('<br>');
+			rows.push('<dt>Deferrals</dt><dd>' + defers + '</dd>');
+		}
+		return '<details class="technical repository-configuration"><summary>Effective configuration</summary><dl>' + rows.join('') + '</dl></details>';
 	}
 
 	function counts(repo) {
@@ -1153,11 +1211,15 @@ const clientScript = `<script>
 	}
 
 	function renderDeferRules(repo) {
-		if (repo.deferRules.length === 0) {
+		const localRules = repo.configuration
+			? repo.configuration.defers.filter((entry) => entry.origin === 'repository')
+			: [];
+		if (repo.deferRules.length === 0 && localRules.length === 0) {
 			return '';
 		}
-		const items = repo.deferRules.map((rule) => '<li><code>' + esc(rule.package) + '</code>' + (rule.project ? ' in <code>' + esc(rule.project) + '</code>' : '') + ' postponed to <code>' + esc(rule.to) + '</code>: ' + esc(rule.reason) + ' <button type="button" data-action="remove-defer" data-repository="' + esc(repo.name) + '" data-index="' + rule.index + '"' + (repo.busy ? ' disabled' : '') + '>Remove rule</button></li>').join('');
-		return '<section class="defer-rules"><strong>Persistent defer rules</strong><ul>' + items + '</ul></section>';
+		const items = repo.deferRules.map((rule) => '<li><code>' + esc(rule.package) + '</code>' + (rule.project ? ' in <code>' + esc(rule.project) + '</code>' : '') + ' postponed to <code>' + esc(rule.to) + '</code>: ' + esc(rule.reason) + ' <button type="button" data-action="remove-defer" data-repository="' + esc(repo.name) + '" data-index="' + rule.index + '"' + (repo.busy ? ' disabled' : '') + '>Remove rule</button></li>');
+		const configuredItems = localRules.map((entry) => '<li><code>' + esc(entry.rule.package) + '</code>' + (entry.rule.project ? ' in <code>' + esc(entry.rule.project) + '</code>' : '') + ' postponed to <code>' + esc(entry.rule.to) + '</code>: ' + esc(entry.rule.reason) + ' <span class="scope-badge">Repository config</span></li>');
+		return '<section class="defer-rules"><strong>Persistent defer rules</strong><ul>' + configuredItems.concat(items).join('') + '</ul></section>';
 	}
 
 	function renderMetadata(repo) {
@@ -1309,7 +1371,7 @@ const clientScript = `<script>
 		const blockers = updateBlockers(repo);
 		const repoPayload = selectedPayloads().filter((item) => item.repository === repo.name);
 		const repoCliBlocked = dashboardCliBlockReason(repoPayload) !== '';
-		const canRefresh = report ? report.status !== 'skipped' : true;
+		const canRefresh = report ? report.status !== 'skipped' || repo.configuration?.skip?.origin === 'repository' : true;
 		const canUpdateRepo = repo.writable && !repo.busy && gitReady(repo) && report && blockingProblemCount(report) === 0 && eligible.length > 0;
 
 		const canInspect = repo.localPath !== null && repo.localReady && report !== null && report.projects.length > 0 && !repo.busy;
@@ -1375,6 +1437,7 @@ const clientScript = `<script>
 			+ summaryMetrics
 			+ readiness
 			+ (report ? renderProblems(report, repo) : '')
+			+ renderConfiguration(repo)
 			+ (report ? renderLinkedToggle(report) : '')
 			+ renderProjects(repo)
 			+ renderExcludeRules(repo)

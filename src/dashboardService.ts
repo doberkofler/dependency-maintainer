@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {stripVTControlCharacters} from 'node:util';
 
 import {authorization} from './checkout.js';
-import {type Config, deferSchema, errorMessage} from './config.js';
+import {type Config, type RepositoryConfig, deferSchema, errorMessage, readRepositoryConfig} from './config.js';
 import {blockingProblems, discover, type Problem} from './project.js';
 import {
 	addFleetDeferRule,
@@ -12,10 +12,18 @@ import {
 	removeFleetDeferRule,
 	removeFleetExcludeRule,
 	replaceFleetExcludeRule,
+	type RepositoryConfiguration,
+	repositoryConfiguration,
 	scanConfigFor,
 	withFleetExcludeRules,
 } from './fleetConfig.js';
-import {fleetRepositorySkipReason, type FleetRepository, scanFleetRepository, skippedFleetRepository} from './fleet.js';
+import {
+	fleetRepositorySkip,
+	fleetRepositorySkipReason,
+	type FleetRepository,
+	scanFleetRepository,
+	skippedFleetRepository,
+} from './fleet.js';
 import {gitReadiness, type GitReadiness} from './gitReadiness.js';
 import {listRepositories, type Repository} from './github.js';
 import {repositoryChanges, type RepositoryChanges} from './repositoryChanges.js';
@@ -66,6 +74,7 @@ export type DashboardRepository = {
 	readonly deferRules: readonly DashboardDeferRule[];
 	readonly excludeRules: readonly string[];
 	readonly globalExcludeRules: readonly string[];
+	readonly configuration: RepositoryConfiguration | null;
 };
 
 export type DashboardExclusionPreview = {
@@ -291,11 +300,14 @@ export class DashboardService {
 		await service.prepareRepositories();
 		const active: string[] = [];
 		for (const [name, state] of service.repositories) {
-			const reason = fleetRepositorySkipReason(state.repository, service.persistedConfig.repositories);
-			if (reason === null) {
+			const skip = fleetRepositorySkip(state.repository, service.persistedConfig.repositories);
+			if (skip === null) {
 				active.push(name);
 			} else {
-				state.report = skippedFleetRepository(state.repository, reason, state.workingCopy);
+				const configuration = repositoryConfiguration(service.persistedConfig, name, null, {
+					skip: {reason: skip.reason, origin: skip.origin},
+				});
+				state.report = skippedFleetRepository(state.repository, skip.reason, state.workingCopy, configuration);
 				state.scannedAt = new Date().toISOString();
 			}
 		}
@@ -345,8 +357,13 @@ export class DashboardService {
 		};
 	}
 
-	private configFor(repository: string): Config {
-		return scanConfigFor(this.effectiveConfig(), repository);
+	private async configForWorkingCopy(repository: string, workingCopy: WorkingCopy): Promise<Config> {
+		const local: RepositoryConfig | null = workingCopy.ready ? await readRepositoryConfig(workingCopy.path) : null;
+		return scanConfigFor(this.effectiveConfig(), repository, local);
+	}
+
+	private isRepositorySkipped(state: RepositoryState): boolean {
+		return fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) !== null || state.report?.status === 'skipped';
 	}
 
 	private requireRepository(name: string): RepositoryState {
@@ -437,6 +454,7 @@ export class DashboardService {
 			deferRules,
 			excludeRules,
 			globalExcludeRules: [...this.persistedConfig.scan.exclude],
+			configuration: state.report?.configuration ?? null,
 		};
 	}
 
@@ -639,7 +657,12 @@ export class DashboardService {
 		state.scannedAt = new Date().toISOString();
 		state.workingCopy = await this.resolveRepositoryWorkingCopy(state.repository, signal);
 		state.git = await this.probeGitReadiness(state, signal);
-		state.refreshFingerprint = (await this.refreshProbe(name, false, signal)).fingerprint;
+		try {
+			state.refreshFingerprint = (await this.refreshProbe(name, false, signal)).fingerprint;
+		} catch {
+			signal.throwIfAborted();
+			state.refreshFingerprint = null;
+		}
 		return report;
 	}
 
@@ -652,7 +675,7 @@ export class DashboardService {
 			checkout: this.persistedConfig.checkout,
 			repository: state.repository,
 			workingCopy,
-			config: this.configFor(name),
+			config: await this.configForWorkingCopy(name, workingCopy),
 			token: this.token,
 			signal,
 			checkRemote,
@@ -718,11 +741,14 @@ export class DashboardService {
 		await this.prepareRepositories();
 		const active: string[] = [];
 		for (const [name, state] of this.repositories) {
-			const reason = fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories);
-			if (reason === null) {
+			const skip = fleetRepositorySkip(state.repository, this.persistedConfig.repositories);
+			if (skip === null) {
 				active.push(name);
 			} else {
-				state.report = skippedFleetRepository(state.repository, reason, state.workingCopy);
+				const configuration = repositoryConfiguration(this.persistedConfig, name, null, {
+					skip: {reason: skip.reason, origin: skip.origin},
+				});
+				state.report = skippedFleetRepository(state.repository, skip.reason, state.workingCopy, configuration);
 				state.scannedAt = new Date().toISOString();
 			}
 		}
@@ -832,7 +858,7 @@ export class DashboardService {
 				throw new DashboardError(`${selection.repository} has not been scanned yet.`, 409);
 			}
 			if (state.report.status === 'skipped') {
-				throw new DashboardError(`${selection.repository} is skipped by the fleet configuration.`, 409);
+				throw new DashboardError(`${selection.repository} is skipped by configuration.`, 409);
 			}
 			const workingCopy = state.workingCopy;
 			if (workingCopy === null) {
@@ -975,7 +1001,7 @@ export class DashboardService {
 				};
 				const updated: RepositoryUpdateResult = await this.dependencies.updateRepository({
 					root: workingCopy.path,
-					config: this.configFor(name),
+					config: await this.configForWorkingCopy(name, workingCopy),
 					selections: selections.map(({id, target}) => ({id, target})),
 					signal,
 					onOutput,
@@ -1108,8 +1134,8 @@ export class DashboardService {
 	/** Persists a repository-specific defer rule and refreshes the repository. */
 	async addDefer(input: DeferInput): Promise<DashboardJob> {
 		const state = this.requireRepository(input.repository);
-		if (fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) !== null) {
-			throw new DashboardError(`${input.repository} is skipped by the fleet configuration.`, 409);
+		if (this.isRepositorySkipped(state)) {
+			throw new DashboardError(`${input.repository} is skipped by configuration.`, 409);
 		}
 		const reason = input.reason.trim();
 		if (reason.length === 0) {
@@ -1136,8 +1162,8 @@ export class DashboardService {
 	/** Removes a persisted repository-specific defer rule and refreshes the repository. */
 	async removeDefer(repository: string, index: number): Promise<DashboardJob> {
 		const state = this.requireRepository(repository);
-		if (fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) !== null) {
-			throw new DashboardError(`${repository} is skipped by the fleet configuration.`, 409);
+		if (this.isRepositorySkipped(state)) {
+			throw new DashboardError(`${repository} is skipped by configuration.`, 409);
 		}
 		return this.serializeConfig(async () => {
 			try {
@@ -1154,8 +1180,8 @@ export class DashboardService {
 	/** Previews the discovery impact of adding repository-specific exclusions without saving them. */
 	async previewExclusions(repository: string, paths: readonly string[]): Promise<DashboardExclusionPreview> {
 		const state = this.requireRepository(repository);
-		if (fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) !== null) {
-			throw new DashboardError(`${repository} is skipped by the fleet configuration.`, 409);
+		if (this.isRepositorySkipped(state)) {
+			throw new DashboardError(`${repository} is skipped by configuration.`, 409);
 		}
 		if (paths.length === 0) {
 			throw new DashboardError('Enter at least one exclusion path.');
@@ -1173,9 +1199,10 @@ export class DashboardService {
 			throw new DashboardError(`Local working copy is unavailable for exclusion preview: ${workingCopy.path}.`, 409);
 		}
 		try {
+			const local = await readRepositoryConfig(workingCopy.path);
 			const [current, next] = await Promise.all([
-				discover(workingCopy.path, this.configFor(repository)),
-				discover(workingCopy.path, scanConfigFor(nextFleet, repository)),
+				discover(workingCopy.path, scanConfigFor(this.effectiveConfig(), repository, local)),
+				discover(workingCopy.path, scanConfigFor(nextFleet, repository, local)),
 			]);
 			const currentProblems = blockingProblems(current.problems);
 			const projectedProblems = blockingProblems(next.problems);
@@ -1196,8 +1223,8 @@ export class DashboardService {
 	/** Adds persisted repository-specific directory exclusions and refreshes the repository. */
 	async exclude(repository: string, paths: string | readonly string[]): Promise<DashboardJob> {
 		const state = this.requireRepository(repository);
-		if (fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) !== null) {
-			throw new DashboardError(`${repository} is skipped by the fleet configuration.`, 409);
+		if (this.isRepositorySkipped(state)) {
+			throw new DashboardError(`${repository} is skipped by configuration.`, 409);
 		}
 		const values = typeof paths === 'string' ? [paths] : [...paths];
 		if (values.length === 0) {
@@ -1218,8 +1245,8 @@ export class DashboardService {
 	/** Replaces a persisted repository-specific directory exclusion and refreshes the repository. */
 	async replaceExclude(repository: string, previousPath: string, path: string): Promise<DashboardJob> {
 		const state = this.requireRepository(repository);
-		if (fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) !== null) {
-			throw new DashboardError(`${repository} is skipped by the fleet configuration.`, 409);
+		if (this.isRepositorySkipped(state)) {
+			throw new DashboardError(`${repository} is skipped by configuration.`, 409);
 		}
 		return this.serializeConfig(async () => {
 			try {
@@ -1236,8 +1263,8 @@ export class DashboardService {
 	/** Removes a persisted repository-specific exclusion and refreshes the repository to restore discovery. */
 	async removeExclude(repository: string, path: string): Promise<DashboardJob> {
 		const state = this.requireRepository(repository);
-		if (fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) !== null) {
-			throw new DashboardError(`${repository} is skipped by the fleet configuration.`, 409);
+		if (this.isRepositorySkipped(state)) {
+			throw new DashboardError(`${repository} is skipped by configuration.`, 409);
 		}
 		return this.serializeConfig(async () => {
 			try {

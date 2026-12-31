@@ -265,6 +265,8 @@ type FleetOptions = {
 	readonly mail?: {readonly port: number};
 	readonly brokenManifest?: boolean;
 	readonly scanOverrides?: Readonly<Record<string, {readonly exclude: readonly string[]}>>;
+	readonly skip?: Readonly<Record<string, {readonly reason: string}>>;
+	readonly trustRepositoryConfig?: boolean;
 	readonly localPaths?: Readonly<Record<string, string>>;
 	readonly discoveryRoots?: readonly string[];
 	readonly verify?: readonly string[];
@@ -288,7 +290,15 @@ async function fleetFixture(
 		discoveryRoots: options.discoveryRoots ?? [],
 		...(options.localPaths === undefined ? {} : {localPaths: options.localPaths}),
 		scan: options.verify === undefined ? {} : {verify: options.verify},
-		...(options.scanOverrides === undefined ? {} : {repositories: {scanOverrides: options.scanOverrides}}),
+		...(options.scanOverrides === undefined && options.skip === undefined && options.trustRepositoryConfig === undefined
+			? {}
+			: {
+					repositories: {
+						...(options.skip === undefined ? {} : {skip: options.skip}),
+						...(options.scanOverrides === undefined ? {} : {scanOverrides: options.scanOverrides}),
+						...(options.trustRepositoryConfig === undefined ? {} : {trustRepositoryConfig: options.trustRepositoryConfig}),
+					},
+				}),
 		...(options.mail === undefined
 			? {}
 			: {
@@ -720,6 +730,92 @@ test('fleet applies repository scan overrides and reports each problem once', as
 			suggestion: 'Declare packageManager or a supported lockfile, or exclude an unrelated fixture or template directory.',
 		},
 	]);
+});
+
+test('fleet applies repository-local configuration and records setting origins', async (context) => {
+	const {root, env, source} = await fleetFixture(context, {
+		brokenManifest: true,
+		verify: ['npm', 'run', 'verify'],
+	});
+	await writeFile(
+		join(source, 'dependency-maintainer.config.json'),
+		JSON.stringify({
+			description: 'Repository with intentional test fixtures.',
+			exclude: ['test/fixtures'],
+			verify: ['node', '-e', 'process.exit(1)'],
+		}),
+	);
+	await exec('git', ['add', 'dependency-maintainer.config.json'], {cwd: source});
+	await exec('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-m', 'add repository config'], {
+		cwd: source,
+	});
+	const checked = await run(root, env, 'fleet', 'check', '--json');
+	assert.equal(checked.code, 0, checked.stderr || checked.stdout);
+	const report = z
+		.object({
+			repositories: z.array(
+				z.object({
+					name: z.string(),
+					status: z.string(),
+					problems: z.array(z.unknown()),
+					configuration: z.object({
+						localConfig: z.string().nullable(),
+						description: z.string().nullable(),
+						verifyIgnored: z.boolean(),
+						verify: z.object({command: z.array(z.string()).nullable(), origin: z.string()}),
+						excludes: z.array(z.object({pattern: z.string(), origin: z.string()})),
+					}),
+				}),
+			),
+		})
+		.parse(JSON.parse(checked.stdout));
+	const sample = report.repositories.find(({name}) => name === 'sample-repo');
+	const privateRepository = report.repositories.find(({name}) => name === 'private-repo');
+	assert(sample);
+	assert(privateRepository);
+	for (const repository of [sample, privateRepository]) {
+		assert.equal(repository.status, 'updates');
+		assert.deepEqual(repository.problems, []);
+		assert.equal(repository.configuration.localConfig, 'dependency-maintainer.config.json');
+		assert.equal(repository.configuration.description, 'Repository with intentional test fixtures.');
+		assert.equal(repository.configuration.verifyIgnored, true);
+		assert.deepEqual(repository.configuration.verify, {command: ['npm', 'run', 'verify'], origin: 'global'});
+		assert.deepEqual(repository.configuration.excludes, [{pattern: 'test/fixtures', origin: 'repository'}]);
+	}
+});
+
+test('fleet honors repository-local skip with its reason and trusts local verification only when enabled', async (context) => {
+	const {root, env, source} = await fleetFixture(context, {trustRepositoryConfig: true});
+	await writeFile(
+		join(source, 'dependency-maintainer.config.json'),
+		JSON.stringify({
+			verify: ['npm', 'run', 'verify'],
+			skip: {reason: 'Configuration and benchmark fixtures only.'},
+		}),
+	);
+	await exec('git', ['add', 'dependency-maintainer.config.json'], {cwd: source});
+	await exec('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-m', 'skip repository'], {
+		cwd: source,
+	});
+	const skipped = await run(root, env, 'fleet', 'check', '--json');
+	assert.equal(skipped.code, 0, skipped.stderr || skipped.stdout);
+	const report = fleetReport.parse(JSON.parse(skipped.stdout));
+	const sample = report.repositories.find(({name}) => name === 'sample-repo');
+	assert.equal(sample?.status, 'skipped');
+	assert.equal(sample?.reason, 'Configuration and benchmark fixtures only.');
+	const detailed = await run(root, env, 'fleet', 'check', '--no-html');
+	assert.equal(detailed.code, 0, detailed.stderr || detailed.stdout);
+	assert.match(detailed.stdout, /Skipped\s+3/);
+});
+
+test('fleet reports configured global skip reasons', async (context) => {
+	const {root, env} = await fleetFixture(context, {skip: {'sample-repo': {reason: 'Handled by another process.'}}});
+	const checked = await run(root, env, 'fleet', 'check', '--json');
+	assert.equal(checked.code, 0, checked.stderr || checked.stdout);
+	const report = fleetReport.parse(JSON.parse(checked.stdout));
+	const sample = report.repositories.find(({name}) => name === 'sample-repo');
+	assert.equal(sample?.status, 'skipped');
+	assert.equal(sample?.reason, 'Handled by another process.');
 });
 
 test('fleet inventory reports private, archived, and fork state without cloning', async (context) => {
