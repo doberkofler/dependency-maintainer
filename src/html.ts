@@ -1,6 +1,6 @@
 import {renderLocalDashboard} from './dashboard.js';
 import {type FleetReport, type FleetRepository, type FleetStatus} from './fleet.js';
-import {type Problem, type Section} from './project.js';
+import {blockingProblems, type Problem, type Section} from './project.js';
 import {type Finding, type Report} from './scan.js';
 
 function escapeHtml(text: string): string {
@@ -24,7 +24,7 @@ const statusLabels: Record<FleetStatus, string> = {
 	clean: 'Up to date',
 	unsupported: 'No npm/pnpm project',
 	skipped: 'Skipped',
-	error: 'Needs attention',
+	error: 'Scan incomplete',
 };
 
 const statusColors: Record<FleetStatus, string> = {
@@ -88,7 +88,7 @@ function summaryCounts(report: FleetReport): readonly {label: string; value: num
 	const count = (status: FleetStatus): number => report.repositories.filter((repository) => repository.status === status).length;
 	return [
 		{label: 'Repositories', value: report.repositories.length},
-		{label: 'Need attention', value: count('error')},
+		{label: 'Scan incomplete', value: count('error')},
 		{label: 'Updates available', value: count('updates')},
 		{label: 'Need review', value: count('review')},
 		{label: 'Blocked', value: count('blocked')},
@@ -124,7 +124,7 @@ function attentionNotes(repository: FleetRepository): readonly string[] {
 		parts.push(`${repository.totals.review} need review`);
 	}
 	if (repository.status === 'blocked') {
-		parts.push(`${repository.totals.review} blocked`);
+		parts.push(`${repository.totals.blocked} blocked`);
 	}
 	if (repository.checks === 'failure') {
 		parts.push('CI failing');
@@ -202,9 +202,21 @@ function repositoryDetails(repository: FleetRepository): string {
 	if (repository.findings.length > 0) {
 		parts.push(`<h3 style="margin:18px 0 4px;font-size:15px">Findings</h3>${findingsList(repository.findings)}`);
 	}
-	if (repository.problems.length > 0) {
+	const blocking = blockingProblems(repository.problems);
+	const informational = repository.problems.filter((problem) => problem.severity === 'info');
+	if (blocking.length > 0) {
 		parts.push(
-			`<h3 style="margin:18px 0 4px;font-size:15px">Problems</h3><ul style="margin:4px 0;padding-left:20px">${repository.problems
+			`<h3 style="margin:18px 0 4px;font-size:15px">Problems</h3><ul style="margin:4px 0;padding-left:20px">${blocking
+				.map(
+					({project, message, suggestion}) =>
+						`<li style="font-size:13px">${escapeHtml(`${project}: ${message}${suggestion ? ` ${suggestion}` : ''}`)}</li>`,
+				)
+				.join('')}</ul>`,
+		);
+	}
+	if (informational.length > 0) {
+		parts.push(
+			`<h3 style="margin:18px 0 4px;font-size:15px">Discovery notes</h3><ul style="margin:4px 0;padding-left:20px">${informational
 				.map(({project, message}) => `<li style="font-size:13px">${escapeHtml(`${project}: ${message}`)}</li>`)
 				.join('')}</ul>`,
 		);

@@ -12,6 +12,7 @@ import {
 	type DashboardSelection,
 } from '../src/dashboard.js';
 import {repositoryStatus, type FleetReport, type FleetRepository} from '../src/fleet.js';
+import {problem} from '../src/project.js';
 import {type Finding, type Report} from '../src/scan.js';
 
 function repository(overrides: Partial<FleetRepository> & Pick<FleetRepository, 'name' | 'status'>): FleetRepository {
@@ -28,7 +29,7 @@ function repository(overrides: Partial<FleetRepository> & Pick<FleetRepository, 
 		checks: 'none',
 		deployment: null,
 		reason: null,
-		totals: {projects: 0, outdated: 0, eligible: 0, review: 0, deferred: 0, linked: 0, unsupported: 0, problems: 0},
+		totals: {projects: 0, outdated: 0, eligible: 0, review: 0, blocked: 0, deferred: 0, linked: 0, unsupported: 0, problems: 0},
 		projects: [],
 		findings: [],
 		problems: [],
@@ -199,7 +200,7 @@ test('renderFleetDashboard summarises dependency states and renders interactive 
 				localPath: '/work/sample-repo',
 				checks: 'success',
 				latestRelease: {tag: 'v1.2.3', url: 'https://github.example/release', publishedAt: '2026-02-15T00:00:00Z'},
-				totals: {projects: 1, outdated: 4, eligible: 1, review: 1, deferred: 1, linked: 0, unsupported: 1, problems: 0},
+				totals: {projects: 1, outdated: 4, eligible: 1, review: 1, blocked: 0, deferred: 1, linked: 0, unsupported: 1, problems: 0},
 				projects: [
 					{
 						path: '.',
@@ -222,8 +223,8 @@ test('renderFleetDashboard summarises dependency states and renders interactive 
 				name: 'broken-repo',
 				status: 'error',
 				reason: 'No npm or pnpm manager evidence.',
-				totals: {projects: 0, outdated: 0, eligible: 0, review: 0, deferred: 0, linked: 0, unsupported: 0, problems: 1},
-				problems: [{project: 'test/fixtures/broken', message: 'No npm or pnpm manager evidence.'}],
+				totals: {projects: 0, outdated: 0, eligible: 0, review: 0, blocked: 0, deferred: 0, linked: 0, unsupported: 0, problems: 1},
+				problems: [problem({project: 'test/fixtures/broken', code: 'unsupported-manager', message: 'No npm or pnpm manager evidence.'})],
 			}),
 		],
 	};
@@ -255,7 +256,7 @@ test('renderFleetDashboard summarises dependency states and renders interactive 
 	assert.match(html, /npm · workspace root \. · package-lock\.json/);
 	assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
 	assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
-	assert.match(html, /Scan problems<\/h4>/);
+	assert.match(html, /Scan problems \(1\)<\/h4>/);
 	assert.match(html, /test\/fixtures\/broken/);
 	assert.match(html, /No npm or pnpm manager evidence\./);
 	assert.match(html, /Repository metadata/);
@@ -301,7 +302,7 @@ test('renderFleetDashboard shows project headings only for multi-project reposit
 				localPath: '/work/fleet/.dependency-maintainer/workspaces/owner/mono-repo',
 				localKind: 'managed',
 				localReady: false,
-				totals: {projects: 2, outdated: 2, eligible: 2, review: 0, deferred: 0, linked: 0, unsupported: 0, problems: 0},
+				totals: {projects: 2, outdated: 2, eligible: 2, review: 0, blocked: 0, deferred: 0, linked: 0, unsupported: 0, problems: 0},
 				projects: [
 					{path: '.', manager: 'pnpm', workspace: '.', lockfile: 'pnpm-lock.yaml', verify: null},
 					{path: 'apps/web', manager: 'pnpm', workspace: '.', lockfile: 'pnpm-lock.yaml', verify: null},
@@ -336,7 +337,7 @@ test('renderLocalDashboard reuses selection controls for a single checkout', () 
 			finding({id: '.:devDependencies:alpha', package: 'alpha', status: 'update', target: '1.1.0'}),
 			finding({id: '.:dependencies:late', package: 'late', status: 'deferred'}),
 		],
-		problems: [{project: '.', message: 'Refresh the lockfile.'}],
+		problems: [problem({project: '.', code: 'scan-lockfile', message: 'Refresh the lockfile.'})],
 	};
 	const html = renderLocalDashboard(report, '/work/sample-repo');
 	assert.match(html, /<title>Dependency maintenance report<\/title>/);
@@ -372,7 +373,8 @@ test('renderLocalDashboard shows blocked findings for review without offering an
 		problems: [],
 	};
 	const html = renderLocalDashboard(report, '/work/sample-repo');
-	assert.match(html, /Manual review<\/span><strong class="metric-count">1<\/strong>/);
+	assert.match(html, /Manual review<\/span><strong class="metric-count">0<\/strong>/);
+	assert.match(html, /Blocked<\/span><strong class="metric-count">1<\/strong>/);
 	assert.match(html, /<span class="status status-blocked">Blocked<\/span>/);
 	assert.match(html, /1 blocked/);
 	assert.doesNotMatch(html, /<span class="status status-review">/);
@@ -407,7 +409,7 @@ test('renderFleetDashboard renders repository metadata, warnings, and non-attent
 				checks: 'failure',
 				deployment: {environment: 'production', state: 'success', createdAt: '2026-12-29T12:00:00Z'},
 				warnings: ['Release lookup failed.', 'Deployment lookup failed.'],
-				problems: [{project: '.', message: 'Warning only.'}],
+				problems: [problem({project: '.', code: 'package-scan-failed', message: 'Warning only.'})],
 			}),
 		],
 	};
@@ -430,7 +432,7 @@ test('renderFleetDashboard pluralises repository counts and renders fallback pro
 			repository({
 				name: 'many-repo',
 				status: 'review',
-				totals: {projects: 1, outdated: 4, eligible: 2, review: 2, deferred: 2, linked: 0, unsupported: 0, problems: 2},
+				totals: {projects: 1, outdated: 4, eligible: 2, review: 2, blocked: 0, deferred: 2, linked: 0, unsupported: 0, problems: 2},
 				findings: [
 					finding({id: 'a:devDependencies:alpha', package: 'alpha', status: 'update', target: '1.1.0'}),
 					finding({id: 'a:devDependencies:beta', package: 'beta', status: 'update', target: '1.1.0'}),
@@ -441,8 +443,8 @@ test('renderFleetDashboard pluralises repository counts and renders fallback pro
 					finding({id: 'packages/web:dependencies:gamma', package: 'gamma', status: 'unsupported', project: 'packages/web'}),
 				],
 				problems: [
-					{project: '.', message: 'First problem.'},
-					{project: 'packages/web', message: 'Second problem.'},
+					problem({project: '.', code: 'package-scan-failed', message: 'First problem.'}),
+					problem({project: 'packages/web', code: 'package-scan-failed', message: 'Second problem.'}),
 				],
 			}),
 		],

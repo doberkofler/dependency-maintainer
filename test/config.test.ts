@@ -41,11 +41,32 @@ test('repository exclusions take precedence and scoped scan options preserve sha
 	const config = await readFleetConfig(root, undefined);
 	expect(config.concurrency).toBe(4);
 	expect(config.discoveryRoots).toEqual(['~']);
+	expect(config.scan.discovery).toEqual({mode: 'auto', respectGitignore: true, includeNestedRepositories: false});
 	expect(selectedByFleetConfig('app-web', config.repositories)).toBe(true);
 	expect(selectedByFleetConfig('app-old', config.repositories)).toBe(false);
 	expect(selectedByFleetConfig('other', config.repositories)).toBe(false);
 	expect(scanConfigFor(config, 'app-web')).toMatchObject({verify: ['pnpm', 'test'], defer: [common, scoped], exclude: ['examples']});
 	expect(scanConfigFor(config, 'app-api')).toMatchObject({verify: ['npm', 'test'], defer: [common]});
+});
+
+test('repository discovery overrides replace the shared discovery settings', async (context) => {
+	const root = await temporary(context);
+	await writeFile(
+		join(root, 'dependency-maintainer.fleet.json'),
+		JSON.stringify({
+			scan: {discovery: {mode: 'auto', respectGitignore: true, includeNestedRepositories: false}},
+			repositories: {
+				scanOverrides: {workspace: {discovery: {mode: 'workspace', respectGitignore: false, includeNestedRepositories: true}}},
+			},
+		}),
+	);
+	const config = await readFleetConfig(root, undefined);
+	expect(scanConfigFor(config, 'workspace').discovery).toEqual({
+		mode: 'workspace',
+		respectGitignore: false,
+		includeNestedRepositories: true,
+	});
+	expect(scanConfigFor(config, 'ordinary').discovery).toEqual({mode: 'auto', respectGitignore: true, includeNestedRepositories: false});
 });
 
 test('fleet configuration accepts explicit discovery roots and can disable discovery', async (context) => {

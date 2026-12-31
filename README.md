@@ -75,17 +75,19 @@ The server binds only to `127.0.0.1`, prints its URL, and starts scanning every 
 - Updating all eligible dependencies, one repository, a repository selection, or an individual dependency, with progress and failures shown directly in the open repository pane.
 - Selecting updates at fleet, repository, and dependency level, including manual-review items for AI prompts, selecting only CLI-compatible updates, and copying consolidated or repository-scoped prompts and commands. Selection actions move to a compact bottom bar while active, with warnings available on demand.
 - A persistent top progress panel showing completed repositories, active scans, elapsed time, ETA, and cancellation. Completed repositories become available immediately during a fleet refresh.
+- Repository summaries that separate ready, compatible, review, blocked, and problem counts, with clear finding labels and a single repository-level explanation instead of repeating scan warnings on every dependency row.
+- Exclusions management with suggested directories derived from discovery diagnostics, batch add, edit, restore, preview of affected projects and remaining problems, and read-only display of global exclusion rules.
 - Clear disabled-update reasons, including missing verification, in-progress operations, read-only checkouts, scan problems, and review-only findings.
-- Confirmation with targets and the verification command before updates start, live progress, operation history, logs, and retrying failed or cancelled operations.
+- Confirmation with targets and the verification command before updates start, live progress, repository-level logs, and retrying failed or cancelled operations.
 - Viewing uncommitted manifest and lockfile changes relative to `HEAD` for an existing working copy.
-- Persisting repository-specific defer rules and directory exclusions in `dependency-maintainer.fleet.json`. Scan problems are grouped by cause and can be excluded directly from the dashboard.
+- Persisting repository-specific defer rules and directory exclusions in `dependency-maintainer.fleet.json`. Scan diagnostics are structured by code, severity, message, and suggested action, grouped above the dependency tables, and can be managed with impact previews from the dashboard.
 - Verification discovery: `verify` is preferred, `ci` is used as a warned fallback, and missing verification is shown explicitly.
 - Hiding linked local dependencies by default, with a toggle to display them; workspace packages are still scanned as projects in their own right.
 - Filtering by repository status and text, with repositories always sorted alphabetically by name.
 
 Working copies are resolved in this order: an explicit `localPaths` entry, a Git checkout whose origin remote matches under `discoveryRoots`, or a managed checkout under `.dependency-maintainer/workspaces/<owner>/<repository>`. Discovery searches recursively from the home directory by default and runs once per fleet run or dashboard session. Hidden directories, dependency and build output directories, platform data directories, symlinks, and inaccessible directories are skipped. Existing local working copies are used without pulling, resetting, or discarding local changes. A missing managed checkout is created on demand when an update starts; existing managed checkouts are reused and never cleaned automatically. Configured checkouts that are missing are reported and disabled. Refreshing a repository scans its current working directory again after a managed copy exists, or the scan cache before then. The dashboard shows whether a working copy was configured, discovered, or managed. Because Refresh changed compares repository inputs, it does not discover new dependency releases when the repository itself is unchanged; use Refresh all for that.
 
-Each update rescans the local repository, rejects stale selections, stages and verifies changes with the existing safety checks, applies only verified manifests and lockfiles, and refreshes the repository afterward. Repositories succeed or fail independently. Changes remain uncommitted for review; the dashboard never commits, pushes, or opens pull requests. Operation history is kept for the current server session, and Ctrl+C stops running work and shuts the server down.
+Each update rescans the local repository, rejects stale selections, stages and verifies changes with the existing safety checks, applies only verified manifests and lockfiles, and refreshes the repository afterward. Repositories succeed or fail independently. Changes remain uncommitted for review; the dashboard never commits, pushes, or opens pull requests. Active operations and repository feedback remain available during the current server session without a completed-operation history section, and Ctrl+C stops running work and shuts the server down.
 
 - `fleet inventory` lists repositories owned by the signed-in account, including private repositories the token can read. GitHub is the source of truth, so a repository that was never cloned locally is still reported.
 - Both commands accept `--owner <login>` to select another user or organization. This overrides `owner` in the fleet configuration. For another user's personal account, GitHub lists public repositories only.
@@ -110,6 +112,11 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 ```json
 {
 	"exclude": ["examples/legacy", "fixtures/**"],
+	"discovery": {
+		"mode": "auto",
+		"respectGitignore": true,
+		"includeNestedRepositories": false
+	},
 	"verify": ["npm", "test"],
 	"verifyByProject": {
 		"apps/web": ["pnpm", "verify"],
@@ -120,6 +127,10 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 ```
 
 - `exclude` matches relative directory globs; a matching directory and its descendants are skipped during discovery.
+- `discovery.mode` selects how projects are discovered. `auto` (default) uses Git-aware filesystem discovery, `workspace` limits discovery to the root and declared workspace members, and `recursive` restores the broad filesystem walk without Git-ignore filtering.
+- `discovery.respectGitignore` defaults to `true` in `auto` and `workspace` modes. Git-ignored project directories are skipped with an informational diagnostic, while tracked and newly created non-ignored projects remain discoverable.
+- `discovery.includeNestedRepositories` defaults to `false`. Nested Git checkouts and worktrees are then skipped with an informational diagnostic instead of being scanned as independent projects. Informational diagnostics never block updates.
+- Diagnostics include a stable `code`, `severity`, `message`, and `suggestion`. Errors block automatic updates until resolved; informational entries are shown separately as discovery notes.
 - `verify` gives the default command as an argument array. `verifyByProject` overrides it by **lockfile owner**, so a workspace test runs once from the workspace root even when updating a single member. When neither is configured, the lockfile owner’s `scripts.verify` is detected automatically; otherwise `scripts.ci` is used with a warning recommending a `verify` script. Missing both leaves automatic updates in review.
 - A `defer` rule matches a package and target SemVer range; add `project` to restrict it to a relative manifest directory. An eligible lower target can still be selected. `--defer` adds the same rule for a single run, with the reason `Postponed by --defer.`
 - A repository whose only remaining findings are blocked by peer dependency conflicts is reported as `Blocked` instead of `Needs review`, stays in **Needs attention**, and has no automatic updates ready.
@@ -165,7 +176,7 @@ Place `dependency-maintainer.config.json` at the scan root, or pass `--config <p
 
 - `owner` is an optional user or organization login. The authenticated token must be able to read every repository that should appear. For a fine-grained token, grant read access to contents, checks, and deployments.
 - `repositories.include` and `exclude` match repository names. Forks, archived, and disabled repositories are listed but skipped unless enabled here.
-- `repositories.scanOverrides` maps a repository name to scan settings that apply only to that repository. `exclude` and `defer` entries append to `scan`; `verify` and `verifyByProject` replace it. Use it to ignore fixture trees that the repository itself does not treat as projects.
+- `repositories.scanOverrides` maps a repository name to scan settings that apply only to that repository. `exclude` and `defer` entries append to `scan`; `verify`, `verifyByProject`, and `discovery` replace it. Use `discovery: {"mode": "workspace"}` for workspace repositories with fixture trees, or `exclude` to ignore directories the repository itself does not treat as projects.
 - `checkout` holds shallow clones. Every run fetches the default branch and discards untracked files, so the directory must be dedicated to this tool. Keep it out of version control, for example by adding `.dependency-maintainer/` to `.gitignore`.
 - `discoveryRoots` lists directories searched recursively for Git checkouts whose `origin` remote matches a repository. It defaults to `["~"]`, expands a leading `~`, resolves relative paths against the scan root, and can be set to `[]` to disable automatic discovery. Directories may have any name; matching uses the Git remote.
 - `localPaths` optionally maps repository names to local working copies, resolved relative to the scan root. Explicit mappings take precedence over discovered checkouts. The static dashboard includes the resolved path in AI prompts and uses it as `--root` for copied update commands. `fleet serve` scans and updates the resolved working copies, creating a managed copy under `.dependency-maintainer/workspaces/<owner>/<repository>` only when an update needs one. Configure verification explicitly or provide a `verify` or `ci` package script so those selected updates can be applied.
@@ -237,7 +248,7 @@ jobs:
 
 ## Coverage and updates
 
-- Discovery finds standalone manifests and npm/pnpm workspaces. Manager evidence comes from `packageManager`, lockfiles, and workspace configuration. Hidden directories and common generated directories are skipped.
+- Discovery finds standalone manifests and npm/pnpm workspaces. Manager evidence comes from `packageManager`, lockfiles, and workspace configuration. Hidden directories and common generated directories are skipped. With Git available, discovery honors `.gitignore` for untracked directories, skips nested repositories by default, and reports both as non-blocking informational diagnostics.
 - Checks compare direct dependencies against registry metadata using the project’s package manager and its registry configuration. Current versions come from npm lockfile v2/v3 (`package-lock.json` or `npm-shrinkwrap.json`) or pnpm lockfile v9. Shared workspace lockfiles are supported. Installed dependencies aren’t required to check.
 - pnpm projects also use the effective `minimumReleaseAge`, `minimumReleaseAgeExclude`, `minimumReleaseAgeIgnoreMissingTime`, and `referenceTime` settings. Releases pnpm would not install yet are neither reported nor recommended, so the digest matches `pnpm outdated`. When pnpm reports no configured value, the scanner applies pnpm’s own default (one day for pnpm 11 and later, no delay for pnpm 10); pass `--default-minimum-release-age <minutes>` to use a different fallback. A value from pnpm always wins over the fallback.
 - Peer declarations are not updated automatically. A declared peer range satisfied by the locked version in the same project or an unambiguous workspace version produces no finding; a conflicting locked version is listed for review. Peer ranges declared as project dependencies, local packages, aliases, and other non-SemVer declarations are listed as unsupported. Local links using `workspace:`, `file:`, `link:`, or `portal:` are listed as `linked` and do not require review. Docker images and pinned downloads are outside this release.
@@ -245,7 +256,7 @@ jobs:
 - Updates are checked against the `peerDependencies` of other direct dependencies in the same project or an unambiguous workspace version. An update that would violate a peer range is reported as `blocked` with the blocking package and range. When both packages can move together, the finding suggests the coordinated target; when a lower release satisfies all peer ranges, that release is selected instead. Direct-dependency peer checks do not resolve the full transitive dependency graph.
 - Updates choose an exact stable release on the same compatibility line and can refresh a lockfile without changing a compatible range. Major upgrades, potentially breaking `0.x` upgrades, and unsupported range rewrites are left for review. Registry candidates can still fail package-manager policies during staging.
 - `--apply` requires a complete scan. It stages the checkout, resolves the exact targets, performs frozen installs with dependency lifecycle scripts disabled, and runs configured or automatically detected verification. Workspaces sharing a lockfile are installed as a group. Use apply on repositories and verification commands you trust.
-- The temporary copy excludes symlinks, hidden directories, and generated directories such as `node_modules`. Verification that needs those inputs must recreate them or use a manual update workflow.
+- The temporary copy excludes symlinks, hidden directories, and generated directories such as `node_modules`. Configured discovery exclusions affect scanning only and do not remove fixtures from the verification copy. Verification that needs those inputs must recreate them or use a manual update workflow.
 - Only verified manifests and lockfiles are promoted. The tool checks for concurrent edits to tracked inputs and uses atomic replacement per file. If promotion fails, it attempts rollback; if an original cannot be restored, it reports the backup directory and retains the update lock for recovery. Refresh installed packages in your checkout after applying.
 
 ## Development

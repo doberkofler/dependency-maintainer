@@ -3,6 +3,7 @@ import {strict as assert} from 'node:assert';
 import {test} from 'vitest';
 
 import {type FleetReport, type FleetRepository} from '../src/fleet.js';
+import {problem} from '../src/project.js';
 import {formatElapsed, renderFleetSummary} from '../src/fleetSummary.js';
 
 function repository(overrides: Partial<FleetRepository> & Pick<FleetRepository, 'name' | 'status'>): FleetRepository {
@@ -19,7 +20,7 @@ function repository(overrides: Partial<FleetRepository> & Pick<FleetRepository, 
 		checks: 'none',
 		deployment: null,
 		reason: null,
-		totals: {projects: 0, outdated: 0, eligible: 0, review: 0, deferred: 0, linked: 0, unsupported: 0, problems: 0},
+		totals: {projects: 0, outdated: 0, eligible: 0, review: 0, blocked: 0, deferred: 0, linked: 0, unsupported: 0, problems: 0},
 		projects: [],
 		findings: [],
 		problems: [],
@@ -46,7 +47,7 @@ test('renderFleetSummary groups repeating causes and aligns totals', () => {
 				name: 'alpha',
 				status: 'error',
 				reason: 'pkg-a: No matching locked version. Refresh the lockfile with your package manager first.',
-				totals: {projects: 1, outdated: 2, eligible: 1, review: 0, deferred: 0, linked: 0, unsupported: 0, problems: 1},
+				totals: {projects: 1, outdated: 2, eligible: 1, review: 0, blocked: 0, deferred: 0, linked: 0, unsupported: 0, problems: 1},
 			}),
 			repository({
 				name: 'beta',
@@ -61,7 +62,7 @@ test('renderFleetSummary groups repeating causes and aligns totals', () => {
 			repository({
 				name: 'delta',
 				status: 'updates',
-				totals: {projects: 1, outdated: 5, eligible: 3, review: 0, deferred: 0, linked: 0, unsupported: 0, problems: 0},
+				totals: {projects: 1, outdated: 5, eligible: 3, review: 0, blocked: 0, deferred: 0, linked: 0, unsupported: 0, problems: 0},
 			}),
 			repository({name: 'epsilon', status: 'review'}),
 			repository({name: 'zeta', status: 'skipped'}),
@@ -132,8 +133,8 @@ test('renderFleetSummary lists repository details when detailed', () => {
 				status: 'error',
 				reason: 'pkg-a: No matching locked version.',
 				problems: [
-					{project: 'app', message: 'pkg-a: No matching locked version.\nRefresh the lockfile.'},
-					{project: '.', message: 'Second problem.'},
+					problem({project: 'app', code: 'package-scan-failed', message: 'pkg-a: No matching locked version.\nRefresh the lockfile.'}),
+					problem({project: '.', code: 'package-scan-failed', message: 'Second problem.'}),
 				],
 			}),
 			repository({name: 'beta', status: 'error', reason: 'Fallback failure.'}),

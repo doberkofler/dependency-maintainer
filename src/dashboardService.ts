@@ -2,7 +2,18 @@ import {randomUUID} from 'node:crypto';
 import {stripVTControlCharacters} from 'node:util';
 
 import {type Config, deferSchema, errorMessage} from './config.js';
-import {addFleetDeferRule, addFleetExcludeRule, type FleetConfig, removeFleetDeferRule, scanConfigFor} from './fleetConfig.js';
+import {blockingProblems, discover, type Problem} from './project.js';
+import {
+	addFleetDeferRule,
+	addFleetExcludeRules,
+	type FleetConfig,
+	normalizeExcludePattern,
+	removeFleetDeferRule,
+	removeFleetExcludeRule,
+	replaceFleetExcludeRule,
+	scanConfigFor,
+	withFleetExcludeRules,
+} from './fleetConfig.js';
 import {fleetRepositorySkipReason, type FleetRepository, scanFleetRepository, skippedFleetRepository} from './fleet.js';
 import {listRepositories, type Repository} from './github.js';
 import {repositoryChanges, type RepositoryChanges} from './repositoryChanges.js';
@@ -50,6 +61,16 @@ export type DashboardRepository = {
 	readonly report: FleetRepository | null;
 	readonly deferRules: readonly DashboardDeferRule[];
 	readonly excludeRules: readonly string[];
+	readonly globalExcludeRules: readonly string[];
+};
+
+export type DashboardExclusionPreview = {
+	readonly repository: string;
+	readonly paths: readonly string[];
+	readonly current: {readonly projects: number; readonly problems: number};
+	readonly projected: {readonly projects: number; readonly problems: number};
+	readonly removedProjects: readonly string[];
+	readonly remainingProblems: readonly Problem[];
 };
 
 export type DashboardJobResult = {
@@ -394,6 +415,7 @@ export class DashboardService {
 			report: state.report,
 			deferRules,
 			excludeRules,
+			globalExcludeRules: [...this.persistedConfig.scan.exclude],
 		};
 	}
 
@@ -695,7 +717,7 @@ export class DashboardService {
 			if (!workingCopy.ready && workingCopy.kind !== 'managed') {
 				throw new DashboardError(`Local working copy is unavailable: ${workingCopy.path}.`, 409);
 			}
-			if (state.report.problems.length > 0) {
+			if (blockingProblems(state.report.problems).length > 0) {
 				throw new DashboardError(`${selection.repository} has scan problems. Resolve them and refresh before updating.`, 409);
 			}
 			const finding = state.report.findings.find((item) => item.id === selection.id);
@@ -980,15 +1002,97 @@ export class DashboardService {
 		});
 	}
 
-	/** Adds a persisted repository-specific directory exclusion and refreshes the repository. */
-	async exclude(repository: string, path: string): Promise<DashboardJob> {
+	/** Previews the discovery impact of adding repository-specific exclusions without saving them. */
+	async previewExclusions(repository: string, paths: readonly string[]): Promise<DashboardExclusionPreview> {
+		const state = this.requireRepository(repository);
+		if (fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) !== null) {
+			throw new DashboardError(`${repository} is skipped by the fleet configuration.`, 409);
+		}
+		if (paths.length === 0) {
+			throw new DashboardError('Enter at least one exclusion path.');
+		}
+		let normalized: string[];
+		let nextFleet: FleetConfig;
+		try {
+			normalized = paths.map(normalizeExcludePattern);
+			nextFleet = withFleetExcludeRules(this.effectiveConfig(), repository, normalized);
+		} catch (error) {
+			throw new DashboardError(errorMessage(error), 400);
+		}
+		const workingCopy = await this.resolveRepositoryWorkingCopy(state.repository, this.lifetime.signal);
+		if (!workingCopy.ready) {
+			throw new DashboardError(`Local working copy is unavailable for exclusion preview: ${workingCopy.path}.`, 409);
+		}
+		try {
+			const [current, next] = await Promise.all([
+				discover(workingCopy.path, this.configFor(repository)),
+				discover(workingCopy.path, scanConfigFor(nextFleet, repository)),
+			]);
+			const currentProblems = blockingProblems(current.problems);
+			const projectedProblems = blockingProblems(next.problems);
+			const projectedPaths = new Set(next.projects.map((project) => project.path));
+			return {
+				repository,
+				paths: normalized,
+				current: {projects: current.projects.length, problems: currentProblems.length},
+				projected: {projects: next.projects.length, problems: projectedProblems.length},
+				removedProjects: current.projects.map((project) => project.path).filter((path) => !projectedPaths.has(path)),
+				remainingProblems: projectedProblems,
+			};
+		} catch (error) {
+			throw new DashboardError(`Could not preview exclusions: ${errorMessage(error)}`, 400);
+		}
+	}
+
+	/** Adds persisted repository-specific directory exclusions and refreshes the repository. */
+	async exclude(repository: string, paths: string | readonly string[]): Promise<DashboardJob> {
+		const state = this.requireRepository(repository);
+		if (fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) !== null) {
+			throw new DashboardError(`${repository} is skipped by the fleet configuration.`, 409);
+		}
+		const values = typeof paths === 'string' ? [paths] : [...paths];
+		if (values.length === 0) {
+			throw new DashboardError('Enter at least one exclusion path.');
+		}
+		return this.serializeConfig(async () => {
+			try {
+				this.persistedConfig = await addFleetExcludeRules(this.configPath, this.persistedConfig, repository, values);
+			} catch (error) {
+				throw new DashboardError(errorMessage(error), 400);
+			}
+			const job = this.refresh(repository);
+			this.emit();
+			return job;
+		});
+	}
+
+	/** Replaces a persisted repository-specific directory exclusion and refreshes the repository. */
+	async replaceExclude(repository: string, previousPath: string, path: string): Promise<DashboardJob> {
 		const state = this.requireRepository(repository);
 		if (fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) !== null) {
 			throw new DashboardError(`${repository} is skipped by the fleet configuration.`, 409);
 		}
 		return this.serializeConfig(async () => {
 			try {
-				this.persistedConfig = await addFleetExcludeRule(this.configPath, this.persistedConfig, repository, path);
+				this.persistedConfig = await replaceFleetExcludeRule(this.configPath, this.persistedConfig, repository, previousPath, path);
+			} catch (error) {
+				throw new DashboardError(errorMessage(error), 400);
+			}
+			const job = this.refresh(repository);
+			this.emit();
+			return job;
+		});
+	}
+
+	/** Removes a persisted repository-specific exclusion and refreshes the repository to restore discovery. */
+	async removeExclude(repository: string, path: string): Promise<DashboardJob> {
+		const state = this.requireRepository(repository);
+		if (fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) !== null) {
+			throw new DashboardError(`${repository} is skipped by the fleet configuration.`, 409);
+		}
+		return this.serializeConfig(async () => {
+			try {
+				this.persistedConfig = await removeFleetExcludeRule(this.configPath, this.persistedConfig, repository, path);
 			} catch (error) {
 				throw new DashboardError(errorMessage(error), 400);
 			}

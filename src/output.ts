@@ -3,7 +3,7 @@ import {dirname, join, resolve} from 'node:path';
 import {stripVTControlCharacters} from 'node:util';
 
 import {renderReport} from './html.js';
-import {type Inventory, type Problem} from './project.js';
+import {blockingProblems, type Inventory, type Problem} from './project.js';
 import {type Finding, type Report} from './scan.js';
 
 export function plain(text: string): string {
@@ -47,7 +47,7 @@ export function showInventory(inventory: Inventory, json: boolean): void {
 function totals(report: Report): string {
 	const outdated = report.findings.filter(({status}) => status !== 'linked' && status !== 'unsupported').length;
 	const eligible = report.findings.filter(({status}) => status === 'update').length;
-	return `${report.projects.length} project(s), ${outdated} outdated, ${eligible} eligible, ${report.problems.length} problem(s).`;
+	return `${report.projects.length} project(s), ${outdated} outdated, ${eligible} eligible, ${blockingProblems(report.problems).length} problem(s).`;
 }
 
 export function showReport(report: Report, json: boolean): void {

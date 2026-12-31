@@ -1,7 +1,7 @@
 import {basename} from 'node:path';
 
 import {repositoryStatus, type FleetProject, type FleetReport, type FleetRepository, type FleetStatus} from './fleet.js';
-import {type Section} from './project.js';
+import {blockingProblems, type Section} from './project.js';
 import {type Finding, type Report} from './scan.js';
 import {type WorkingCopyKind} from './workingCopy.js';
 
@@ -47,7 +47,7 @@ const statusLabels: Record<FleetStatus, string> = {
 	clean: 'Up to date',
 	unsupported: 'No npm/pnpm project',
 	skipped: 'Skipped',
-	error: 'Needs attention',
+	error: 'Scan incomplete',
 };
 
 const sectionLabels: Record<Section, string> = {
@@ -425,11 +425,12 @@ const browserScript = `<script>
 }
 </script>`;
 
-function dashboardTotals(report: FleetReport): {updates: number; review: number; deferred: number; errors: number} {
+function dashboardTotals(report: FleetReport): {updates: number; review: number; blocked: number; deferred: number; errors: number} {
 	const findings = report.repositories.flatMap((repository) => repository.findings);
 	return {
 		updates: findings.filter(({status}) => status === 'update').length,
-		review: findings.filter(({status}) => status === 'manual' || status === 'blocked').length,
+		review: findings.filter(({status}) => status === 'manual').length,
+		blocked: findings.filter(({status}) => status === 'blocked').length,
 		deferred: findings.filter(({status}) => status === 'deferred').length,
 		errors: report.repositories.filter(({status}) => status === 'error').length,
 	};
@@ -542,12 +543,24 @@ function projectFindings(
 }
 
 function repositoryProblems(repository: FleetRepository): string {
-	if (repository.problems.length === 0) {
-		return '';
-	}
-	return `<section class="problems"><h4>Scan problems</h4><ul>${repository.problems
-		.map(({project, message}) => `<li><strong>${escapeHtml(project)}</strong>: ${escapeHtml(message)}</li>`)
-		.join('')}</ul></section>`;
+	const blocking = blockingProblems(repository.problems);
+	const informational = repository.problems.filter((problem) => problem.severity === 'info');
+	const blockingHtml =
+		blocking.length === 0
+			? ''
+			: `<section class="problems"><h4>Scan problems (${blocking.length})</h4><ul>${blocking
+					.map(
+						({project, message, suggestion}) =>
+							`<li><strong>${escapeHtml(project)}</strong>: ${escapeHtml(message)}${suggestion ? `<div class="muted">${escapeHtml(suggestion)}</div>` : ''}</li>`,
+					)
+					.join('')}</ul></section>`;
+	const infoHtml =
+		informational.length === 0
+			? ''
+			: `<details class="technical"><summary>Discovery notes (${informational.length})</summary><ul>${informational
+					.map(({project, message}) => `<li><strong>${escapeHtml(project)}</strong>: ${escapeHtml(message)}</li>`)
+					.join('')}</ul></details>`;
+	return blockingHtml + infoHtml;
 }
 
 function repositoryWarnings(repository: FleetRepository): string {
@@ -603,7 +616,9 @@ function repositoryCard(repository: FleetRepository): string {
 		review > 0 ? `${review} review${review === 1 ? '' : 's'}` : null,
 		blocked > 0 ? `${blocked} blocked` : null,
 		deferred > 0 ? `${deferred} postponed` : null,
-		repository.problems.length > 0 ? `${repository.problems.length} problem${repository.problems.length === 1 ? '' : 's'}` : null,
+		blockingProblems(repository.problems).length > 0
+			? `${blockingProblems(repository.problems).length} problem${blockingProblems(repository.problems).length === 1 ? '' : 's'}`
+			: null,
 	]
 		.filter((value): value is string => value !== null)
 		.join(' · ');
@@ -742,10 +757,12 @@ input[type='checkbox'] { width: 15px; height: 15px; accent-color: var(--accent);
 export function renderLocalDashboard(report: Report, root: string): string {
 	const findings = report.findings;
 	const updates = findings.filter(({status}) => status === 'update').length;
-	const review = findings.filter(({status}) => status === 'manual' || status === 'blocked').length;
+	const review = findings.filter(({status}) => status === 'manual').length;
+	const blocked = findings.filter(({status}) => status === 'blocked').length;
 	const deferred = findings.filter(({status}) => status === 'deferred').length;
 	const outdated = findings.filter(({status}) => status !== 'linked' && status !== 'unsupported').length;
-	const status = repositoryStatus(report.projects.length, findings, report.problems.length);
+	const blocking = blockingProblems(report.problems);
+	const status = repositoryStatus(report.projects.length, findings, blocking.length);
 	const repository: FleetRepository = {
 		name: basename(root) || root,
 		url: '',
@@ -768,10 +785,11 @@ export function renderLocalDashboard(report: Report, root: string): string {
 			outdated,
 			eligible: updates,
 			review,
+			blocked,
 			deferred,
 			linked: findings.filter(({status: state}) => state === 'linked').length,
 			unsupported: findings.filter(({status: state}) => state === 'unsupported').length,
-			problems: report.problems.length,
+			problems: blocking.length,
 		},
 		projects: report.projects,
 		findings,
@@ -782,7 +800,8 @@ export function renderLocalDashboard(report: Report, root: string): string {
 		countBadge('Projects', report.projects.length),
 		countBadge('Compatible updates', updates),
 		countBadge('Manual review', review),
-		countBadge('Scan problems', report.problems.length),
+		countBadge('Blocked', blocked),
+		countBadge('Scan problems', blocking.length),
 		countBadge('Postponed', deferred),
 	].join('');
 	return `<!doctype html>
@@ -826,6 +845,7 @@ export function renderFleetDashboard(report: FleetReport): string {
 		countBadge('Repositories', report.repositories.length),
 		countBadge('Compatible updates', summary.updates),
 		countBadge('Manual review', summary.review),
+		countBadge('Blocked', summary.blocked),
 		countBadge('Scan errors', summary.errors),
 		countBadge('Postponed', summary.deferred),
 	].join('');

@@ -5,7 +5,17 @@ import {z} from 'zod';
 import {runCommand} from './command.js';
 import {errorMessage, type Config} from './config.js';
 import {readLock, type Lock} from './lockfile.js';
-import {catalogReference, portablePath, sections, type Inventory, type Problem, type Project, type Scope, type Section} from './project.js';
+import {
+	catalogReference,
+	portablePath,
+	problem,
+	sections,
+	type Inventory,
+	type Problem,
+	type Project,
+	type Scope,
+	type Section,
+} from './project.js';
 
 type Declaration = {
 	readonly id: string;
@@ -617,10 +627,14 @@ async function applyPeerChecks(
 					};
 				} catch (error) {
 					signal.throwIfAborted();
-					report.problems.push({
-						project: finding.project,
-						message: `${finding.package}: Peer dependency check failed: ${errorMessage(error)}`,
-					});
+					report.problems.push(
+						problem({
+							project: finding.project,
+							code: 'peer-check-failed',
+							message: `${finding.package}: Peer dependency check failed: ${errorMessage(error)}`,
+							suggestion: 'Review peer dependency requirements or retry the scan.',
+						}),
+					);
 					if (finding.status === 'update') {
 						report.findings[index] = {
 							...finding,
@@ -713,7 +727,14 @@ function taskQueue(
 				}
 			} catch (error) {
 				signal.throwIfAborted();
-				report.problems.push({project: project.path, message: `${declaration.package}: ${errorMessage(error)}`});
+				report.problems.push(
+					problem({
+						project: project.path,
+						code: 'package-scan-failed',
+						message: `${declaration.package}: ${errorMessage(error)}`,
+						suggestion: 'Check the package registry and lockfile, or exclude an unrelated fixture directory.',
+					}),
+				);
 			}
 		});
 	});
@@ -752,7 +773,14 @@ export async function scan(
 			try {
 				locks.set(scope, await readLock(scope));
 			} catch (error) {
-				problems.push({project: scope.path, message: errorMessage(error)});
+				problems.push(
+					problem({
+						project: scope.path,
+						code: 'scan-lockfile',
+						message: errorMessage(error),
+						suggestion: 'Repair or regenerate the lockfile, or exclude an unrelated fixture directory.',
+					}),
+				);
 			}
 			try {
 				policies.set(
@@ -760,7 +788,14 @@ export async function scan(
 					scope.manager === 'pnpm' ? await readPolicy(scope, signal, scanOptions.defaultMinimumReleaseAge) : noReleaseAgePolicy,
 				);
 			} catch (error) {
-				problems.push({project: scope.path, message: errorMessage(error)});
+				problems.push(
+					problem({
+						project: scope.path,
+						code: 'scan-policy',
+						message: errorMessage(error),
+						suggestion: 'Correct the package manager policy configuration and refresh.',
+					}),
+				);
 			}
 		}),
 	);

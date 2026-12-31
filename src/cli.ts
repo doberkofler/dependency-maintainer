@@ -17,7 +17,7 @@ import {listRepositories} from './github.js';
 import {renderFleetReport, renderFleetText} from './html.js';
 import {sendMail} from './mail.js';
 import {describe, plain, print, showInventory, showReport, writeHtml, writeReport} from './output.js';
-import {discover, portablePath, type Inventory} from './project.js';
+import {blockingProblems, discover, portablePath, type Inventory} from './project.js';
 import {isUpdate, scan, type Report} from './scan.js';
 import {announceReport, openBrowserUrl} from './terminal.js';
 import {startDashboardServer} from './webServer.js';
@@ -68,7 +68,7 @@ async function updateCommand(
 			missing.length === 1
 				? `No current finding with ID ${missing[0]}. Run check for current IDs.`
 				: `No current findings with IDs ${missing.join(', ')}. Run check for current IDs.`;
-		if (!report.problems.length) {
+		if (blockingProblems(report.problems).length === 0) {
 			throw new Error(message);
 		}
 		console.error(plain(message));
@@ -76,7 +76,7 @@ async function updateCommand(
 	const specific = ids.length > 0;
 	const updates = selected.filter(isUpdate);
 	const excluded = selected.filter((item) => !isUpdate(item) && (specific || item.status !== 'unsupported'));
-	const canApply = report.problems.length === 0;
+	const canApply = blockingProblems(report.problems).length === 0;
 	if (options.apply && !canApply) {
 		console.error('Updates were not applied because the scan was incomplete.');
 	}
@@ -332,7 +332,7 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 	signal.throwIfAborted();
 	if (command === 'discover') {
 		showInventory(inventory, values.json ?? false);
-		return inventory.problems.length ? 2 : 0;
+		return blockingProblems(inventory.problems).length > 0 ? 2 : 0;
 	}
 	const project = values.project === undefined ? undefined : portablePath(root, resolve(root, values.project));
 	const report = await scan(inventory, project, config, signal, defaultReleaseAge(values));
@@ -342,18 +342,18 @@ async function main(args: readonly string[], signal: AbortSignal): Promise<numbe
 	if (command === 'explain') {
 		const id = commandArguments[0];
 		const finding = report.findings.find((item) => item.id === id);
-		if (!finding && !report.problems.length) {
+		if (!finding && blockingProblems(report.problems).length === 0) {
 			throw new Error(`No current finding with ID ${id}. Run check for current IDs.`);
 		}
 		showReport({...report, findings: finding ? [finding] : []}, values.json ?? false);
-		return report.problems.length ? 2 : 0;
+		return blockingProblems(report.problems).length > 0 ? 2 : 0;
 	}
 	const saved = htmlPath === undefined ? undefined : await writeReport(htmlPath, report, root);
 	showReport(report, values.json ?? false);
 	if (saved !== undefined) {
 		await announceReport(saved, values.open ?? false, signal);
 	}
-	return report.problems.length ? 2 : 0;
+	return blockingProblems(report.problems).length > 0 ? 2 : 0;
 }
 
 const controller = new AbortController();

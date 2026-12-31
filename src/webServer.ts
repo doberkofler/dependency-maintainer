@@ -44,7 +44,21 @@ const deferBody = z.strictObject({
 	reason: z.string(),
 });
 const removeDeferBody = z.strictObject({repository: z.string().min(1), index: z.number().int().nonnegative()});
-const excludeBody = z.strictObject({repository: z.string().min(1), path: z.string().min(1)});
+const excludeBody = z
+	.strictObject({
+		repository: z.string().min(1),
+		path: z.string().min(1).optional(),
+		paths: z.array(z.string().min(1)).min(1).optional(),
+	})
+	.refine((value) => (value.path === undefined ? value.paths !== undefined : value.paths === undefined), {
+		message: 'Provide either path or paths.',
+	});
+const removeExcludeBody = z.strictObject({repository: z.string().min(1), path: z.string().min(1)});
+const replaceExcludeBody = z.strictObject({
+	repository: z.string().min(1),
+	previousPath: z.string().min(1),
+	path: z.string().min(1),
+});
 
 class HttpError extends Error {
 	readonly status: number;
@@ -221,7 +235,7 @@ export async function startDashboardServer(options: DashboardServerOptions): Pro
 			sendJson(response, 200, service.snapshot());
 			return;
 		}
-		if (method === 'POST' || method === 'DELETE') {
+		if (method === 'POST' || method === 'DELETE' || method === 'PUT') {
 			assertMutation(request);
 		}
 		if (method === 'POST' && path === '/api/refresh') {
@@ -255,9 +269,27 @@ export async function startDashboardServer(options: DashboardServerOptions): Pro
 			sendJson(response, 202, {job});
 			return;
 		}
+		if (method === 'POST' && path === '/api/exclude/preview') {
+			const body = parseSchema(excludeBody, await readJson(request));
+			const preview = await service.previewExclusions(body.repository, body.path === undefined ? (body.paths ?? []) : [body.path]);
+			sendJson(response, 200, preview);
+			return;
+		}
 		if (method === 'POST' && path === '/api/exclude') {
 			const body = parseSchema(excludeBody, await readJson(request));
-			const job = await service.exclude(body.repository, body.path);
+			const job = await service.exclude(body.repository, body.path === undefined ? (body.paths ?? []) : body.path);
+			sendJson(response, 202, {job});
+			return;
+		}
+		if (method === 'PUT' && path === '/api/exclude') {
+			const body = parseSchema(replaceExcludeBody, await readJson(request));
+			const job = await service.replaceExclude(body.repository, body.previousPath, body.path);
+			sendJson(response, 202, {job});
+			return;
+		}
+		if (method === 'DELETE' && path === '/api/exclude') {
+			const body = parseSchema(removeExcludeBody, await readJson(request));
+			const job = await service.removeExclude(body.repository, body.path);
 			sendJson(response, 202, {job});
 			return;
 		}

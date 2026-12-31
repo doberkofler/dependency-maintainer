@@ -1,6 +1,6 @@
 import {apply} from './apply.js';
 import {type Config} from './config.js';
-import {discover} from './project.js';
+import {blockingProblems, discover} from './project.js';
 import {isUpdate, scan, type Update} from './scan.js';
 
 export type UpdateSelection = {readonly id: string; readonly target?: string};
@@ -35,7 +35,7 @@ export async function updateRepository(options: RepositoryUpdateOptions): Promis
 		options.signal,
 		options.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: options.defaultMinimumReleaseAge},
 	);
-	if (report.problems.length > 0) {
+	if (blockingProblems(report.problems).length > 0) {
 		throw new Error('Repository scan is incomplete; no updates were applied.');
 	}
 	const seen = new Set<string>();

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 (2026-12-31)
+
+### Features
+
+- **discovery:** add Git-aware discovery, nested repository detection, workspace-only mode, and configurable Git-ignore and nested-repository handling.
+- **diagnostics:** add structured diagnostic codes, severities, suggestions, and non-blocking informational discovery notes; separate blocked counts from manual-review counts.
+- **dashboard:** distinguish ready, compatible, review, blocked, and problem states, move actionable diagnostics above dependency tables, remove repeated scan warnings from individual dependency rows, and remove the completed-operation history section.
+- **exclusions:** add suggested exclusion directories, batch add, edit, restore, global-rule display, and an impact preview API and modal.
+
 ## [0.2.0](https://github.com/doberkofler/dependency-maintainer/compare/v0.1.2...v0.2.0) (2026-12-08)
 
 ### Features

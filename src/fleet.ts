@@ -6,7 +6,7 @@ import {runCommand} from './command.js';
 import {errorMessage} from './config.js';
 import {type FleetConfig, checkoutDirectory, scanConfigFor, selectedByFleetConfig} from './fleetConfig.js';
 import {listRepositories, repositoryMetadata, type Repository, type RepositoryMetadata} from './github.js';
-import {discover, type Manager, type Problem} from './project.js';
+import {blockingProblems, discover, type Manager, type Problem} from './project.js';
 import {scan, type Finding} from './scan.js';
 import {
 	discoverWorkingCopies,
@@ -23,6 +23,7 @@ export type FleetTotals = {
 	readonly outdated: number;
 	readonly eligible: number;
 	readonly review: number;
+	readonly blocked: number;
 	readonly deferred: number;
 	readonly linked: number;
 	readonly unsupported: number;
@@ -91,7 +92,17 @@ export type FleetRun = {
 	readonly onProgress?: (event: FleetEvent) => void;
 };
 
-const emptyTotals: FleetTotals = {projects: 0, outdated: 0, eligible: 0, review: 0, deferred: 0, linked: 0, unsupported: 0, problems: 0};
+const emptyTotals: FleetTotals = {
+	projects: 0,
+	outdated: 0,
+	eligible: 0,
+	review: 0,
+	blocked: 0,
+	deferred: 0,
+	linked: 0,
+	unsupported: 0,
+	problems: 0,
+};
 
 /** Classifies a repository from its scan results. Blocked repositories have no actionable update or manual review. */
 export function repositoryStatus(projects: number, findings: readonly Pick<Finding, 'status'>[], problems: number): FleetStatus {
@@ -122,7 +133,8 @@ function totals(projects: number, findings: readonly Finding[], problems: number
 		projects,
 		outdated,
 		eligible: findings.filter((finding) => finding.status === 'update').length,
-		review: findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked').length,
+		review: findings.filter((finding) => finding.status === 'manual').length,
+		blocked: findings.filter((finding) => finding.status === 'blocked').length,
 		deferred: findings.filter((finding) => finding.status === 'deferred').length,
 		linked: findings.filter((finding) => finding.status === 'linked').length,
 		unsupported: findings.filter((finding) => finding.status === 'unsupported').length,
@@ -207,8 +219,9 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 			...(options.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: options.defaultMinimumReleaseAge}),
 		});
 		const problems = report.problems;
-		const summary = totals(inventory.projects.length, report.findings, problems.length);
-		const status = repositoryStatus(inventory.projects.length, report.findings, problems.length);
+		const blocking = blockingProblems(problems);
+		const summary = totals(inventory.projects.length, report.findings, blocking.length);
+		const status = repositoryStatus(inventory.projects.length, report.findings, blocking.length);
 		return {
 			...base(repository, workingCopy),
 			commit: checkout.commit,
@@ -216,7 +229,7 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 			status,
 			reason:
 				status === 'error'
-					? (problems[0]?.message ?? 'Scan incomplete.')
+					? (blocking[0]?.message ?? 'Scan incomplete.')
 					: status === 'unsupported'
 						? 'No supported npm/pnpm project.'
 						: null,
@@ -244,7 +257,15 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 			totals: {...emptyTotals, problems: 1},
 			projects: [],
 			findings: [],
-			problems: [{project: '.', message}],
+			problems: [
+				{
+					project: '.',
+					message,
+					code: 'discovery-error',
+					severity: 'error',
+					suggestion: 'Resolve the repository or working-copy error and refresh.',
+				},
+			],
 			warnings: [],
 		};
 	}
@@ -339,7 +360,7 @@ export async function runFleet(options: FleetRun): Promise<FleetReport> {
 }
 
 export function fleetProblems(report: FleetReport): number {
-	return report.repositories.reduce((count, repository) => count + repository.problems.length, 0);
+	return report.repositories.reduce((count, repository) => count + blockingProblems(repository.problems).length, 0);
 }
 
 export function fleetAttention(report: FleetReport): readonly FleetRepository[] {

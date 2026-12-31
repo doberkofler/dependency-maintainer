@@ -6,10 +6,11 @@ import {basename, dirname, join, resolve} from 'node:path';
 import {minimatch} from 'minimatch';
 import {z} from 'zod';
 
-import {commandSchema, configSchema, deferSchema, errorMessage, isMissing, type Config} from './config.js';
+import {commandSchema, configSchema, deferSchema, discoverySchema, errorMessage, isMissing, type Config} from './config.js';
 
 const scanOverrideSchema = z.strictObject({
 	exclude: z.array(z.string().min(1)).optional(),
+	discovery: discoverySchema.optional(),
 	verify: commandSchema.optional(),
 	verifyByProject: z.record(z.string(), commandSchema).optional(),
 	defer: z.array(deferSchema).optional(),
@@ -84,6 +85,7 @@ export function scanConfigFor(config: FleetConfig, repository: string): Config {
 	}
 	return {
 		exclude: [...config.scan.exclude, ...(override.exclude ?? [])],
+		discovery: override.discovery ?? config.scan.discovery,
 		verify: override.verify ?? config.scan.verify,
 		verifyByProject: {...config.scan.verifyByProject, ...(override.verifyByProject ?? {})},
 		defer: [...config.scan.defer, ...(override.defer ?? [])],
@@ -151,8 +153,8 @@ export async function addFleetDeferRule(
 	});
 }
 
-/** Adds a repository-specific directory exclusion and persists the fleet configuration. */
-export async function addFleetExcludeRule(path: string, config: FleetConfig, repository: string, pattern: string): Promise<FleetConfig> {
+/** Normalizes and validates a repository-relative exclusion pattern. */
+export function normalizeExcludePattern(pattern: string): string {
 	const normalized = pattern
 		.trim()
 		.replace(/^\.\/+/u, '')
@@ -160,8 +162,60 @@ export async function addFleetExcludeRule(path: string, config: FleetConfig, rep
 	if (normalized.length === 0 || normalized === '.' || normalized.split('/').includes('..') || normalized.startsWith('/')) {
 		throw new Error(`Invalid exclusion path: ${pattern}. Use a relative directory path inside the repository.`);
 	}
+	if (/[*?[\]{}]/u.test(normalized)) {
+		throw new Error(`Invalid exclusion path: ${pattern}. Enter a relative directory path without glob characters.`);
+	}
+	return normalized;
+}
+
+/** Returns a copy of the fleet configuration with repository-specific exclusions added. */
+export function withFleetExcludeRules(config: FleetConfig, repository: string, patterns: readonly string[]): FleetConfig {
+	const normalized = [...new Set(patterns.map(normalizeExcludePattern))];
 	const override = config.repositories.scanOverrides[repository];
-	const exclude = [...(override?.exclude ?? []).filter((item) => item !== normalized), normalized];
+	const exclude = [...new Set([...(override?.exclude ?? []), ...normalized])];
+	return {
+		...config,
+		repositories: {
+			...config.repositories,
+			scanOverrides: {
+				...config.repositories.scanOverrides,
+				[repository]: {...override, exclude},
+			},
+		},
+	};
+}
+
+/** Adds repository-specific directory exclusions and persists the fleet configuration. */
+export function addFleetExcludeRules(
+	path: string,
+	config: FleetConfig,
+	repository: string,
+	patterns: readonly string[],
+): Promise<FleetConfig> {
+	return writeFleetConfig(path, withFleetExcludeRules(config, repository, patterns));
+}
+
+/** Adds or replaces a repository-specific directory exclusion and persists the fleet configuration. */
+export function addFleetExcludeRule(path: string, config: FleetConfig, repository: string, pattern: string): Promise<FleetConfig> {
+	return addFleetExcludeRules(path, config, repository, [pattern]);
+}
+
+/** Replaces one repository-specific directory exclusion and persists the fleet configuration. */
+export function replaceFleetExcludeRule(
+	path: string,
+	config: FleetConfig,
+	repository: string,
+	previousPattern: string,
+	pattern: string,
+): Promise<FleetConfig> {
+	const previous = normalizeExcludePattern(previousPattern);
+	const replacement = normalizeExcludePattern(pattern);
+	const override = config.repositories.scanOverrides[repository];
+	const current = override?.exclude ?? [];
+	if (!current.includes(previous)) {
+		throw new Error(`Unknown exclusion rule ${previous} for ${repository}.`);
+	}
+	const exclude = [...new Set(current.map((item) => (item === previous ? replacement : item)))];
 	return writeFleetConfig(path, {
 		...config,
 		repositories: {
@@ -172,6 +226,24 @@ export async function addFleetExcludeRule(path: string, config: FleetConfig, rep
 			},
 		},
 	});
+}
+
+/** Removes one repository-specific directory exclusion and persists the fleet configuration. */
+export function removeFleetExcludeRule(path: string, config: FleetConfig, repository: string, pattern: string): Promise<FleetConfig> {
+	const normalized = normalizeExcludePattern(pattern);
+	const override = config.repositories.scanOverrides[repository];
+	const current = override?.exclude ?? [];
+	if (!override || !current.includes(normalized)) {
+		throw new Error(`Unknown exclusion rule ${normalized} for ${repository}.`);
+	}
+	const exclude = current.filter((item) => item !== normalized);
+	const scanOverrides = {...config.repositories.scanOverrides};
+	if (exclude.length === 0 && Object.keys(override).every((key) => key === 'exclude')) {
+		delete scanOverrides[repository];
+	} else {
+		scanOverrides[repository] = {...override, exclude};
+	}
+	return writeFleetConfig(path, {...config, repositories: {...config.repositories, scanOverrides}});
 }
 
 /** Removes a repository-specific defer rule by index and persists the fleet configuration. */

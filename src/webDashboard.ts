@@ -85,7 +85,7 @@ h4 { margin: 0; font-size: .92rem; font-weight: 650; }
 .connection.connecting::before { background: var(--muted); box-shadow: 0 0 0 3px var(--surface-2); }
 .connection.offline { color: var(--warn); }
 .connection.offline::before { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
-.top-actions, .selection-actions, .repo-actions, .job-actions, .row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.top-actions, .selection-actions, .repo-actions, .row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .refresh-split { position: relative; display: inline-flex; align-items: center; }
 .refresh-split #refresh-changed { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .refresh-split #refresh-toggle { padding: 7px 8px; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
@@ -101,7 +101,7 @@ button.danger { color: var(--bad); }
 button.danger:hover:not(:disabled) { border-color: var(--bad); background: var(--bad-soft); }
 button:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
 button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.overview { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1px; margin: 0 0 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--line); box-shadow: var(--shadow); overflow: hidden; }
+.overview { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; margin: 0 0 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--line); box-shadow: var(--shadow); overflow: hidden; }
 .metric { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 14px 16px 15px; background: var(--surface); }
 .metric-label { color: var(--muted); font-size: .69rem; font-weight: 650; line-height: 1.3; letter-spacing: .055em; text-transform: uppercase; }
 .metric-count { color: var(--ink); font-size: 1.55rem; font-weight: 750; line-height: 1.1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
@@ -258,6 +258,29 @@ tbody tr:hover { background: var(--surface-2); }
 .problems { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-left: 3px solid var(--bad); border-radius: 10px; background: var(--bad-soft); color: var(--ink); }
 .problems h4 { margin-bottom: 4px; color: var(--bad); }
 .problems > p { margin: 0 0 8px; }
+.problem-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.problem-heading p { margin: 2px 0 0; }
+.diagnostic-suggestion { margin: 3px 0 0; color: var(--muted); font-size: .75rem; }
+.repo-summary-metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 12px 0 4px; }
+.repo-summary-metrics span { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.repo-summary-metrics strong { font-size: 1.15rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.repo-summary-metrics small { color: var(--muted); font-size: .68rem; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
+.exclude-rules { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: .79rem; }
+.exclude-rules ul { margin: 8px 0 4px; padding-left: 20px; }
+.exclude-rules li { margin: 5px 0; }
+.scope-badge { display: inline-flex; padding: 1px 6px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: .66rem; font-weight: 650; }
+.discovery-notes { margin-top: 10px; }
+.exclusion-list { display: grid; gap: 8px; margin: 10px 0; }
+.exclusion-option { display: flex; align-items: flex-start; gap: 8px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); font-size: .8rem; }
+.exclusion-option input { margin-top: 2px; }
+.exclusion-option small { display: block; color: var(--muted); }
+.exclusion-preview { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); font-size: .8rem; }
+.exclusion-preview dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 6px 0 0; }
+.exclusion-preview dt { color: var(--muted); }
+.exclusion-preview dd { margin: 0; }
+.exclusion-rule-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 5px 0; }
+.exclusion-rule-row code { flex: 1 1 auto; }
+.modal textarea { width: 100%; min-height: 74px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: .82rem; }
 .problems details { margin: 8px 0 0; color: var(--ink); }
 .problems ul, .technical ul, .defer-rules ul { margin: 6px 0; padding-left: 20px; }
 .problem-group summary { cursor: pointer; color: var(--bad); }
@@ -266,13 +289,7 @@ tbody tr:hover { background: var(--surface-2); }
 .defer-rules { margin-top: 10px; padding: 10px 12px; border: 1px dashed var(--line-strong); border-radius: 9px; background: var(--surface-2); color: var(--muted); font-size: .79rem; }
 .defer-rules strong { color: var(--ink-2); }
 .defer-rules li { margin: 4px 0; }
-.jobs-section { margin-top: 34px; }
-.job { margin: 10px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-sm); }
-.job-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
-.job-header strong { font-size: .92rem; }
-.job progress { width: 100%; height: 6px; margin: 10px 0 4px; }
-.job p { margin: 4px 0; color: var(--muted); font-size: .79rem; }
-.job pre, .modal pre, .repository-operation pre, .problems pre { max-height: 420px; overflow: auto; margin: 10px 0 0; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--code); color: var(--ink-2); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .75rem; line-height: 1.45; white-space: pre; }
+.modal pre, .repository-operation pre, .problems pre { max-height: 420px; overflow: auto; margin: 10px 0 0; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--code); color: var(--ink-2); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .75rem; line-height: 1.45; white-space: pre; }
 .modal { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; padding: 20px; background: var(--backdrop); backdrop-filter: blur(4px); }
 .modal-card { width: min(760px, 100%); max-height: 90vh; overflow: auto; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: 0 24px 64px rgba(0, 0, 0, .35); }
 .modal-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
@@ -327,7 +344,6 @@ body.drawer-open { overflow: hidden; }
 	.operation-head button { margin-left: auto; }
 	.drawer-header { padding: 14px 16px; }
 	.drawer-body { padding: 14px 16px 24px; }
-	.jobs-section { margin-top: 26px; }
 }
 @media (max-width: 600px) {
 	.overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -344,11 +360,10 @@ const clientScript = `<script>
 	const dashboardPrompt = ${dashboardPrompt.toString()};
 	const dashboardCommands = ${dashboardCommands.toString()};
 	const dashboardCliBlockReason = ${dashboardCliBlockReason.toString()};
-	const statusLabels = {updates: 'Updates available', review: 'Needs review', blocked: 'Blocked', deferred: 'Postponed', clean: 'Up to date', unsupported: 'No npm/pnpm project', skipped: 'Skipped', error: 'Needs attention'};
+	const statusLabels = {updates: 'Updates available', review: 'Needs review', blocked: 'Blocked', deferred: 'Postponed', clean: 'Up to date', unsupported: 'No npm/pnpm project', skipped: 'Skipped', error: 'Scan incomplete'};
 	const sectionLabels = {dependencies: 'Prod', devDependencies: 'Dev', optionalDependencies: 'Optional', peerDependencies: 'Peer'};
 	const jobStatusLabels = {queued: 'Queued', running: 'Running', succeeded: 'Succeeded', failed: 'Failed', cancelled: 'Cancelled'};
 	const repositoriesEl = document.querySelector('#repositories');
-	const jobsEl = document.querySelector('#jobs');
 	const noticeEl = document.querySelector('#notice');
 	const connectionEl = document.querySelector('#connection');
 	const operationProgressEl = document.querySelector('#operation-progress');
@@ -400,6 +415,45 @@ const clientScript = `<script>
 
 	function esc(value) {
 		return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+	}
+
+	function problemSeverity(problem) {
+		return problem && problem.severity ? problem.severity : 'error';
+	}
+
+	function blockingProblems(report) {
+		return report && Array.isArray(report.problems) ? report.problems.filter((problem) => problemSeverity(problem) !== 'info') : [];
+	}
+
+	function blockingProblemCount(report) {
+		return blockingProblems(report).length;
+	}
+
+	function suggestedExclusionPath(project) {
+		const parts = String(project || '').split('/').filter(Boolean);
+		const marker = parts.findIndex((part) => ['fixtures', '__fixtures__', 'testdata', 'examples', 'templates'].includes(part));
+		return marker >= 0 ? parts.slice(0, marker + 1).join('/') : parts.join('/');
+	}
+
+	function suggestedExclusions(report) {
+		const groups = new Map();
+		for (const problem of blockingProblems(report)) {
+			if (!problem.project || problem.project === '.') {
+				continue;
+			}
+			const path = suggestedExclusionPath(problem.project);
+			if (!path) {
+				continue;
+			}
+			const entry = groups.get(path) || {path: path, count: 0, reasons: []};
+			entry.count += 1;
+			const reason = problem.message || 'Discovery problem';
+			if (!entry.reasons.includes(reason)) {
+				entry.reasons.push(reason);
+			}
+			groups.set(path, entry);
+		}
+		return [...groups.values()].sort((left, right) => right.count - left.count || left.path.localeCompare(right.path));
 	}
 
 	function formatTime(value) {
@@ -489,7 +543,7 @@ const clientScript = `<script>
 		}
 		return state.repositories
 			.filter((item) => repo === undefined || item.name === repo.name)
-			.filter((item) => item.writable && !item.busy && item.report && item.report.problems.length === 0)
+			.filter((item) => item.writable && !item.busy && item.report && blockingProblemCount(item.report) === 0)
 			.flatMap((item) =>
 				(item.report ? item.report.findings : [])
 					.filter((finding) => finding.status === 'update' && finding.target)
@@ -671,9 +725,11 @@ const clientScript = `<script>
 			blockers.push('Read-only: no writable local working copy.');
 			return blockers;
 		}
-		if (report.problems.length > 0) {
-			const count = report.problems.length;
-			blockers.push(count + ' scan problem' + (count === 1 ? '' : 's') + ' must be resolved before automatic updates. Exclude fixture or template directories to keep discovery focused.');
+		const blockingCount = blockingProblemCount(report);
+		if (blockingCount > 0) {
+			blockers.push(
+				blockingCount + ' blocking diagnostic' + (blockingCount === 1 ? '' : 's') + '. Resolve the issue or exclude unrelated directories below.',
+			);
 		}
 		const ready = report.findings.filter((finding) => finding.status === 'update').length;
 		if (blockers.length === 0 && ready === 0) {
@@ -705,37 +761,58 @@ const clientScript = `<script>
 	}
 
 	function renderProblems(report, repo) {
-		if (!report.problems.length) {
-			return '';
-		}
-		const groups = new Map();
-		for (const problem of report.problems) {
-			const cause = problemCause(problem.message);
-			const entries = groups.get(cause) || [];
-			entries.push(problem);
-			groups.set(cause, entries);
-		}
-		const sections = [...groups].map(([cause, problems]) => {
-			const items = problems.map((problem) => {
-				const prefix = problemPrefix(problem.message);
-				const subject = prefix
-					? '<code>' + esc(prefix) + '</code> in <code>' + esc(problem.project) + '</code>'
-					: '<code>' + esc(problem.project) + '</code>';
-				const exclude = problem.project !== '.'
-					? ' <button type="button" data-action="exclude" data-repository="' + esc(repo.name) + '" data-path="' + esc(problem.project) + '">Exclude path…</button>'
-					: '';
-				return '<li>' + subject + exclude + '</li>';
+		const blocking = blockingProblems(report);
+		const informational = (report.problems || []).filter((problem) => problemSeverity(problem) === 'info');
+		const renderGroup = (problems, open) => {
+			const groups = new Map();
+			for (const problem of problems) {
+				const cause = problemCause(problem.message);
+				const entries = groups.get(cause) || [];
+				entries.push(problem);
+				groups.set(cause, entries);
+			}
+			return [...groups].map(([cause, entries]) => {
+				const items = entries.map((problem) => {
+					const prefix = problemPrefix(problem.message);
+					const subject = prefix
+						? '<code>' + esc(prefix) + '</code> in <code>' + esc(problem.project) + '</code>'
+						: '<code>' + esc(problem.project) + '</code>';
+					const suggestion = problem.suggestion ? '<p class="diagnostic-suggestion">' + esc(problem.suggestion) + '</p>' : '';
+					const exclude = problem.project !== '.'
+						? ' <button type="button" data-action="exclude" data-repository="' + esc(repo.name) + '" data-path="' + esc(suggestedExclusionPath(problem.project)) + '">Review exclusion…</button>'
+						: '';
+					return '<li><div>' + subject + exclude + '</div>' + suggestion + '</li>';
+				}).join('');
+				return '<details class="problem-group"' + (open ? ' open' : '') + '><summary><strong>' + esc(cause) + '</strong> · ' + entries.length + ' location' + (entries.length === 1 ? '' : 's') + '</summary><ul>' + items + '</ul></details>';
 			}).join('');
-			return '<details class="problem-group"' + (problems.length <= 8 ? ' open' : '') + '><summary><strong>' + esc(cause) + '</strong> · ' + problems.length + ' location' + (problems.length === 1 ? '' : 's') + '</summary><ul>' + items + '</ul></details>';
-		}).join('');
-		return '<section class="problems"><h4>Scan problems (' + report.problems.length + ')</h4><p class="muted">Scan problems block automatic updates for this repository. Fix the problem or exclude unrelated fixture and template directories.</p>' + sections + '</section>';
+		};
+		const blockingHtml = blocking.length
+			? '<section class="problems"><div class="problem-heading"><h4>Scan incomplete (' + blocking.length + ' blocking diagnostic' + (blocking.length === 1 ? '' : 's') + ')</h4>'
+				+ '<button type="button" data-action="manage-exclusions" data-repository="' + esc(repo.name) + '">Manage exclusions</button></div>'
+				+ '<p class="muted">Automatic updates are unavailable until these issues are resolved. Review each issue, then exclude only unrelated fixture, template, or generated directories.</p>'
+				+ renderGroup(blocking, blocking.length <= 8)
+				+ '</section>'
+			: '';
+		const infoHtml = informational.length
+			? '<details class="technical discovery-notes"><summary>Discovery notes (' + informational.length + ')</summary>' + renderGroup(informational, false) + '</details>'
+			: '';
+		return blockingHtml + infoHtml;
 	}
 
 	function renderExcludeRules(repo) {
-		if (!repo.excludeRules || repo.excludeRules.length === 0) {
-			return '';
-		}
-		return '<div class="exclude-rules">Configured exclusions: ' + repo.excludeRules.map((rule) => '<code>' + esc(rule) + '</code>').join(' ') + '</div>';
+		const rules = repo.excludeRules || [];
+		const globalRules = repo.globalExcludeRules || [];
+		const repoHtml = rules.length
+			? '<ul>' + rules.map((rule) => '<li><code>' + esc(rule) + '</code> <span class="scope-badge">Repository</span> '
+				+ '<button type="button" data-action="edit-exclude" data-repository="' + esc(repo.name) + '" data-path="' + esc(rule) + '">Edit</button> '
+				+ '<button type="button" data-action="remove-exclude" data-repository="' + esc(repo.name) + '" data-path="' + esc(rule) + '">Restore</button></li>').join('') + '</ul>'
+			: '<p class="muted">No repository-specific exclusions.</p>';
+		const globalHtml = globalRules.length
+			? '<p class="muted">Global rules from the fleet scan configuration: ' + globalRules.map((rule) => '<code>' + esc(rule) + '</code>').join(' ') + '.</p>'
+			: '';
+		return '<section class="exclude-rules"><div class="problem-heading"><div><strong>Exclusions</strong><p class="muted">Excluded directories stay in the checkout and remain available during verification.</p></div>'
+			+ '<button type="button" data-action="manage-exclusions" data-repository="' + esc(repo.name) + '">Manage exclusions</button></div>'
+			+ repoHtml + globalHtml + '</section>';
 	}
 
 	function counts(repo) {
@@ -759,8 +836,9 @@ const clientScript = `<script>
 		if (deferred > 0) {
 			parts.push(deferred + ' postponed');
 		}
-		if (report.problems.length > 0) {
-			parts.push(report.problems.length + ' problem' + (report.problems.length === 1 ? '' : 's'));
+		const blockingCount = blockingProblemCount(report);
+		if (blockingCount > 0) {
+			parts.push(blockingCount + ' problem' + (blockingCount === 1 ? '' : 's'));
 		}
 		return parts.join(' · ') || statusLabels[report.status];
 	}
@@ -827,7 +905,7 @@ const clientScript = `<script>
 		}
 		const detailHtml = '<details class="technical"><summary>Details</summary><dl>' + details.map((row) => '<dt>' + esc(row[0]) + '</dt><dd><code>' + esc(row[1]) + '</code></dd>').join('') + '</dl></details>';
 		const actions = [];
-		const canUpdate = finding.status === 'update' && repo.writable && !repo.busy && report.problems.length === 0 && finding.target;
+		const canUpdate = finding.status === 'update' && repo.writable && !repo.busy && blockingProblemCount(report) === 0 && finding.target;
 		let rowBlocker = '';
 		if (finding.status === 'update' && !canUpdate) {
 			const blockers = updateBlockers(repo);
@@ -840,13 +918,20 @@ const clientScript = `<script>
 		if (canPostpone) {
 			actions.push('<button type="button" data-action="postpone" data-repository="' + esc(repo.name) + '" data-id="' + esc(finding.id) + '">Postpone</button>');
 		}
-		const action = finding.status === 'update' ? 'Update' : finding.status === 'manual' ? 'Review' : finding.status === 'blocked' ? 'Blocked' : finding.status;
+		const action = finding.status === 'update'
+			? (canUpdate ? 'Ready' : 'Compatible')
+			: finding.status === 'manual'
+				? 'Review'
+				: finding.status === 'blocked'
+					? 'Blocked'
+					: finding.status;
+		const showRowBlocker = rowBlocker && blockingProblemCount(report) === 0;
 		return '<tr>'
 			+ '<td class="select-cell">' + selector + '</td>'
 			+ '<th scope="row" class="package-cell">' + esc(finding.package) + '<small>' + esc(sectionLabels[finding.section] || finding.section) + '</small></th>'
 			+ '<td class="versions-cell">' + versions + '</td>'
 			+ '<td class="action-cell"><span class="action action-' + esc(finding.status) + '">' + esc(action) + '</span><p class="reason">' + esc(finding.reason) + '</p>'
-			+ (rowBlocker ? '<p class="row-blocker">' + esc(rowBlocker) + '</p>' : '')
+			+ (showRowBlocker ? '<p class="row-blocker">' + esc(rowBlocker) + '</p>' : '')
 			+ (actions.length ? '<div class="row-actions">' + actions.join('') + '</div>' : '')
 			+ detailHtml + '</td></tr>';
 	}
@@ -975,7 +1060,7 @@ const clientScript = `<script>
 		const selectableCount = selectableFindings(repo).length;
 		const review = report ? report.findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked').length : 0;
 		const updates = report ? report.totals.eligible : 0;
-		const problems = report ? report.problems.length : 0;
+		const problems = report ? blockingProblemCount(report) : 0;
 		const numberCell = (value) => (value > 0 ? String(value) : '<span class="muted">—</span>');
 		const tags = [
 			...(repo.private ? ['private'] : []),
@@ -1009,7 +1094,8 @@ const clientScript = `<script>
 		const repoPayload = selectedPayloads().filter((item) => item.repository === repo.name);
 		const repoCliBlocked = dashboardCliBlockReason(repoPayload) !== '';
 		const canRefresh = report ? report.status !== 'skipped' : true;
-		const canUpdateRepo = repo.writable && !repo.busy && report && report.problems.length === 0 && eligible.length > 0;
+		const canUpdateRepo = repo.writable && !repo.busy && report && blockingProblemCount(report) === 0 && eligible.length > 0;
+
 		const canInspect = repo.localPath !== null && repo.localReady && report !== null && report.projects.length > 0 && !repo.busy;
 		const meta = [
 			report ? esc(report.defaultBranch) : '',
@@ -1019,6 +1105,20 @@ const clientScript = `<script>
 			...(repo.fork ? ['fork'] : []),
 			...(report && report.checks !== 'none' ? ['CI ' + esc(report.checks)] : []),
 		].filter(Boolean);
+		const blockingCount = report ? blockingProblemCount(report) : 0;
+		const reviewCount = report ? report.findings.filter((finding) => finding.status === 'manual').length : 0;
+		const blockedCount = report ? report.findings.filter((finding) => finding.status === 'blocked').length : 0;
+		const compatibleCount = report ? report.findings.filter((finding) => finding.status === 'update').length : 0;
+		const readyCount = report && blockingCount === 0 && repo.writable && !repo.busy ? compatibleCount : 0;
+		const summaryMetrics = report
+			? '<div class="repo-summary-metrics" aria-label="Repository dependency summary">'
+				+ '<span><strong>' + readyCount + '</strong><small>Ready</small></span>'
+				+ '<span><strong>' + Math.max(0, compatibleCount - readyCount) + '</strong><small>Compatible</small></span>'
+				+ '<span><strong>' + reviewCount + '</strong><small>Review</small></span>'
+				+ '<span><strong>' + blockedCount + '</strong><small>Blocked</small></span>'
+				+ '<span><strong>' + blockingCount + '</strong><small>Problems</small></span>'
+				+ '</div>'
+			: '';
 		const readiness = blockers.length
 			? '<div class="repo-blockers"><strong>' + (eligible.length > 0 ? 'Automatic updates temporarily unavailable' : 'Automatic updates unavailable') + '</strong><ul>' + blockers.map((blocker) => '<li>' + esc(blocker) + '</li>').join('') + '</ul></div>'
 			: eligible.length > 0
@@ -1048,11 +1148,12 @@ const clientScript = `<script>
 			+ '<button type="button" data-action="copy-repo-ai" data-repository="' + esc(repo.name) + '"' + (repoPayload.length ? '' : ' disabled') + '>Copy AI prompt</button>'
 			+ '<button type="button" data-action="copy-repo-cli" data-repository="' + esc(repo.name) + '"' + (repoPayload.length && !repoCliBlocked ? '' : ' disabled') + '>Copy CLI commands</button>'
 			+ '</div></div>'
+			+ summaryMetrics
 			+ readiness
-			+ renderDeferRules(repo)
-			+ renderExcludeRules(repo)
-			+ renderProjects(repo)
 			+ (report ? renderProblems(report, repo) : '')
+			+ renderProjects(repo)
+			+ renderExcludeRules(repo)
+			+ renderDeferRules(repo)
 			+ warnings + renderMetadata(repo)
 			+ '</section>';
 	}
@@ -1204,43 +1305,6 @@ const clientScript = `<script>
 		}).join('');
 	}
 
-	function renderJob(job) {
-		const active = job.status === 'queued' || job.status === 'running';
-		const total = Math.max(1, job.progress.total);
-		const progress = '<progress max="' + total + '" value="' + Math.min(job.progress.completed, total) + '" aria-label="Operation progress"></progress>';
-		const actions = [];
-		if (active) {
-			actions.push('<button type="button" class="danger" data-action="cancel-job" data-job="' + esc(job.id) + '">Cancel</button>');
-		}
-		if (job.status === 'failed' || job.status === 'cancelled') {
-			actions.push('<button type="button" data-action="retry-job" data-job="' + esc(job.id) + '">Retry</button>');
-		}
-		const failures = job.result && job.result.failures.length
-			? '<div class="problems"><strong>Failed repositories</strong><ul>' + job.result.failures.map((failure) => '<li><strong>' + esc(failure.repository) + '</strong>: ' + formatFailureMessage(failure.message) + '</li>').join('') + '</ul></div>'
-			: '';
-		const files = job.result && job.result.changedFiles.length
-			? '<p class="muted">Changed: ' + job.result.changedFiles.map((file) => '<code>' + esc(file.repository + ': ' + file.path) + '</code>').join(' ') + '</p>'
-			: '';
-		const logs = job.logs.length
-			? '<details class="technical"><summary>Logs (' + job.logs.length + ')</summary><pre>' + esc(job.logs.join('\\n')) + '</pre></details>'
-			: '';
-		const activeNames = job.progress.active || [];
-		const activity = activeNames.length ? activeNames.join(', ') : job.progress.current || '';
-		return '<article class="job"><div class="job-header"><div><strong>' + esc(job.label) + '</strong> <span class="status status-' + esc(job.status) + '">' + esc(jobStatusLabels[job.status]) + '</span></div><div class="job-actions">' + actions.join('') + '</div></div>'
-			+ progress
-			+ '<p class="muted">' + esc(job.message || jobStatusLabels[job.status]) + (activity && active ? ' · ' + esc(activity) : '') + ' · ' + esc(formatTime(job.createdAt)) + '</p>'
-			+ failures + files + logs + '</article>';
-	}
-
-	function renderJobs() {
-		const finished = state.jobs.filter((job) => job.status !== 'queued' && job.status !== 'running');
-		if (!finished.length) {
-			jobsEl.innerHTML = '<p class="muted">' + (state.jobs.length ? 'Active operations are shown above.' : 'No operations yet.') + '</p>';
-			return;
-		}
-		jobsEl.innerHTML = finished.map(renderJob).join('');
-	}
-
 	function syncSelection() {
 		if (!state) {
 			return;
@@ -1333,7 +1397,8 @@ const clientScript = `<script>
 		const values = {
 			repositories: state.repositories.length,
 			updates: findings.filter((finding) => finding.status === 'update').length,
-			review: findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked').length,
+			review: findings.filter((finding) => finding.status === 'manual').length,
+			blocked: findings.filter((finding) => finding.status === 'blocked').length,
 			deferred: findings.filter((finding) => finding.status === 'deferred').length,
 			errors: reports.filter((report) => report.status === 'error').length,
 			active: activeRepositories,
@@ -1341,6 +1406,7 @@ const clientScript = `<script>
 		document.querySelector('#metric-repositories').textContent = String(values.repositories);
 		document.querySelector('#metric-updates').textContent = String(values.updates);
 		document.querySelector('#metric-review').textContent = String(values.review);
+		document.querySelector('#metric-blocked').textContent = String(values.blocked);
 		document.querySelector('#metric-deferred').textContent = String(values.deferred);
 		document.querySelector('#metric-errors').textContent = String(values.errors);
 		document.querySelector('#metric-active').textContent = String(values.active);
@@ -1378,7 +1444,6 @@ const clientScript = `<script>
 				closeRepositoryDetails();
 			}
 		}
-		renderJobs();
 		syncSelection();
 	}
 
@@ -1471,19 +1536,134 @@ const clientScript = `<script>
 		});
 	}
 
+	function exclusionInputPaths() {
+		const paths = [];
+		for (const input of document.querySelectorAll('input[data-exclusion-suggestion]:checked')) {
+			paths.push(input.value);
+		}
+		const manual = document.querySelector('#exclude-paths');
+		if (manual && manual.value) {
+			for (const line of String(manual.value).split('\\n')) {
+				const value = line.trim();
+				if (value) {
+					paths.push(value);
+				}
+			}
+		}
+		return [...new Set(paths)];
+	}
+
+	function renderExclusionPreview(preview) {
+		const target = document.querySelector('#exclude-preview');
+		if (!target || !preview) {
+			return;
+		}
+		const removed = preview.removedProjects && preview.removedProjects.length
+			? preview.removedProjects.map((path) => '<code>' + esc(path) + '</code>').join(' ')
+			: 'None';
+		const remaining = preview.remainingProblems && preview.remainingProblems.length
+			? '<ul>' + preview.remainingProblems.map((problem) => '<li><code>' + esc(problem.project) + '</code>: ' + esc(problem.message) + '</li>').join('') + '</ul>'
+			: 'None';
+		target.innerHTML = '<strong>Projected impact</strong><dl>'
+			+ '<dt>Managed projects</dt><dd>' + preview.current.projects + ' → ' + preview.projected.projects + '</dd>'
+			+ '<dt>Blocking problems</dt><dd>' + preview.current.problems + ' → ' + preview.projected.problems + '</dd>'
+			+ '<dt>Projects outside discovery</dt><dd>' + removed + '</dd>'
+			+ '<dt>Remaining problems</dt><dd>' + remaining + '</dd>'
+			+ '</dl>';
+		target.hidden = false;
+	}
+
+	async function previewExclusions(repoName) {
+		const paths = exclusionInputPaths();
+		if (!paths.length) {
+			setNotice('Select or enter at least one exclusion path.', 'error');
+			return;
+		}
+		const target = document.querySelector('#exclude-preview');
+		if (target) {
+			target.hidden = false;
+			target.innerHTML = '<p class="muted">Calculating discovery impact…</p>';
+		}
+		try {
+			const preview = await api('/api/exclude/preview', {method: 'POST', body: {repository: repoName, paths: paths}});
+			renderExclusionPreview(preview);
+		} catch (error) {
+			if (target) {
+				target.innerHTML = '<p class="modal-error">' + esc(error instanceof Error ? error.message : String(error)) + '</p>';
+			}
+		}
+	}
+
+	function openManageExclusions(repoName, defaultPath) {
+		const repo = repoByName(repoName);
+		if (!repo) {
+			return;
+		}
+		const rules = repo.excludeRules || [];
+		const rulesHtml = rules.length
+			? rules.map((rule) => '<div class="exclusion-rule-row"><code>' + esc(rule) + '</code>'
+				+ '<button type="button" data-action="edit-exclude" data-repository="' + esc(repoName) + '" data-path="' + esc(rule) + '">Edit</button>'
+				+ '<button type="button" data-action="remove-exclude" data-repository="' + esc(repoName) + '" data-path="' + esc(rule) + '">Restore</button></div>').join('')
+			: '<p class="muted">No repository-specific exclusions are configured.</p>';
+		const suggestions = repo.report ? suggestedExclusions(repo.report) : [];
+		const suggestionHtml = suggestions.length
+			? '<div class="exclusion-list">' + suggestions.map((suggestion) => {
+				const already = rules.some((rule) => suggestion.path === rule || suggestion.path.startsWith(rule + '/'));
+				return '<label class="exclusion-option"><input type="checkbox" data-exclusion-suggestion value="' + esc(suggestion.path) + '"' + (already ? ' checked disabled' : '') + '>'
+					+ '<span><code>' + esc(suggestion.path) + '</code> · ' + suggestion.count + ' problem' + (suggestion.count === 1 ? '' : 's')
+					+ '<small>' + esc(suggestion.reasons.join(' · ')) + '</small></span></label>';
+			}).join('') + '</div>'
+			: '<p class="muted">No suggested exclusions. This diagnostic cannot be resolved by excluding a directory.</p>';
+		const initial = String(defaultPath || '').replace(/^\\.\\/+/u, '').replace(/\\/+$/u, '');
+		const html = '<p>Excluded directories are skipped only during dependency discovery in <strong>' + esc(repoName) + '</strong>. They remain in the checkout and are still available during verification and staging.</p>'
+			+ '<h4>Configured repository exclusions</h4>' + rulesHtml
+			+ '<h4>Suggested exclusions</h4>' + suggestionHtml
+			+ '<label for="exclude-paths">Additional relative directory paths (one per line)</label>'
+			+ '<textarea id="exclude-paths" autocomplete="off">' + esc(initial) + '</textarea>'
+			+ '<p class="muted">Paths are relative to the repository root. Glob characters are not accepted here.</p>'
+			+ '<div class="repo-actions"><button type="button" data-action="preview-exclusions" data-repository="' + esc(repoName) + '">Preview impact</button></div>'
+			+ '<div id="exclude-preview" class="exclusion-preview" hidden></div>';
+		openModal('Manage discovery exclusions', html, {
+			confirmLabel: 'Save and refresh',
+			onConfirm: async () => {
+				const paths = exclusionInputPaths();
+				if (!paths.length) {
+					throw new Error('Select or enter at least one exclusion path.');
+				}
+				const result = await api('/api/exclude', {method: 'POST', body: {repository: repoName, paths: paths}});
+				acceptQueuedJob(result);
+				setNotice(paths.length + ' exclusion' + (paths.length === 1 ? '' : 's') + ' saved. Refreshing ' + repoName + '.', 'ok');
+			},
+		});
+	}
+
 	function openExclude(repoName, defaultPath) {
-		const path = String(defaultPath || '').replace(/^\\.\\/+/u, '').replace(/\\/+$/u, '');
-		const html = '<p>Exclude a fixture, template, or generated directory from fleet discovery in <strong>' + esc(repoName) + '</strong>. The repository is refreshed after saving.</p>'
+		openManageExclusions(repoName, defaultPath);
+	}
+
+	function openEditExclude(repoName, previousPath) {
+		const html = '<p>Change the repository-specific exclusion <code>' + esc(previousPath) + '</code>.</p>'
 			+ '<label for="exclude-path">Relative directory path inside the repository</label>'
-			+ '<input type="text" id="exclude-path" value="' + esc(path) + '" autocomplete="off">'
-			+ '<p class="muted">Use the directory that contains the reported project, for example <code>test/fixtures</code>, <code>evaluation/fixtures</code>, or <code>src/templates</code>.</p>';
-		openModal('Exclude path from scanning', html, {
-			confirmLabel: 'Save exclusion and refresh',
+			+ '<input type="text" id="exclude-path" value="' + esc(previousPath) + '" autocomplete="off">';
+		openModal('Edit discovery exclusion', html, {
+			confirmLabel: 'Save and refresh',
 			onConfirm: async () => {
 				const value = document.querySelector('#exclude-path').value.trim();
-				const result = await api('/api/exclude', {method: 'POST', body: {repository: repoName, path: value}});
+				const result = await api('/api/exclude', {method: 'PUT', body: {repository: repoName, previousPath: previousPath, path: value}});
 				acceptQueuedJob(result);
-				setNotice('Exclusion saved. Refreshing ' + repoName + '.', 'ok');
+				setNotice('Exclusion updated. Refreshing ' + repoName + '.', 'ok');
+			},
+		});
+	}
+
+	function confirmRemoveExclude(repoName, path) {
+		openModal('Restore excluded directory', '<p>Remove the exclusion <code>' + esc(path) + '</code> and rediscover projects under it in <strong>' + esc(repoName) + '</strong>?</p>', {
+			confirmLabel: 'Restore and refresh',
+			danger: true,
+			onConfirm: async () => {
+				const result = await api('/api/exclude', {method: 'DELETE', body: {repository: repoName, path: path}});
+				acceptQueuedJob(result);
+				setNotice('Exclusion removed. Refreshing ' + repoName + '.', 'ok');
 			},
 		});
 	}
@@ -1647,7 +1827,7 @@ const clientScript = `<script>
 		selected = new Map();
 		for (const repo of state.repositories) {
 			for (const finding of selectableFindings(repo)) {
-				if (finding.status === 'update' && repo.writable && !repo.busy && repo.report && repo.report.problems.length === 0) {
+				if (finding.status === 'update' && repo.writable && !repo.busy && repo.report && blockingProblemCount(repo.report) === 0) {
 					setFindingsSelection(repo, [finding], true);
 				}
 			}
@@ -1743,6 +1923,14 @@ const clientScript = `<script>
 			openUpdateConfirmation(updateSelections(repoByName(repoName)));
 		} else if (action === 'exclude' && repoName && target.dataset.path) {
 			openExclude(repoName, target.dataset.path);
+		} else if (action === 'manage-exclusions' && repoName) {
+			openManageExclusions(repoName, '');
+		} else if (action === 'edit-exclude' && repoName && target.dataset.path) {
+			openEditExclude(repoName, target.dataset.path);
+		} else if (action === 'remove-exclude' && repoName && target.dataset.path) {
+			confirmRemoveExclude(repoName, target.dataset.path);
+		} else if (action === 'preview-exclusions' && repoName) {
+			void previewExclusions(repoName);
 		} else if (action === 'update-one' && repoName && target.dataset.id && target.dataset.target) {
 			openUpdateConfirmation([{repository: repoName, id: target.dataset.id, target: target.dataset.target, status: 'update'}]);
 		} else if (action === 'postpone' && repoName && target.dataset.id) {
@@ -1782,17 +1970,7 @@ const clientScript = `<script>
 	drawerBody.addEventListener('change', handleRepositoryChange);
 	repositoriesEl.addEventListener('click', handleRepositoryClick);
 	drawerBody.addEventListener('click', handleRepositoryClick);
-	jobsEl.addEventListener('click', (event) => {
-		const target = event.target instanceof Element ? event.target.closest('button[data-action]') : null;
-		if (!target || !target.dataset.job) {
-			return;
-		}
-		if (target.dataset.action === 'cancel-job') {
-			void cancelJob(target.dataset.job);
-		} else if (target.dataset.action === 'retry-job') {
-			void retryJob(target.dataset.job);
-		}
-	});
+	modalBody.addEventListener('click', handleRepositoryClick);
 	operationProgressEl.addEventListener('click', (event) => {
 		const target = event.target instanceof Element ? event.target.closest('button[data-action="cancel-job"]') : null;
 		if (target && target.dataset.job) {
@@ -1885,6 +2063,7 @@ export function renderWebDashboard(token: string): string {
 	<span class="metric"><span class="metric-label">Repositories</span><strong id="metric-repositories" class="metric-count">0</strong></span>
 	<span class="metric"><span class="metric-label">Compatible updates</span><strong id="metric-updates" class="metric-count">0</strong></span>
 	<span class="metric"><span class="metric-label">Manual review</span><strong id="metric-review" class="metric-count">0</strong></span>
+	<span class="metric"><span class="metric-label">Blocked</span><strong id="metric-blocked" class="metric-count">0</strong></span>
 	<span class="metric"><span class="metric-label">Postponed</span><strong id="metric-deferred" class="metric-count">0</strong></span>
 	<span class="metric"><span class="metric-label">Scan errors</span><strong id="metric-errors" class="metric-count">0</strong></span>
 	<span class="metric"><span class="metric-label">Active repositories</span><strong id="metric-active" class="metric-count">0</strong></span>
@@ -1934,10 +2113,6 @@ export function renderWebDashboard(token: string): string {
 <section class="repositories-section" aria-labelledby="repositories-title">
 	<div class="section-heading"><h2 id="repositories-title">Repositories</h2></div>
 	<div id="repositories" aria-label="Repositories"><p class="muted">Loading repositories…</p></div>
-</section>
-<section class="jobs-section" aria-labelledby="operations-title">
-	<h2 id="operations-title">Operation history</h2>
-	<div id="jobs"><p class="muted">No operations yet.</p></div>
 </section>
 </main>
 <div id="repository-drawer" class="drawer" hidden>

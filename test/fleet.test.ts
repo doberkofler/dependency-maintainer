@@ -645,7 +645,15 @@ test('fleet applies repository scan overrides and reports each problem once', as
 	assert.equal(sample.status, 'updates');
 	assert.deepEqual(sample.problems, []);
 	assert.equal(privateRepository.status, 'error');
-	assert.deepEqual(privateRepository.problems, [{project: 'test/fixtures/broken', message: 'No npm or pnpm manager evidence.'}]);
+	assert.deepEqual(privateRepository.problems, [
+		{
+			project: 'test/fixtures/broken',
+			code: 'unsupported-manager',
+			severity: 'error',
+			message: 'No npm or pnpm manager evidence.',
+			suggestion: 'Declare packageManager or a supported lockfile, or exclude an unrelated fixture or template directory.',
+		},
+	]);
 });
 
 test('fleet inventory reports private, archived, and fork state without cloning', async (context) => {

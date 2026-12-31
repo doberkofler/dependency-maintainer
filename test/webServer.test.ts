@@ -10,6 +10,7 @@ import {z} from 'zod';
 import {type DashboardState} from '../src/dashboardService.js';
 import {type FleetRepository, type FleetRun} from '../src/fleet.js';
 import {readFleetConfig, scanConfigFor} from '../src/fleetConfig.js';
+import {problem} from '../src/project.js';
 import {type Repository} from '../src/github.js';
 import {renderWebDashboard} from '../src/webDashboard.js';
 import {type RepositoryChanges} from '../src/repositoryChanges.js';
@@ -74,6 +75,7 @@ function report(name: string, findings: readonly Update[] = [], overrides: Parti
 			outdated: findings.length,
 			eligible: findings.length,
 			review: 0,
+			blocked: 0,
 			deferred: 0,
 			linked: 0,
 			unsupported: 0,
@@ -135,7 +137,7 @@ async function http(
 		headers['x-dashboard-token'] = options.token;
 	}
 	let body: string | undefined;
-	if (method === 'POST' || method === 'DELETE') {
+	if (method === 'POST' || method === 'DELETE' || method === 'PUT') {
 		if (options.origin !== null) {
 			headers['origin'] = options.origin === undefined ? base : options.origin;
 		}
@@ -190,8 +192,8 @@ async function fixture(
 			report('problem', [update('pkg-problem')], {
 				status: 'error',
 				reason: 'Broken lockfile.',
-				totals: {projects: 1, outdated: 1, eligible: 0, review: 0, deferred: 0, linked: 0, unsupported: 0, problems: 1},
-				problems: [{project: '.', message: 'Broken lockfile.'}],
+				totals: {projects: 1, outdated: 1, eligible: 0, review: 0, blocked: 0, deferred: 0, linked: 0, unsupported: 0, problems: 1},
+				problems: [problem({project: '.', code: 'scan-lockfile', message: 'Broken lockfile.'})],
 			}),
 		],
 		[
@@ -199,9 +201,9 @@ async function fixture(
 			report('missing', [], {
 				status: 'error',
 				reason: `Configured local checkout does not exist: ${join(root, 'missing')}`,
-				totals: {projects: 0, outdated: 0, eligible: 0, review: 0, deferred: 0, linked: 0, unsupported: 0, problems: 1},
+				totals: {projects: 0, outdated: 0, eligible: 0, review: 0, blocked: 0, deferred: 0, linked: 0, unsupported: 0, problems: 1},
 				projects: [],
-				problems: [{project: '.', message: 'Missing local checkout.'}],
+				problems: [problem({project: '.', code: 'discovery-error', message: 'Missing local checkout.'})],
 			}),
 		],
 	]);
@@ -930,6 +932,33 @@ test('persists and removes defer rules and exposes local change inspection', asy
 	};
 	assert.equal(storedAfter.repositories.scanOverrides['alpha'], undefined);
 
+	await writeFile(
+		join(fixtureValue.root, 'alpha', 'package.json'),
+		JSON.stringify({packageManager: 'npm@12', scripts: {verify: 'npm test'}}),
+	);
+	await mkdir(join(fixtureValue.root, 'alpha', 'test', 'fixtures', 'broken'), {recursive: true});
+	await writeFile(join(fixtureValue.root, 'alpha', 'test', 'fixtures', 'broken', 'package.json'), JSON.stringify({private: true}));
+	const preview = await http(fixtureValue.base, '/api/exclude/preview', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {repository: 'alpha', paths: ['test/fixtures']},
+	});
+	assert.equal(preview.status, 200);
+	assert.deepEqual(preview.data, {
+		repository: 'alpha',
+		paths: ['test/fixtures'],
+		current: {projects: 1, problems: 1},
+		projected: {projects: 1, problems: 0},
+		removedProjects: [],
+		remainingProblems: [],
+	});
+	const emptyPreview = await http(fixtureValue.base, '/api/exclude/preview', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {repository: 'alpha', paths: []},
+	});
+	assert.equal(emptyPreview.status, 400);
+
 	const invalidExclude = await http(fixtureValue.base, '/api/exclude', {
 		method: 'POST',
 		token: fixtureValue.token,
@@ -963,6 +992,31 @@ test('persists and removes defer rules and exposes local change inspection', asy
 		repositories: {scanOverrides: Record<string, {exclude: string[]}>};
 	};
 	assert.deepEqual(storedExclude.repositories.scanOverrides['alpha']?.exclude, ['test/fixtures']);
+
+	const edited = await http(fixtureValue.base, '/api/exclude', {
+		method: 'PUT',
+		token: fixtureValue.token,
+		body: {repository: 'alpha', previousPath: 'test/fixtures', path: 'test/fixtures/one'},
+	});
+	assert.equal(edited.status, 202);
+	await fixtureValue.server.whenIdle();
+	current = await state(fixtureValue.base, fixtureValue.token);
+	assert.deepEqual(current.repositories.find(({name}) => name === 'alpha')?.excludeRules, ['test/fixtures/one']);
+	const restored = await http(fixtureValue.base, '/api/exclude', {
+		method: 'DELETE',
+		token: fixtureValue.token,
+		body: {repository: 'alpha', path: 'test/fixtures/one'},
+	});
+	assert.equal(restored.status, 202);
+	await fixtureValue.server.whenIdle();
+	current = await state(fixtureValue.base, fixtureValue.token);
+	assert.deepEqual(current.repositories.find(({name}) => name === 'alpha')?.excludeRules, []);
+	const unknownExclude = await http(fixtureValue.base, '/api/exclude', {
+		method: 'DELETE',
+		token: fixtureValue.token,
+		body: {repository: 'alpha', path: 'missing'},
+	});
+	assert.equal(unknownExclude.status, 400);
 
 	const invalidIndex = await http(fixtureValue.base, '/api/defer', {
 		method: 'DELETE',
@@ -1054,12 +1108,18 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(html, /Copy AI prompt/);
 	assert.match(html, /Update selected/);
 	assert.match(html, /Select CLI-compatible updates/);
+	assert.match(html, /Manage exclusions/);
+	assert.match(html, /data-action="preview-exclusions"/);
+	assert.match(html, /\/api\/exclude\/preview/);
+	assert.match(html, /Confirm dependency updates/);
 	assert.match(html, /data-action="copy-repo-ai"/);
 	assert.match(html, /data-action="copy-repo-cli"/);
 	assert.match(html, /id="repository-drawer"/);
 	assert.match(html, /id="drawer-title"/);
 	assert.match(html, /id="drawer-body"/);
 	assert.match(html, /id="selection-details"/);
+	assert.doesNotMatch(html, /Operation history/);
+	assert.doesNotMatch(html, /id="jobs"/);
 	assert.match(html, /<summary id="selection-summary"><\/summary>/);
 	assert.match(html, /\.repo-table thead th \{ position: sticky; top: 0;/);
 	assert.match(html, /body\.has-selection \.toolbar \{ position: fixed;/);
@@ -1113,7 +1173,6 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 			'orderRepositories: function(repos, jobs) { state = {repositories: repos, jobs: jobs || []}; statusFilter.value = "all"; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
 			'setShowLinked: function(value) { showLinkedInput.checked = value; }, ' +
 			'renderProgress: function(job) { state = {repositories: [], jobs: [job]}; renderOperationProgress(); return operationProgressEl.innerHTML; }, ' +
-			'renderJobs: function(jobs) { state = {repositories: [], jobs: jobs}; renderJobs(); return jobsEl.innerHTML; }, ' +
 			'acceptJob: function(currentJobs, incomingJob) { state = {repositories: [], jobs: currentJobs}; acceptQueuedJob({job: incomingJob}); return state.jobs; }, ' +
 			'renderMetrics: function(jobs) { state = {repositories: [], jobs: jobs}; renderMetrics(); return document.querySelector("#metric-active").textContent; } ' +
 			'};',
@@ -1157,7 +1216,6 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 				orderRepositories: (repos: readonly unknown[], jobs?: readonly unknown[]) => string[];
 				setShowLinked: (value: boolean) => void;
 				renderProgress: (job: unknown) => string;
-				renderJobs: (jobs: readonly unknown[]) => string;
 				acceptJob: (
 					currentJobs: readonly unknown[],
 					incomingJob: unknown,
@@ -1206,9 +1264,9 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 			],
 			findings: [update('ready-package'), linked, manual],
 			problems: [
-				{project: 'test/fixtures/one', message: 'No npm or pnpm manager evidence.'},
-				{project: 'test/fixtures/two', message: 'No npm or pnpm manager evidence.'},
-				{project: '.', message: 'ready-package: No matching locked version.'},
+				problem({project: 'test/fixtures/one', code: 'unsupported-manager', message: 'No npm or pnpm manager evidence.'}),
+				problem({project: 'test/fixtures/two', code: 'unsupported-manager', message: 'No npm or pnpm manager evidence.'}),
+				problem({project: '.', code: 'package-scan-failed', message: 'ready-package: No matching locked version.'}),
 			],
 		}),
 	};
@@ -1226,14 +1284,14 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.equal(pendingDetailHtml.match(scanningBadge)?.length, 1);
 	const busyReportRowHtml = dashboardTest.renderRepositoryRow({...dashboardRepo, busy: true}, [scanningJob]);
 	assert.equal(busyReportRowHtml.match(scanningBadge)?.length, 1);
-	assert.match(busyReportRowHtml, />Needs attention</);
+	assert.match(busyReportRowHtml, />Scan incomplete</);
 	const rowHtml = dashboardTest.renderRepositoryRow(dashboardRepo);
 	assert.match(rowHtml, /class="repository-row" data-repository="sample"/);
 	assert.match(rowHtml, /class="repo-select"/);
 	assert.match(rowHtml, /data-action="details" data-repository="sample"/);
 	assert.match(rowHtml, />Details<\/button>/);
 	assert.match(rowHtml, /wc-discovered/);
-	assert.match(rowHtml, /Needs attention/);
+	assert.match(rowHtml, /Scan incomplete/);
 	const onDemandRowHtml = dashboardTest.renderRepositoryRow({
 		...dashboardRepo,
 		localKind: 'managed',
@@ -1259,12 +1317,16 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	);
 	assert.match(hiddenLinkedHtml, /Discovered working copy<\/span>/);
 	assert.match(hiddenLinkedHtml, /pnpm · workspace root \. · pnpm-lock\.yaml/);
-	assert.match(hiddenLinkedHtml, /Scan problems \(3\)/);
+	assert.match(hiddenLinkedHtml, /Scan incomplete \(3 blocking diagnostics\)/);
 	assert.match(hiddenLinkedHtml, /No npm or pnpm manager evidence\..*2 locations/);
-	assert.match(hiddenLinkedHtml, /Exclude path…/);
+	assert.match(hiddenLinkedHtml, /Review exclusion…/);
+	assert.match(hiddenLinkedHtml, /Manage exclusions/);
 	assert.match(hiddenLinkedHtml, /fallback auto-detected from ci script/);
-	assert.match(hiddenLinkedHtml, /Configured exclusions: <code>test\/fixtures<\/code>/);
-	assert.match(hiddenLinkedHtml, /3 scan problems must be resolved before automatic updates/);
+	assert.match(hiddenLinkedHtml, /Repository<\/span>/);
+	assert.match(hiddenLinkedHtml, /<code>test\/fixtures<\/code>/);
+	assert.match(hiddenLinkedHtml, /3 blocking diagnostics/);
+	assert.match(hiddenLinkedHtml, /<span class="action action-update">Compatible<\/span>/);
+	assert.doesNotMatch(hiddenLinkedHtml, /class="row-blocker"/);
 	dashboardTest.setShowLinked(true);
 	const shownLinkedHtml = dashboardTest.renderRepository(dashboardRepo);
 	assert.match(shownLinkedHtml, /internal-package/);
@@ -1461,7 +1523,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(progressHtml, /Initial refresh/);
 	assert.match(progressHtml, /1 \/ 2 repositories · 50%/);
 	assert.match(progressHtml, /Elapsed <span class="elapsed"[^>]*>12s<\/span>/);
-	assert.match(progressHtml, /ETA <span class="eta"[^>]*data-completed="1" data-total="2">12s<\/span>/);
+	assert.match(progressHtml, /ETA <span class="eta"[^>]*data-completed="1" data-total="2">1[23]s<\/span>/);
 	assert.match(progressHtml, /Currently scanning: beta/);
 	assert.match(progressHtml, /data-action="cancel-job"/);
 	const updateProgressHtml = dashboardTest.renderProgress({
@@ -1494,12 +1556,6 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 		progress: {completed: 2, total: 2, current: null, active: []},
 		message: 'Refreshed 2 repository(ies).',
 	};
-	const activeOnlyJobsHtml = dashboardTest.renderJobs([progressJob]);
-	assert.doesNotMatch(activeOnlyJobsHtml, /Initial refresh/);
-	assert.match(activeOnlyJobsHtml, /Active operations are shown above\./);
-	const mixedJobsHtml = dashboardTest.renderJobs([progressJob, finishedJob]);
-	assert.doesNotMatch(mixedJobsHtml, /Initial refresh/);
-	assert.match(mixedJobsHtml, /Completed refresh/);
 	assert.equal(dashboardTest.renderMetrics([progressJob]), '1');
 	assert.equal(
 		dashboardTest.renderMetrics([

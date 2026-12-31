@@ -1,5 +1,7 @@
-import {readFile, readdir} from 'node:fs/promises';
-import {join, relative, sep} from 'node:path';
+import {execFile} from 'node:child_process';
+import {readFile, readdir, realpath} from 'node:fs/promises';
+import {join, posix, relative, sep} from 'node:path';
+import {promisify} from 'node:util';
 
 import {minimatch} from 'minimatch';
 import {parse} from 'yaml';
@@ -7,9 +9,54 @@ import {z} from 'zod';
 
 import {errorMessage, type Config} from './config.js';
 
+const exec = promisify(execFile);
+
 export const sections = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'] as const;
 export type Section = (typeof sections)[number];
 export type Manager = 'npm' | 'pnpm';
+
+export type ProblemSeverity = 'error' | 'warning' | 'info';
+export type ProblemCode =
+	| 'discovery-error'
+	| 'invalid-manifest'
+	| 'invalid-workspace'
+	| 'unsupported-manager'
+	| 'workspace-conflict'
+	| 'nested-repository'
+	| 'gitignored-project'
+	| 'scan-lockfile'
+	| 'scan-policy'
+	| 'package-scan-failed'
+	| 'peer-check-failed';
+
+export type Problem = {
+	readonly project: string;
+	readonly message: string;
+	readonly code: ProblemCode;
+	readonly severity: ProblemSeverity;
+	readonly suggestion: string;
+};
+
+/** Builds a structured discovery or scan diagnostic. */
+export function problem(input: Omit<Problem, 'severity' | 'suggestion'> & Partial<Pick<Problem, 'severity' | 'suggestion'>>): Problem {
+	const severity = input.severity ?? 'error';
+	const suggestion =
+		input.suggestion ??
+		(severity === 'error'
+			? 'Resolve the reported issue, or exclude an unrelated fixture, template, or generated directory.'
+			: 'No action is required unless this directory should be maintained.');
+	return {...input, severity, suggestion};
+}
+
+/** Returns whether a diagnostic blocks automatic updates. */
+export function isBlockingProblem(item: Pick<Problem, 'severity'>): boolean {
+	return (item.severity ?? 'error') !== 'info';
+}
+
+/** Filters diagnostics that block updates while preserving informational entries in reports. */
+export function blockingProblems<T extends Pick<Problem, 'severity'>>(problems: readonly T[]): T[] {
+	return problems.filter(isBlockingProblem);
+}
 
 const declarations = z.record(z.string(), z.string()).default({});
 const workspacePatterns = z.array(z.string().min(1));
@@ -59,17 +106,30 @@ export type Project = {
 	readonly scope: Scope;
 	readonly catalogReferences?: readonly CatalogReference[];
 };
-export type Problem = {readonly project: string; readonly message: string};
 export type Inventory = {readonly projects: readonly Project[]; readonly problems: readonly Problem[]};
 
-type Candidate = {
+type CandidateSeed = {
 	readonly directory: string;
 	readonly path: string;
 	readonly files: ReadonlySet<string>;
+};
+
+type Candidate = CandidateSeed & {
 	readonly manifest: Manifest;
 	readonly workspace: readonly string[] | undefined;
 	readonly catalogs: Catalogs;
 };
+
+class DiscoveryError extends Error {
+	readonly code: ProblemCode;
+	readonly suggestion: string | undefined;
+
+	constructor(code: ProblemCode, message: string, options: {readonly cause?: unknown; readonly suggestion?: string} = {}) {
+		super(message, options.cause === undefined ? undefined : {cause: options.cause});
+		this.code = code;
+		this.suggestion = options.suggestion;
+	}
+}
 
 const ignoredDirectories = new Set(['node_modules', 'bower_components', 'vendor', 'dist', 'build', 'coverage']);
 const lockfiles = {
@@ -104,18 +164,37 @@ function memberOf(path: string, patterns: readonly string[]): boolean {
 	);
 }
 
-async function readCandidate(directory: string, path: string, files: ReadonlySet<string>): Promise<Candidate> {
-	const manifest = manifestSchema.parse(JSON.parse(await readFile(join(directory, 'package.json'), 'utf8')));
+async function readCandidate(seed: CandidateSeed): Promise<Candidate> {
+	const {directory, path, files} = seed;
+	let manifest: Manifest;
+	try {
+		manifest = manifestSchema.parse(JSON.parse(await readFile(join(directory, 'package.json'), 'utf8')));
+	} catch (cause) {
+		throw new DiscoveryError('invalid-manifest', errorMessage(cause), {
+			cause,
+			suggestion: 'Correct or remove package.json, or exclude an unrelated fixture or template directory.',
+		});
+	}
 	const npm = Array.isArray(manifest.workspaces) ? manifest.workspaces : manifest.workspaces?.packages;
 	let workspace = npm;
 	let catalogs: Catalogs = {};
 	if (files.has('pnpm-workspace.yaml')) {
-		const document = pnpmWorkspaceSchema.parse(parse(await readFile(join(directory, 'pnpm-workspace.yaml'), 'utf8')) ?? {});
-		if (document.sharedWorkspaceLockfile === false) {
-			throw new Error('pnpm workspaces with separate lockfiles are unsupported.');
+		try {
+			const document = pnpmWorkspaceSchema.parse(parse(await readFile(join(directory, 'pnpm-workspace.yaml'), 'utf8')) ?? {});
+			if (document.sharedWorkspaceLockfile === false) {
+				throw new DiscoveryError('invalid-workspace', 'pnpm workspaces with separate lockfiles are unsupported.');
+			}
+			workspace = document.packages ?? ['**'];
+			catalogs = {...(document.catalogs ?? {}), ...(document.catalog === undefined ? {} : {default: document.catalog})};
+		} catch (cause) {
+			if (cause instanceof DiscoveryError) {
+				throw cause;
+			}
+			throw new DiscoveryError('invalid-workspace', errorMessage(cause), {
+				cause,
+				suggestion: 'Correct or remove pnpm-workspace.yaml, or exclude an unrelated fixture or template directory.',
+			});
 		}
-		workspace = document.packages ?? ['**'];
-		catalogs = {...(document.catalogs ?? {}), ...(document.catalog === undefined ? {} : {default: document.catalog})};
 	}
 	return {directory, path, files, manifest, workspace, catalogs};
 }
@@ -146,29 +225,167 @@ function resolveManifest(manifest: Manifest, catalogs: Catalogs | undefined): {m
 	return {manifest: resolved, catalogReferences};
 }
 
-async function walk(root: string, directory: string, config: Config, candidates: Candidate[], problems: Problem[]): Promise<void> {
+const gitProjectPathspecs = ['package.json', ':(glob)**/package.json', 'pnpm-workspace.yaml', ':(glob)**/pnpm-workspace.yaml'];
+
+async function gitProjectDirectories(root: string): Promise<ReadonlySet<string> | null> {
+	try {
+		const [{stdout: top}, resolvedRoot] = await Promise.all([
+			exec('git', ['-C', root, 'rev-parse', '--show-toplevel'], {timeout: 10_000}),
+			realpath(root),
+		]);
+		if ((await realpath(top.trim())) !== resolvedRoot) {
+			return null;
+		}
+		const {stdout} = await exec(
+			'git',
+			['-C', root, 'ls-files', '--cached', '--others', '--exclude-standard', '--', ...gitProjectPathspecs],
+			{
+				timeout: 30_000,
+				maxBuffer: 4 * 1024 * 1024,
+			},
+		);
+		const directories = new Set<string>();
+		for (const file of stdout.split('\n')) {
+			if (file.length === 0) {
+				continue;
+			}
+			directories.add(posix.dirname(file));
+		}
+		return directories;
+	} catch {
+		return null;
+	}
+}
+
+async function walk(
+	root: string,
+	directory: string,
+	config: Config,
+	seeds: CandidateSeed[],
+	problems: Problem[],
+	gitDirectories: ReadonlySet<string> | null,
+): Promise<void> {
 	const path = portablePath(root, directory);
 	try {
 		const entries = await readdir(directory, {withFileTypes: true});
+		const names = new Set(entries.map((entry) => entry.name));
 		const files = new Set(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
+		const nestedRepository = path !== '.' && names.has('.git');
+		if (nestedRepository && !config.discovery.includeNestedRepositories) {
+			problems.push(
+				problem({
+					project: path,
+					code: 'nested-repository',
+					severity: 'info',
+					message: 'Nested Git repository or worktree skipped.',
+					suggestion: 'Keep generated worktrees outside the maintained checkout or enable includeNestedRepositories.',
+				}),
+			);
+			return;
+		}
+		const applicableGitDirectories = nestedRepository ? null : gitDirectories;
 		if (files.has('package.json') || files.has('pnpm-workspace.yaml')) {
-			try {
-				candidates.push(await readCandidate(directory, path, files));
-			} catch (error) {
-				problems.push({project: path, message: errorMessage(error)});
+			if (applicableGitDirectories === null || applicableGitDirectories.has(path)) {
+				seeds.push({directory, path, files});
+			} else {
+				problems.push(
+					problem({
+						project: path,
+						code: 'gitignored-project',
+						severity: 'info',
+						message: 'Git-ignored project directory skipped.',
+						suggestion: 'No action is required. Remove the ignore rule if this project should be maintained.',
+					}),
+				);
 			}
 		}
 		for (const entry of entries) {
 			if (entry.isDirectory() && !skipDirectory(entry.name)) {
 				const child = join(directory, entry.name);
 				if (!config.exclude.some((pattern) => matches(portablePath(root, child), pattern))) {
-					await walk(root, child, config, candidates, problems);
+					await walk(root, child, config, seeds, problems, applicableGitDirectories);
 				}
 			}
 		}
 	} catch (error) {
-		problems.push({project: path, message: errorMessage(error)});
+		problems.push(
+			problem({
+				project: path,
+				code: 'discovery-error',
+				message: errorMessage(error),
+				suggestion: 'Check directory permissions, or exclude an unrelated fixture or generated directory.',
+			}),
+		);
 	}
+}
+
+function seedProblem(error: unknown, projectPath: string): Problem {
+	if (error instanceof DiscoveryError) {
+		return problem({
+			project: projectPath,
+			code: error.code,
+			message: error.message,
+			...(error.suggestion === undefined ? {} : {suggestion: error.suggestion}),
+		});
+	}
+	return problem({
+		project: projectPath,
+		code: 'invalid-manifest',
+		message: errorMessage(error),
+		suggestion: 'Correct or remove package.json, or exclude an unrelated fixture or template directory.',
+	});
+}
+
+async function parseCandidates(seeds: readonly CandidateSeed[], problems: Problem[]): Promise<Candidate[]> {
+	const candidates: Candidate[] = [];
+	for (const seed of seeds) {
+		try {
+			candidates.push(await readCandidate(seed));
+		} catch (error) {
+			problems.push(seedProblem(error, seed.path));
+		}
+	}
+	return candidates;
+}
+
+async function workspaceCandidates(seeds: readonly CandidateSeed[], problems: Problem[]): Promise<Candidate[]> {
+	const rootSeed = seeds.find((seed) => seed.path === '.');
+	if (rootSeed === undefined) {
+		return [];
+	}
+	let root: Candidate;
+	try {
+		root = await readCandidate(rootSeed);
+	} catch (error) {
+		problems.push(seedProblem(error, rootSeed.path));
+		return [];
+	}
+	const byPath = new Map<string, Candidate>([[root.path, root]]);
+	const owners: Candidate[] = root.workspace === undefined ? [] : [root];
+	const pending = new Map(seeds.filter((seed) => seed.path !== '.').map((seed) => [seed.path, seed]));
+	let changed = true;
+	while (changed) {
+		changed = false;
+		for (const [path, seed] of pending) {
+			if (
+				!owners.some((owner) => owner.workspace !== undefined && memberOf(portablePath(owner.directory, seed.directory), owner.workspace))
+			) {
+				continue;
+			}
+			try {
+				const candidate = await readCandidate(seed);
+				byPath.set(path, candidate);
+				if (candidate.workspace !== undefined) {
+					owners.push(candidate);
+				}
+				changed = true;
+			} catch (error) {
+				problems.push(seedProblem(error, path));
+			}
+			pending.delete(path);
+		}
+	}
+	return [...byPath.values()].sort((left, right) => left.path.localeCompare(right.path, 'en'));
 }
 
 function evidence(candidate: Candidate): Set<string> {
@@ -177,7 +394,9 @@ function evidence(candidate: Candidate): Set<string> {
 	if (manager !== undefined) {
 		const name = /^([a-z]+)@.+$/.exec(manager)?.[1];
 		if (!name) {
-			throw new Error(`Invalid packageManager: ${manager}`);
+			throw new DiscoveryError('invalid-manifest', `Invalid packageManager: ${manager}`, {
+				suggestion: 'Use a packageManager value such as npm@12 or pnpm@12.',
+			});
 		}
 		sources.add(name);
 	}
@@ -198,12 +417,18 @@ function createScope(candidate: Candidate, config: Config): Scope {
 	const sources = evidence(candidate);
 	const [manager] = sources;
 	if (sources.size !== 1 || (manager !== 'npm' && manager !== 'pnpm')) {
-		throw new Error(
+		throw new DiscoveryError(
+			'unsupported-manager',
 			sources.size ? `Unsupported or conflicting package managers: ${[...sources].join(', ')}` : 'No npm or pnpm manager evidence.',
+			{
+				suggestion: 'Declare packageManager or a supported lockfile, or exclude an unrelated fixture or template directory.',
+			},
 		);
 	}
 	if (manager === 'pnpm' && candidate.workspace !== undefined && !candidate.files.has('pnpm-workspace.yaml')) {
-		throw new Error('pnpm workspace must use pnpm-workspace.yaml.');
+		throw new DiscoveryError('invalid-workspace', 'pnpm workspace must use pnpm-workspace.yaml.', {
+			suggestion: 'Declare workspace membership in pnpm-workspace.yaml.',
+		});
 	}
 	const names = manager === 'pnpm' ? ['pnpm-lock.yaml'] : ['npm-shrinkwrap.json', 'package-lock.json'];
 	const lockfile = names.find((name) => candidate.files.has(name)) ?? null;
@@ -244,7 +469,9 @@ function owningWorkspace(candidate: Candidate, workspaces: readonly Candidate[])
 		const inside = path !== '.' && path !== '..' && !path.startsWith('../');
 		if (inside && workspace.workspace && memberOf(path, workspace.workspace)) {
 			if (candidate.workspace) {
-				throw new Error(`Nested workspace is also a member of ${workspace.path}.`);
+				throw new DiscoveryError('workspace-conflict', `Nested workspace is also a member of ${workspace.path}.`, {
+					suggestion: 'Remove the overlapping workspace declaration or exclude one of the projects.',
+				});
 			}
 			if (owner === candidate || owner.directory.length < workspace.directory.length) {
 				owner = workspace;
@@ -254,10 +481,15 @@ function owningWorkspace(candidate: Candidate, workspaces: readonly Candidate[])
 	return owner;
 }
 
+/** Discovers npm and pnpm projects using the configured filesystem, Git, and workspace rules. */
 export async function discover(root: string, config: Config): Promise<Inventory> {
-	const candidates: Candidate[] = [];
+	const seeds: CandidateSeed[] = [];
 	const problems: Problem[] = [];
-	await walk(root, root, config, candidates, problems);
+	const useGit = config.discovery.respectGitignore && config.discovery.mode !== 'recursive';
+	const gitDirectories = useGit ? await gitProjectDirectories(root) : null;
+	await walk(root, root, config, seeds, problems, gitDirectories);
+	const candidates =
+		config.discovery.mode === 'workspace' ? await workspaceCandidates(seeds, problems) : await parseCandidates(seeds, problems);
 	const workspaces = candidates.filter((candidate) => candidate.workspace !== undefined);
 	const scopes = new Map<Candidate, Scope>();
 	const projects: Project[] = [];
@@ -268,7 +500,11 @@ export async function discover(root: string, config: Config): Promise<Inventory>
 			scopes.set(owner, scope);
 			const memberLock = Object.keys(lockfiles).find((file) => candidate.files.has(file));
 			if (candidate !== owner && (memberLock || [...evidence(candidate)].some((manager) => manager !== scope.manager))) {
-				throw new Error(`Workspace member has independent or conflicting manager configuration (workspace: ${owner.path}).`);
+				throw new DiscoveryError(
+					'workspace-conflict',
+					`Workspace member has independent or conflicting manager configuration (workspace: ${owner.path}).`,
+					{suggestion: 'Align the member with its workspace manager or remove its independent workspace configuration.'},
+				);
 			}
 			const resolved = resolveManifest(candidate.manifest, scope.catalogs);
 			projects.push({
@@ -279,7 +515,7 @@ export async function discover(root: string, config: Config): Promise<Inventory>
 				...(resolved.catalogReferences.length === 0 ? {} : {catalogReferences: resolved.catalogReferences}),
 			});
 		} catch (error) {
-			problems.push({project: candidate.path, message: errorMessage(error)});
+			problems.push(seedProblem(error, candidate.path));
 		}
 	}
 	return {projects: projects.sort((left, right) => left.path.localeCompare(right.path, 'en')), problems};

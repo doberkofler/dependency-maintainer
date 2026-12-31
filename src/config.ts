@@ -12,8 +12,14 @@ export const deferSchema = z.strictObject({
 	to: z.string().refine((value) => validRange(value) !== null, 'Expected a semantic version or range'),
 	reason: z.string().min(1),
 });
+export const discoverySchema = z.strictObject({
+	mode: z.enum(['auto', 'workspace', 'recursive']).default('auto'),
+	respectGitignore: z.boolean().default(true),
+	includeNestedRepositories: z.boolean().default(false),
+});
 export const configSchema = z.strictObject({
 	exclude: z.array(z.string().min(1)).default([]),
+	discovery: discoverySchema.prefault({}),
 	verify: commandSchema.optional(),
 	verifyByProject: z.record(z.string(), commandSchema).default({}),
 	defer: z.array(deferSchema).default([]),
