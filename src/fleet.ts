@@ -141,7 +141,9 @@ export function repositoryStatus(projects: number, findings: readonly Pick<Findi
 }
 
 function totals(projects: number, findings: readonly Finding[], problems: number): FleetTotals {
-	const outdated = findings.filter((finding) => finding.status !== 'linked' && finding.status !== 'unsupported').length;
+	const outdated = findings.filter(
+		(finding) => finding.status !== 'linked' && finding.status !== 'unsupported' && finding.status !== 'acknowledged',
+	).length;
 	return {
 		projects,
 		outdated,

@@ -265,6 +265,7 @@ tbody tr:hover { background: var(--surface-2); }
 .action-update { color: var(--good); background: var(--good-soft); }
 .action-manual { color: var(--warn); background: var(--warn-soft); }
 .action-blocked { color: var(--bad); background: var(--bad-soft); }
+.action-acknowledged { color: var(--muted); background: var(--code); }
 .reason { margin: 5px 0 0; color: var(--muted); font-size: .77rem; }
 .row-actions { gap: 5px; margin-top: 8px; }
 .row-actions button { padding: 5px 8px; font-size: .75rem; }
@@ -981,6 +982,12 @@ const clientScript = `<script>
 				.join('<br>');
 			rows.push('<dt>Deferrals</dt><dd>' + defers + '</dd>');
 		}
+		if ((configuration.acknowledgements || []).length) {
+			const acknowledgements = configuration.acknowledgements
+				.map((entry) => '<code>' + esc(entry.rule.package) + '</code>' + (entry.rule.project ? ' in <code>' + esc(entry.rule.project) + '</code>' : '') + ' declared as <code>' + esc(entry.rule.declared) + '</code>: ' + esc(entry.rule.reason) + ' <span class="scope-badge">' + esc(originLabel(entry.origin)) + '</span>')
+				.join('<br>');
+			rows.push('<dt>Acknowledgements</dt><dd>' + acknowledgements + '</dd>');
+		}
 		return '<details class="technical repository-configuration"><summary>Effective configuration</summary><dl>' + rows.join('') + '</dl></details>';
 	}
 
@@ -1091,7 +1098,7 @@ const clientScript = `<script>
 		} else if (canUpdate) {
 			actions.push('<button type="button" class="primary" data-action="update-one" data-repository="' + esc(repo.name) + '" data-id="' + esc(finding.id) + '" data-target="' + esc(finding.target) + '">Update</button>');
 		}
-		const canPostpone = report.status !== 'skipped' && !repo.busy && finding.status !== 'linked' && finding.status !== 'unsupported';
+		const canPostpone = report.status !== 'skipped' && !repo.busy && finding.status !== 'linked' && finding.status !== 'unsupported' && finding.status !== 'acknowledged';
 		if (canPostpone) {
 			actions.push('<button type="button" data-action="postpone" data-repository="' + esc(repo.name) + '" data-id="' + esc(finding.id) + '">Postpone</button>');
 		}
@@ -1101,7 +1108,9 @@ const clientScript = `<script>
 				? 'Review'
 				: finding.status === 'blocked'
 					? 'Blocked'
-					: finding.status;
+					: finding.status === 'acknowledged'
+						? 'Acknowledged'
+						: finding.status;
 		const showRowBlocker = rowBlocker && blockingProblemCount(report) === 0;
 		return '<tr>'
 			+ '<td class="select-cell">' + selector + '</td>'

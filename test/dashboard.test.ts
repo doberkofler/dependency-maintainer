@@ -392,6 +392,7 @@ test('repositoryStatus distinguishes blocked repositories from manual review', (
 	assert.equal(repositoryStatus(1, [blocked, finding({id: '.:devDependencies:late', package: 'late', status: 'deferred'})], 0), 'blocked');
 	assert.equal(repositoryStatus(1, [blocked, manual], 0), 'review');
 	assert.equal(repositoryStatus(1, [blocked, update], 0), 'updates');
+	assert.equal(repositoryStatus(1, [finding({id: '.:dependencies:xlsx', package: 'xlsx', status: 'acknowledged'})], 0), 'clean');
 });
 
 test('renderFleetDashboard renders repository metadata, warnings, and non-attention states', () => {

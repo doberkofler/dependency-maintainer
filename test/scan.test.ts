@@ -129,6 +129,31 @@ test('invalid lock entries, local links and peer-only declarations never cause r
 	]);
 });
 
+test('acknowledges unsupported declarations only when package, declaration, and optional project match', async () => {
+	const url = 'https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz';
+	const item: Project = {
+		...project('1.0.0'),
+		manifest: {dependencies: {xlsx: url, other: url}, devDependencies: {}, optionalDependencies: {}, peerDependencies: {}},
+	};
+	const config = configSchema.parse({
+		acknowledge: [
+			{package: 'xlsx', declared: url, project: '.', reason: 'Official CDN distribution.'},
+			{package: 'other', declared: 'https://example.test/other.tgz', reason: 'Declaration differs.'},
+		],
+	});
+	const report = await scan({projects: [item], unsupported: [], problems: []}, undefined, config, SIGNAL);
+	expect(runCommand).not.toHaveBeenCalled();
+	expect(report.findings.map(({package: name, status, reason}) => ({package: name, status, reason}))).toEqual([
+		{package: 'other', status: 'unsupported', reason: 'Only registry packages with SemVer declarations are compared.'},
+		{package: 'xlsx', status: 'acknowledged', reason: 'Official CDN distribution.'},
+	]);
+	const wrongProject = configSchema.parse({
+		acknowledge: [{package: 'xlsx', declared: url, project: 'packages/app', reason: 'Only in the app project.'}],
+	});
+	const unmatched = await scan({projects: [item], unsupported: [], problems: []}, undefined, wrongProject, SIGNAL);
+	expect(unmatched.findings.find(({package: name}) => name === 'xlsx')?.status).toBe('unsupported');
+});
+
 test('peer declarations satisfied by a locked provider are not reported', async () => {
 	const dependencies = {zod: '^4.6.7'};
 	mockRegistry(dependencies, {zod: {current: '4.6.7'}});

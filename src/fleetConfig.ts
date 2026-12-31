@@ -7,6 +7,7 @@ import {minimatch} from 'minimatch';
 import {z} from 'zod';
 
 import {
+	acknowledgeSchema,
 	commandSchema,
 	configSchema,
 	deferSchema,
@@ -16,6 +17,7 @@ import {
 	mergeConfig,
 	repositoryConfigFilename,
 	skipSchema,
+	type AcknowledgeRule,
 	type Config,
 	type DeferRule,
 	type RepositoryConfig,
@@ -27,6 +29,7 @@ const scanOverrideSchema = z.strictObject({
 	verify: commandSchema.optional(),
 	verifyByProject: z.record(z.string(), commandSchema).optional(),
 	defer: z.array(deferSchema).optional(),
+	acknowledge: z.array(acknowledgeSchema).optional(),
 });
 
 const fleetSchema = z.strictObject({
@@ -77,6 +80,7 @@ export type RepositoryConfiguration = {
 	readonly verifyIgnored: boolean;
 	readonly excludes: readonly {readonly pattern: string; readonly origin: ConfigOrigin}[];
 	readonly defers: readonly {readonly rule: DeferRule; readonly origin: ConfigOrigin}[];
+	readonly acknowledgements: readonly {readonly rule: AcknowledgeRule; readonly origin: ConfigOrigin}[];
 };
 
 /** Expands a leading `~` and resolves the checkout cache against the fleet root. */
@@ -113,6 +117,7 @@ function trustedLocalConfig(config: FleetConfig, local: RepositoryConfig): Repos
 		...(local.exclude === undefined ? {} : {exclude: local.exclude}),
 		...(local.discovery === undefined ? {} : {discovery: local.discovery}),
 		...(local.defer === undefined ? {} : {defer: local.defer}),
+		...(local.acknowledge === undefined ? {} : {acknowledge: local.acknowledge}),
 	};
 }
 
@@ -120,9 +125,9 @@ function trustedLocalConfig(config: FleetConfig, local: RepositoryConfig): Repos
  * Resolves the scan configuration for one repository.
  *
  * Precedence is fleet defaults, repository-local configuration, then an explicit
- * fleet repository override. Exclusions and deferrals append across layers;
- * discovery and verification replace lower layers. Repository verification is
- * ignored unless `repositories.trustRepositoryConfig` enables it.
+ * fleet repository override. Exclusions, deferrals, and acknowledgements append
+ * across layers; discovery and verification replace lower layers. Repository
+ * verification is ignored unless `repositories.trustRepositoryConfig` enables it.
  *
  * @param config - Fleet configuration.
  * @param repository - Repository name from GitHub.
@@ -176,6 +181,16 @@ export function repositoryConfiguration(
 	addDefers(local?.defer, 'repository');
 	addDefers(override?.defer, 'fleet-override');
 
+	const acknowledgements = new Map<string, {readonly rule: AcknowledgeRule; readonly origin: ConfigOrigin}>();
+	const addAcknowledgements = (rules: readonly AcknowledgeRule[] | undefined, origin: ConfigOrigin): void => {
+		for (const rule of rules ?? []) {
+			acknowledgements.set(`${rule.package}\0${rule.declared}\0${rule.project ?? ''}`, {rule, origin});
+		}
+	};
+	addAcknowledgements(config.scan.acknowledge, 'global');
+	addAcknowledgements(local?.acknowledge, 'repository');
+	addAcknowledgements(override?.acknowledge, 'fleet-override');
+
 	const verifyByProject = new Map<string, {readonly command: readonly string[]; readonly origin: ConfigOrigin}>();
 	const addVerifyByProject = (commands: Record<string, readonly [string, ...string[]]> | undefined, origin: ConfigOrigin): void => {
 		for (const [project, command] of Object.entries(commands ?? {})) {
@@ -211,6 +226,7 @@ export function repositoryConfiguration(
 		verifyIgnored,
 		excludes: [...excludes.entries()].map(([pattern, origin]) => ({pattern, origin})),
 		defers: [...defers.values()],
+		acknowledgements: [...acknowledgements.values()],
 	};
 }
 

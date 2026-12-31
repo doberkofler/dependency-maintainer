@@ -80,6 +80,7 @@ test('repository configuration remains partial and merges between fleet defaults
 				exclude: ['global-fixtures'],
 				verify: ['npm', 'test'],
 				defer: [{package: 'base', to: '2', reason: 'Base rule.'}],
+				acknowledge: [{package: 'global-ack', declared: 'https://example.test/global.tgz', reason: 'Global acknowledgement.'}],
 			},
 			repositories: {
 				trustRepositoryConfig: true,
@@ -88,6 +89,7 @@ test('repository configuration remains partial and merges between fleet defaults
 						exclude: ['override-fixtures'],
 						verify: ['pnpm', 'override'],
 						defer: [{package: 'override', to: '3', reason: 'Override rule.'}],
+						acknowledge: [{package: 'override-ack', declared: 'https://example.test/override.tgz', reason: 'Override acknowledgement.'}],
 					},
 				},
 			},
@@ -102,6 +104,7 @@ test('repository configuration remains partial and merges between fleet defaults
 			verify: ['pnpm', 'repository'],
 			verifyByProject: {'apps/web': ['pnpm', 'web']},
 			defer: [{package: 'local', to: '4', reason: 'Local rule.'}],
+			acknowledge: [{package: 'local-ack', declared: 'https://example.test/local.tgz', reason: 'Local acknowledgement.'}],
 		}),
 	);
 	const fleet = await readFleetConfig(root, undefined);
@@ -115,11 +118,13 @@ test('repository configuration remains partial and merges between fleet defaults
 	expect(effective.verify).toEqual(['pnpm', 'override']);
 	expect(effective.verifyByProject).toEqual({'apps/web': ['pnpm', 'web']});
 	expect(effective.defer.map((rule) => rule.package)).toEqual(['base', 'local', 'override']);
+	expect(effective.acknowledge.map((rule) => rule.package)).toEqual(['global-ack', 'local-ack', 'override-ack']);
 
 	const untrusted = {...fleet, repositories: {...fleet.repositories, trustRepositoryConfig: false}};
 	const ignored = scanConfigFor(untrusted, 'app-api', local);
 	expect(ignored.verify).toEqual(['npm', 'test']);
 	expect(ignored.verifyByProject).toEqual({});
+	expect(ignored.acknowledge.map((rule) => rule.package)).toEqual(['global-ack', 'local-ack']);
 	const summary = repositoryConfiguration(untrusted, 'app-api', local);
 	expect(summary).toMatchObject({
 		localConfig: 'dependency-maintainer.config.json',
@@ -136,6 +141,10 @@ test('repository configuration remains partial and merges between fleet defaults
 		{package: 'base', origin: 'global'},
 		{package: 'local', origin: 'repository'},
 	]);
+	expect(summary.acknowledgements.map((entry) => ({package: entry.rule.package, origin: entry.origin}))).toEqual([
+		{package: 'global-ack', origin: 'global'},
+		{package: 'local-ack', origin: 'repository'},
+	]);
 	expect(summary.verifyByProject).toEqual([]);
 	const trustedSummary = repositoryConfiguration(fleet, 'app-web', local);
 	expect(trustedSummary).toMatchObject({
@@ -144,6 +153,11 @@ test('repository configuration remains partial and merges between fleet defaults
 		verifyIgnored: false,
 	});
 	expect(trustedSummary.excludes).toContainEqual({pattern: 'override-fixtures', origin: 'fleet-override'});
+	expect(trustedSummary.acknowledgements.map((entry) => ({package: entry.rule.package, origin: entry.origin}))).toEqual([
+		{package: 'global-ack', origin: 'global'},
+		{package: 'local-ack', origin: 'repository'},
+		{package: 'override-ack', origin: 'fleet-override'},
+	]);
 	expect(trustedSummary.verifyByProject).toEqual([{project: 'apps/web', command: ['pnpm', 'web'], origin: 'repository'}]);
 	const untrustedByProject = repositoryConfiguration(untrusted, 'app-api', {verifyByProject: {'apps/api': ['pnpm', 'api']}});
 	expect(untrustedByProject.verifyIgnored).toBe(true);

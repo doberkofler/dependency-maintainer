@@ -12,6 +12,12 @@ export const deferSchema = z.strictObject({
 	to: z.string().refine((value) => validRange(value) !== null, 'Expected a semantic version or range'),
 	reason: z.string().min(1),
 });
+export const acknowledgeSchema = z.strictObject({
+	package: z.string().min(1),
+	declared: z.string().min(1),
+	project: z.string().min(1).optional(),
+	reason: z.string().trim().min(1),
+});
 export const discoverySchema = z.strictObject({
 	mode: z.enum(['auto', 'workspace', 'recursive']).default('auto'),
 	respectGitignore: z.boolean().default(true),
@@ -28,6 +34,7 @@ export const configSchema = z.strictObject({
 	verify: commandSchema.optional(),
 	verifyByProject: z.record(z.string(), commandSchema).default({}),
 	defer: z.array(deferSchema).default([]),
+	acknowledge: z.array(acknowledgeSchema).default([]),
 });
 export const repositoryConfigSchema = z.strictObject({
 	description: z.string().trim().min(1).optional(),
@@ -37,11 +44,13 @@ export const repositoryConfigSchema = z.strictObject({
 	verify: commandSchema.optional(),
 	verifyByProject: z.record(z.string(), commandSchema).optional(),
 	defer: z.array(deferSchema).optional(),
+	acknowledge: z.array(acknowledgeSchema).optional(),
 });
 
 export type Config = z.output<typeof configSchema>;
 export type RepositoryConfig = z.output<typeof repositoryConfigSchema>;
 export type DeferRule = z.output<typeof deferSchema>;
+export type AcknowledgeRule = z.output<typeof acknowledgeSchema>;
 export type SkipConfig = z.output<typeof skipSchema>;
 
 export const repositoryConfigFilename = 'dependency-maintainer.config.json';
@@ -49,7 +58,7 @@ export const repositoryConfigFilename = 'dependency-maintainer.config.json';
 /**
  * Merges a higher-precedence configuration layer onto a complete scan configuration.
  *
- * Exclusions and deferrals append so stricter layers can only widen exceptions.
+ * Exclusions, deferrals, and acknowledgements append so stricter layers can only widen exceptions.
  * Discovery and `verify` replace the lower layer, while `verifyByProject` merges
  * per project so one project override does not discard other configured projects.
  *
@@ -70,6 +79,7 @@ export function mergeConfig(base: Config, overlay: RepositoryConfig): Config {
 		...(overlay.verify === undefined ? (base.verify === undefined ? {} : {verify: base.verify}) : {verify: overlay.verify}),
 		verifyByProject: {...base.verifyByProject, ...(overlay.verifyByProject ?? {})},
 		defer: [...base.defer, ...(overlay.defer ?? [])],
+		acknowledge: [...base.acknowledge, ...(overlay.acknowledge ?? [])],
 	};
 }
 

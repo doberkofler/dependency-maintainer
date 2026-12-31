@@ -1407,6 +1407,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 		status: 'unsupported',
 		reason: 'Only registry packages with SemVer declarations are compared.',
 	};
+	const acknowledged: Finding = {...unsupported, status: 'acknowledged', reason: 'Official CDN distribution.'};
 	const dashboardRepo = {
 		name: 'sample',
 		url: 'https://github.com/owner/sample',
@@ -1562,6 +1563,12 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 			verifyIgnored: false,
 			excludes: [{pattern: 'test/fixtures/local', origin: 'repository'}],
 			defers: [{rule: {package: 'typescript', to: '>=7', reason: 'Wait for tooling.'}, origin: 'repository'}],
+			acknowledgements: [
+				{
+					rule: {package: 'xlsx', declared: unsupported.declared, reason: 'Official CDN distribution.'},
+					origin: 'repository',
+				},
+			],
 		},
 	});
 	assert.match(configuredHtml, /Effective configuration/);
@@ -1573,6 +1580,23 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 		configuredHtml,
 		/typescript<\/code> postponed to <code>&gt;=7<\/code>: Wait for tooling\. <span class="scope-badge">Repository config<\/span>/,
 	);
+	assert.match(
+		configuredHtml,
+		/xlsx<\/code> declared as <code>https:\/\/cdn\.sheetjs\.com\/xlsx-0\.20\.3\/xlsx-0\.20\.3\.tgz<\/code>: Official CDN distribution\. <span class="scope-badge">Repository<\/span>/,
+	);
+	const acknowledgedHtml = dashboardTest.renderRepository({
+		...dashboardRepo,
+		report: {
+			...dashboardRepo.report,
+			status: 'clean',
+			problems: [],
+			findings: [acknowledged],
+			totals: {...dashboardRepo.report.totals, outdated: 0, eligible: 0, review: 0, unsupported: 0},
+		},
+	});
+	assert.match(acknowledgedHtml, /<strong>0<\/strong><small>Review<\/small>/);
+	assert.match(acknowledgedHtml, /<span class="action action-acknowledged">Acknowledged<\/span>/);
+	assert.doesNotMatch(acknowledgedHtml, /Automatic updates unavailable/);
 	const localSkippedHtml = dashboardTest.renderRepository({
 		...dashboardRepo,
 		configuration: {
@@ -1585,6 +1609,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 			verifyIgnored: false,
 			excludes: [],
 			defers: [],
+			acknowledgements: [],
 		},
 		report: {...dashboardRepo.report, status: 'skipped', reason: 'Configuration and benchmark fixtures only.', problems: []},
 	});

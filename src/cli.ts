@@ -75,7 +75,9 @@ async function updateCommand(
 	}
 	const specific = ids.length > 0;
 	const updates = selected.filter(isUpdate);
-	const excluded = selected.filter((item) => !isUpdate(item) && (specific || item.status !== 'unsupported'));
+	const excluded = selected.filter(
+		(item) => !isUpdate(item) && (specific || (item.status !== 'unsupported' && item.status !== 'acknowledged')),
+	);
 	const canApply = blockingProblems(report.problems).length === 0;
 	if (options.apply && !canApply) {
 		console.error('Updates were not applied because the scan was incomplete.');

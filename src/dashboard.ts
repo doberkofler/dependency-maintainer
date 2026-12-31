@@ -496,7 +496,9 @@ function findingRow(finding: Finding, payload: DashboardSelection | undefined): 
 				? 'Review'
 				: finding.status === 'blocked'
 					? 'Blocked'
-					: escapeHtml(finding.status);
+					: finding.status === 'acknowledged'
+						? 'Acknowledged'
+						: escapeHtml(finding.status);
 	return `<tr${payload === undefined ? '' : ' class="selectable"'}>
 		<td class="select-cell">${selector}</td>
 		<th scope="row" class="package-cell">${escapeHtml(finding.package)}<small>${escapeHtml(sectionLabels[finding.section])} · ${escapeHtml(finding.project)}</small></th>
@@ -762,6 +764,7 @@ thead th { color: var(--muted); font-weight: 500; }
 .action-update { color: var(--good); }
 .action-manual { color: var(--warn); }
 .action-blocked { color: var(--bad); }
+.action-acknowledged { color: var(--muted); }
 .reason { margin: 4px 0 0; color: var(--muted); font-size: .78rem; }
 .technical { margin-top: 6px; color: var(--muted); font-size: .78rem; }
 .technical summary { cursor: pointer; }
@@ -782,7 +785,7 @@ export function renderLocalDashboard(report: Report, root: string): string {
 	const review = findings.filter(({status}) => status === 'manual' || status === 'unsupported').length;
 	const blocked = findings.filter(({status}) => status === 'blocked').length;
 	const deferred = findings.filter(({status}) => status === 'deferred').length;
-	const outdated = findings.filter(({status}) => status !== 'linked' && status !== 'unsupported').length;
+	const outdated = findings.filter(({status}) => status !== 'linked' && status !== 'unsupported' && status !== 'acknowledged').length;
 	const blocking = blockingProblems(report.problems);
 	const status = repositoryStatus(report.projects.length, findings, blocking.length);
 	const unsupported = [...new Set(blocking.map(({project}) => project))]

@@ -25,7 +25,7 @@ type Declaration = {
 	readonly declared: string;
 };
 type DeclaredPeer = {readonly declaration: Declaration; readonly project: Project};
-type State = 'update' | 'manual' | 'blocked' | 'deferred' | 'linked' | 'unsupported';
+type State = 'update' | 'manual' | 'blocked' | 'deferred' | 'linked' | 'unsupported' | 'acknowledged';
 export type PeerBlocker = {
 	readonly package: string;
 	readonly version: string;
@@ -185,6 +185,23 @@ function rejection(declaration: Declaration): Rejection | undefined {
 		return {status: 'unsupported', reason: 'Only registry packages with SemVer declarations are compared.'};
 	}
 	return undefined;
+}
+
+function applyAcknowledgement(
+	config: Config,
+	declaration: Declaration,
+	rejected: Rejection,
+): Rejection | {readonly status: 'acknowledged'; readonly reason: string} {
+	if (rejected.status !== 'unsupported') {
+		return rejected;
+	}
+	const rule = config.acknowledge.findLast(
+		(item) =>
+			item.package === declaration.package &&
+			item.declared === declaration.declared &&
+			(item.project === undefined || item.project === declaration.project),
+	);
+	return rule === undefined ? rejected : {status: 'acknowledged', reason: rule.reason};
 }
 
 function isStableRelease(current: string, target: string): boolean {
@@ -687,7 +704,7 @@ function taskQueue(
 			try {
 				const rejected = rejection(declaration);
 				if (rejected) {
-					report.findings.push({...declaration, ...rejected});
+					report.findings.push({...declaration, ...applyAcknowledgement(config, declaration, rejected)});
 					return;
 				}
 				if (declaration.section === 'peerDependencies') {
