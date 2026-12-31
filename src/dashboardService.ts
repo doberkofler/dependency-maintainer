@@ -16,6 +16,7 @@ import {
 	withFleetExcludeRules,
 } from './fleetConfig.js';
 import {fleetRepositorySkipReason, type FleetRepository, scanFleetRepository, skippedFleetRepository} from './fleet.js';
+import {gitReadiness, type GitReadiness} from './gitReadiness.js';
 import {listRepositories, type Repository} from './github.js';
 import {repositoryChanges, type RepositoryChanges} from './repositoryChanges.js';
 import {repositoryRefreshState, type RepositoryRefreshProbe, type RepositoryRefreshProbeOptions} from './repositoryRefresh.js';
@@ -58,6 +59,7 @@ export type DashboardRepository = {
 	readonly archived: boolean;
 	readonly fork: boolean;
 	readonly writable: boolean;
+	readonly git: GitReadiness | null;
 	readonly busy: boolean;
 	readonly scannedAt: string | null;
 	readonly report: FleetRepository | null;
@@ -127,6 +129,7 @@ export type DashboardDependencies = {
 	readonly updateRepository: typeof updateRepository;
 	readonly changes: typeof repositoryChanges;
 	readonly refreshState: (options: RepositoryRefreshProbeOptions) => Promise<RepositoryRefreshProbe>;
+	readonly readiness: typeof gitReadiness;
 };
 
 export type DashboardServiceOptions = {
@@ -194,6 +197,7 @@ type RepositoryState = {
 	report: FleetRepository | null;
 	scannedAt: string | null;
 	workingCopy: WorkingCopy | null;
+	git: GitReadiness | null;
 	refreshFingerprint: string | null;
 };
 
@@ -213,6 +217,7 @@ const defaults: DashboardDependencies = {
 	updateRepository,
 	changes: repositoryChanges,
 	refreshState: repositoryRefreshState,
+	readiness: gitReadiness,
 };
 
 const HISTORY_LIMIT = 100;
@@ -252,7 +257,14 @@ export class DashboardService {
 		this.persistedConfig = options.config;
 		this.ownerName = listed.owner;
 		for (const repository of listed.repositories) {
-			this.repositories.set(repository.name, {repository, report: null, scannedAt: null, workingCopy: null, refreshFingerprint: null});
+			this.repositories.set(repository.name, {
+				repository,
+				report: null,
+				scannedAt: null,
+				workingCopy: null,
+				git: null,
+				refreshFingerprint: null,
+			});
 		}
 	}
 
@@ -413,6 +425,7 @@ export class DashboardService {
 			archived: state.repository.archived,
 			fork: state.repository.fork,
 			writable: !skipped && workingCopy !== null && (workingCopy.ready || workingCopy.kind === 'managed'),
+			git: state.git,
 			busy: this.isBusy(name),
 			scannedAt: state.scannedAt,
 			report: state.report,
@@ -571,6 +584,14 @@ export class DashboardService {
 		}
 	}
 
+	private async probeGitReadiness(state: RepositoryState, signal: AbortSignal): Promise<GitReadiness | null> {
+		const workingCopy = state.workingCopy;
+		if (workingCopy === null || !workingCopy.ready) {
+			return null;
+		}
+		return this.dependencies.readiness(workingCopy.path, signal);
+	}
+
 	private async scanOne(name: string, signal: AbortSignal): Promise<FleetRepository> {
 		const state = this.requireRepository(name);
 		state.workingCopy = await this.resolveRepositoryWorkingCopy(state.repository, signal);
@@ -588,6 +609,7 @@ export class DashboardService {
 		state.report = report;
 		state.scannedAt = new Date().toISOString();
 		state.workingCopy = await this.resolveRepositoryWorkingCopy(state.repository, signal);
+		state.git = await this.probeGitReadiness(state, signal);
 		state.refreshFingerprint = (await this.refreshProbe(name, false, signal)).fingerprint;
 		return report;
 	}
@@ -727,6 +749,9 @@ export class DashboardService {
 			}
 			if (!workingCopy.ready && workingCopy.kind !== 'managed') {
 				throw new DashboardError(`Local working copy is unavailable: ${workingCopy.path}.`, 409);
+			}
+			if (state.git !== null && !state.git.ready) {
+				throw new DashboardError(`${selection.repository} cannot be updated: ${state.git.reason} ${state.git.suggestion}`, 409);
 			}
 			if (blockingProblems(state.report.problems).length > 0) {
 				throw new DashboardError(`${selection.repository} has scan problems. Resolve them and refresh before updating.`, 409);
@@ -885,6 +910,9 @@ export class DashboardService {
 				const message = errorMessage(error);
 				result.failures.push({repository: name, message});
 				record.logs.push(`! ${name}: ${message}`);
+				if (!signal.aborted) {
+					state.git = await this.probeGitReadiness(state, signal);
+				}
 			}
 			record.activeRepositories.delete(name);
 			record.finishedRepositories.add(name);

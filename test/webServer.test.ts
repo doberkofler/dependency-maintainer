@@ -10,6 +10,7 @@ import {z} from 'zod';
 import {type DashboardState} from '../src/dashboardService.js';
 import {type FleetRepository, type FleetRun} from '../src/fleet.js';
 import {readFleetConfig, scanConfigFor} from '../src/fleetConfig.js';
+import {type GitReadiness} from '../src/gitReadiness.js';
 import {problem} from '../src/project.js';
 import {type Repository} from '../src/github.js';
 import {renderWebDashboard} from '../src/webDashboard.js';
@@ -117,6 +118,7 @@ type Fixture = {
 		string,
 		(options: RepositoryRefreshProbeOptions) => Promise<RepositoryRefreshProbe> | RepositoryRefreshProbe
 	>;
+	readonly readinessOverrides: Map<string, GitReadiness>;
 };
 
 async function http(
@@ -213,6 +215,7 @@ async function fixture(
 	const updateOverrides: Fixture['updateOverrides'] = new Map();
 	const changesOverrides: Fixture['changesOverrides'] = new Map();
 	const refreshOverrides: Fixture['refreshOverrides'] = new Map();
+	const readinessOverrides: Fixture['readinessOverrides'] = new Map();
 	const server = await startDashboardServer({
 		root,
 		config,
@@ -310,6 +313,23 @@ async function fixture(
 				}
 				return repositoryRefreshState(probeOptions);
 			},
+			readiness: (path) => {
+				const override = readinessOverrides.get(basename(path));
+				if (override) {
+					return Promise.resolve(override);
+				}
+				return Promise.resolve({
+					ready: true,
+					state: 'ready',
+					branch: 'main',
+					upstream: 'origin/main',
+					ahead: 0,
+					behind: 0,
+					summary: '',
+					reason: '',
+					suggestion: '',
+				});
+			},
 		},
 	});
 	context.onTestFinished(async () => {
@@ -332,6 +352,7 @@ async function fixture(
 		updateOverrides,
 		changesOverrides,
 		refreshOverrides,
+		readinessOverrides,
 	};
 }
 
@@ -759,6 +780,35 @@ test('fleet refresh lets a queued update run once its repository has finished', 
 	await fixtureValue.server.whenIdle();
 });
 
+test('update rejects repositories with an unsettled Git checkout and exposes the exact blocker', async (context) => {
+	const fixtureValue = await fixture(context);
+	await fixtureValue.server.whenIdle();
+	fixtureValue.readinessOverrides.set('alpha', {
+		ready: false,
+		state: 'ahead',
+		branch: 'main',
+		upstream: 'origin/main',
+		ahead: 1,
+		behind: 0,
+		summary: '1 unpushed commit',
+		reason: 'Branch main has 1 unpushed commit relative to origin/main.',
+		suggestion: 'Push or reconcile it first.',
+	});
+	fixtureValue.server.service.refresh('alpha');
+	await fixtureValue.server.whenIdle();
+	const current = await state(fixtureValue.base, fixtureValue.token);
+	const alpha = current.repositories.find(({name}) => name === 'alpha');
+	assert.match(JSON.stringify(alpha?.git), /1 unpushed commit/);
+	const response = await http(fixtureValue.base, '/api/update', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {selection: [{repository: 'alpha', id: '.:dependencies:pkg-a', target: '1.1.0'}]},
+	});
+	assert.equal(response.status, 409);
+	assert.match(String((response.data as {error: string}).error), /cannot be updated: Branch main has 1 unpushed commit/);
+	assert.match(String((response.data as {error: string}).error), /Push or reconcile it first\./);
+});
+
 test('update validates selections against current state and reports per-repository results', async (context) => {
 	const fixtureValue = await fixture(context);
 	await fixtureValue.server.whenIdle();
@@ -1169,6 +1219,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 			'renderRepositoryRow: function(repo, jobs) { state = {repositories: [repo], jobs: jobs || []}; return renderRepositoryRow(repo); }, ' +
 			'renderRepositoryDetails: function(repo, jobs) { state = {repositories: [repo], jobs: jobs || []}; renderRepositoryDetails(repo); return drawerBody.innerHTML; }, ' +
 			'projectRows: function(repo) { state = {repositories: [repo], jobs: []}; return projectRows(repo); }, ' +
+			'updateSelections: function(repo) { state = {repositories: [repo], jobs: []}; return updateSelections(repo).length; }, ' +
 			'openRepository: function(repo) { state = {repositories: [repo], jobs: []}; openRepositoryDetails(repo.name); }, ' +
 			'selectRepository: function(repo, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "repo-select"; }}; input.dataset = {repository: repo.name}; handleRepositoryChange({target: input}); }, ' +
 			'selectDependency: function(repo, id, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "update-select"; }}; input.dataset = {repository: repo.name, id: id}; handleRepositoryChange({target: input}); }, ' +
@@ -1214,6 +1265,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 				renderRepositoryRow: (repo: unknown, jobs?: readonly unknown[]) => string;
 				renderRepositoryDetails: (repo: unknown, jobs?: readonly unknown[]) => string;
 				projectRows: (repo: unknown) => string;
+				updateSelections: (repo: unknown) => number;
 				openRepository: (repo: unknown) => void;
 				selectRepository: (repo: unknown, checked: boolean) => void;
 				selectDependency: (repo: unknown, id: string, checked: boolean) => void;
@@ -1251,6 +1303,17 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 		archived: false,
 		fork: false,
 		writable: true,
+		git: {
+			ready: true,
+			state: 'ready',
+			branch: 'main',
+			upstream: 'origin/main',
+			ahead: 0,
+			behind: 0,
+			summary: '',
+			reason: '',
+			suggestion: '',
+		},
 		busy: false,
 		scannedAt: null,
 		deferRules: [],
@@ -1299,6 +1362,37 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(rowHtml, />Details<\/button>/);
 	assert.match(rowHtml, /wc-discovered/);
 	assert.match(rowHtml, /Scan incomplete/);
+	const blockedGit = {
+		ready: false,
+		state: 'ahead',
+		branch: 'main',
+		upstream: 'origin/main',
+		ahead: 1,
+		behind: 0,
+		summary: '1 unpushed commit',
+		reason: 'Branch main has 1 unpushed commit relative to origin/main.',
+		suggestion: 'Push or reconcile it first.',
+	};
+	const blockedRepo = {
+		...dashboardRepo,
+		git: blockedGit,
+		report: {...dashboardRepo.report, status: 'updates', problems: [], findings: [update('ready-package')]},
+	};
+	const blockedRowHtml = dashboardTest.renderRepositoryRow(blockedRepo);
+	assert.match(blockedRowHtml, />Updates available</);
+	assert.match(blockedRowHtml, />Update blocked: 1 unpushed commit</);
+	assert.match(blockedRowHtml, /title="Branch main has 1 unpushed commit relative to origin/);
+	assert.match(blockedRowHtml, /Push or reconcile it first\."/);
+	assert.match(blockedRowHtml, /<span class="branch-sync">1 ahead<\/span>/);
+	assert.match(blockedRowHtml, /class="repo-select" disabled/);
+	assert.equal(dashboardTest.updateSelections(blockedRepo), 0);
+	const blockedDetailHtml = dashboardTest.renderRepository(blockedRepo);
+	assert.match(blockedDetailHtml, /Automatic updates temporarily unavailable/);
+	assert.match(blockedDetailHtml, /Branch main has 1 unpushed commit relative to origin/);
+	assert.match(blockedDetailHtml, /Push or reconcile it first\./);
+	assert.match(blockedDetailHtml, /Local updates blocked/);
+	assert.match(blockedDetailHtml, /data-action="update-repo" data-repository="sample" disabled title="Branch main has 1 unpushed commit/);
+	assert.doesNotMatch(blockedDetailHtml, /data-action="update-one"/);
 	const onDemandRowHtml = dashboardTest.renderRepositoryRow({
 		...dashboardRepo,
 		localKind: 'managed',

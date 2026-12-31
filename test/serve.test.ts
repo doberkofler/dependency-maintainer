@@ -126,6 +126,19 @@ const stateSchema = z.object({
 		z.object({
 			name: z.string(),
 			writable: z.boolean(),
+			git: z
+				.object({
+					ready: z.boolean(),
+					state: z.string(),
+					branch: z.string().nullable(),
+					upstream: z.string().nullable(),
+					ahead: z.number(),
+					behind: z.number(),
+					summary: z.string(),
+					reason: z.string(),
+					suggestion: z.string(),
+				})
+				.nullable(),
 			deferRules: z.array(z.object({package: z.string(), to: z.string(), reason: z.string()})),
 			report: z
 				.object({
@@ -296,6 +309,9 @@ test('fleet serve scans a mapped local checkout, updates, refreshes, persists de
 	const repository = initial.repositories.find(({name}) => name === packageName);
 	assert.equal(initial.owner, 'serve-owner');
 	assert.equal(repository?.writable, true);
+	assert.equal(repository?.git?.ready, true);
+	assert.equal(repository?.git?.branch, 'main');
+	assert.equal(repository?.git?.upstream, 'origin/main');
 	assert.equal(repository?.report?.problems.length, 0);
 	const finding = repository?.report?.findings.find(({package: dependency}) => dependency === packageName);
 	assert.deepEqual(

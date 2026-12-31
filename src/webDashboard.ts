@@ -228,7 +228,9 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .repository-detail > .repo-meta { margin: 6px 0 4px; }
 .repository-detail > .repo-toolbar { padding-bottom: 2px; }
 .status { display: inline-flex; align-items: center; justify-content: center; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: .7rem; font-weight: 650; line-height: 1.45; white-space: nowrap; }
-.status-updates, .status-review { color: var(--warn); background: var(--warn-soft); }
+.status-updates, .status-review, .status-git-blocked { color: var(--warn); background: var(--warn-soft); }
+.branch-sync { display: block; margin-top: 2px; color: var(--warn); font-size: .68rem; }
+.repo-meta .git-warning { color: var(--warn); }
 .status-pending, .status-queued, .status-running { color: var(--accent); background: var(--accent-soft); }
 .status-clean, .status-succeeded { color: var(--good); background: var(--good-soft); }
 .status-blocked, .status-error, .status-failed { color: var(--bad); background: var(--bad-soft); }
@@ -521,7 +523,7 @@ const clientScript = `<script>
 	}
 
 	function selectableFindings(repo) {
-		if (!repo || !repo.report) {
+		if (!repo || !repo.report || !gitReady(repo)) {
 			return [];
 		}
 		return repo.report.findings.filter(isSelectableFinding);
@@ -552,7 +554,7 @@ const clientScript = `<script>
 		}
 		return state.repositories
 			.filter((item) => repo === undefined || item.name === repo.name)
-			.filter((item) => item.writable && !item.busy && item.report && blockingProblemCount(item.report) === 0)
+			.filter((item) => item.writable && !item.busy && gitReady(item) && item.report && blockingProblemCount(item.report) === 0)
 			.flatMap((item) =>
 				(item.report ? item.report.findings : [])
 					.filter((finding) => finding.status === 'update' && finding.target)
@@ -568,7 +570,7 @@ const clientScript = `<script>
 		for (const [key, item] of selected) {
 			const repo = repoByName(item.repository);
 			const finding = repo && repo.report ? repo.report.findings.find((candidate) => candidate.id === item.id) : undefined;
-			if (!finding || finding.status !== item.status || (finding.target || null) !== item.target) {
+			if (!repo || !gitReady(repo) || !finding || finding.status !== item.status || (finding.target || null) !== item.target) {
 				selected.delete(key);
 			}
 		}
@@ -669,6 +671,43 @@ const clientScript = `<script>
 		return Boolean(report && (report.status === 'error' || report.status === 'updates' || report.status === 'review' || report.status === 'blocked' || report.checks === 'failure'));
 	}
 
+	function gitReady(repo) {
+		return !repo || !repo.git || repo.git.ready;
+	}
+
+	function gitBlocker(repo) {
+		const git = repo && repo.git;
+		if (!git || git.ready || (repo.report && repo.report.status === 'skipped')) {
+			return '';
+		}
+		return [git.reason, git.suggestion].filter(Boolean).join(' ') || git.summary || 'Git working copy is not ready.';
+	}
+
+	function gitStatusHtml(repo) {
+		const git = repo && repo.git;
+		if (!git || git.ready || !repo.report || repo.report.status === 'skipped') {
+			return '';
+		}
+		return '<span class="status status-git-blocked" title="' + esc(gitBlocker(repo)) + '">Update blocked: ' + esc(git.summary || 'Git not ready') + '</span>';
+	}
+
+	function branchCell(repo) {
+		const branch = repo.git && repo.git.branch ? repo.git.branch : repo.report && repo.report.defaultBranch;
+		if (!branch) {
+			return '<span class="muted">—</span>';
+		}
+		const detail = [];
+		if (repo.git && repo.git.upstream && !repo.git.ready) {
+			if (repo.git.ahead > 0) {
+				detail.push(repo.git.ahead + ' ahead');
+			}
+			if (repo.git.behind > 0) {
+				detail.push(repo.git.behind + ' behind');
+			}
+		}
+		return esc(branch) + (detail.length ? '<span class="branch-sync">' + esc(detail.join(' · ')) + '</span>' : '');
+	}
+
 	function activityLabel(repo) {
 		if (!repo || !repo.busy) {
 			return '';
@@ -733,6 +772,10 @@ const clientScript = `<script>
 		if (!repo.writable) {
 			blockers.push('Read-only: no writable local working copy.');
 			return blockers;
+		}
+		const gitBlockerText = gitBlocker(repo);
+		if (gitBlockerText) {
+			blockers.push(gitBlockerText);
 		}
 		const blockingCount = blockingProblemCount(report);
 		if (blockingCount > 0) {
@@ -892,7 +935,7 @@ const clientScript = `<script>
 
 	function renderFinding(repo, finding) {
 		const report = repo.report;
-		const selectable = isSelectableFinding(finding);
+		const selectable = isSelectableFinding(finding) && gitReady(repo);
 		const key = selectionKey(repo.name, finding.id, finding.target || null);
 		const checked = selected.has(key) ? ' checked' : '';
 		const selector = selectable
@@ -918,7 +961,7 @@ const clientScript = `<script>
 		}
 		const detailHtml = '<details class="technical"><summary>Details</summary><dl>' + details.map((row) => '<dt>' + esc(row[0]) + '</dt><dd><code>' + esc(row[1]) + '</code></dd>').join('') + '</dl></details>';
 		const actions = [];
-		const canUpdate = finding.status === 'update' && repo.writable && !repo.busy && blockingProblemCount(report) === 0 && finding.target;
+		const canUpdate = finding.status === 'update' && repo.writable && !repo.busy && gitReady(repo) && blockingProblemCount(report) === 0 && finding.target;
 		let rowBlocker = '';
 		if (finding.status === 'update' && !canUpdate) {
 			const blockers = updateBlockers(repo);
@@ -1131,18 +1174,22 @@ const clientScript = `<script>
 			...(repo.fork ? ['fork'] : []),
 		];
 		const tagHtml = tags.length ? ' <span class="repo-tags">' + tags.map((tag) => '<span class="tag">' + esc(tag) + '</span>').join('') + '</span>' : '';
-		const selector = selectableCount > 0
-			? '<label class="select-box"><input type="checkbox" class="repo-select" aria-label="Select updates in ' + esc(repo.name) + '" data-repository="' + esc(repo.name) + '"><span class="visually-hidden">Select</span></label>'
-			: '<span class="muted">—</span>';
+		const rawSelectable = report ? report.findings.filter(isSelectableFinding).length : 0;
+		const gitBlock = gitBlocker(repo);
+		const selector = gitBlock && rawSelectable > 0
+			? '<label class="select-box" title="' + esc(gitBlock) + '"><input type="checkbox" class="repo-select" disabled aria-label="Select updates in ' + esc(repo.name) + '" data-repository="' + esc(repo.name) + '"><span class="visually-hidden">Select</span></label>'
+			: selectableCount > 0
+				? '<label class="select-box"><input type="checkbox" class="repo-select" aria-label="Select updates in ' + esc(repo.name) + '" data-repository="' + esc(repo.name) + '"><span class="visually-hidden">Select</span></label>'
+				: '<span class="muted">—</span>';
 		const workingCopy = workingCopyCell(repo);
 		return '<tr class="repository-row" data-repository="' + esc(repo.name) + '">'
 			+ '<td class="select-cell">' + selector + '</td>'
 			+ '<th scope="row" class="repo-cell"><button type="button" class="repo-open" data-action="details" data-repository="' + esc(repo.name) + '">' + esc(repo.name) + '</button>' + tagHtml + '</th>'
-			+ '<td><div class="repo-status-cell">' + repositoryStatusHtml(report, status, activity, repo.busy) + '</div></td>'
+			+ '<td><div class="repo-status-cell">' + repositoryStatusHtml(report, status, activity, repo.busy) + gitStatusHtml(repo) + '</div></td>'
 			+ '<td class="num-cell">' + numberCell(updates) + '</td>'
 			+ '<td class="num-cell">' + numberCell(review) + '</td>'
 			+ '<td class="num-cell' + (problems > 0 ? ' num-problem' : '') + '">' + numberCell(problems) + '</td>'
-			+ '<td>' + (report && report.defaultBranch ? esc(report.defaultBranch) : '<span class="muted">—</span>') + '</td>'
+			+ '<td>' + branchCell(repo) + '</td>'
 			+ '<td>' + (report && report.checks !== 'none' ? esc(report.checks) : '<span class="muted">—</span>') + '</td>'
 			+ '<td><span class="wc-badge wc-' + workingCopy.kind + '" title="' + esc(workingCopy.title) + '">' + esc(workingCopy.label) + '</span></td>'
 			+ '<td class="row-detail-cell"><button type="button" data-action="details" data-repository="' + esc(repo.name) + '">Details</button></td></tr>';
@@ -1190,7 +1237,7 @@ const clientScript = `<script>
 		const repoPayload = selectedPayloads().filter((item) => item.repository === repo.name);
 		const repoCliBlocked = dashboardCliBlockReason(repoPayload) !== '';
 		const canRefresh = report ? report.status !== 'skipped' : true;
-		const canUpdateRepo = repo.writable && !repo.busy && report && blockingProblemCount(report) === 0 && eligible.length > 0;
+		const canUpdateRepo = repo.writable && !repo.busy && gitReady(repo) && report && blockingProblemCount(report) === 0 && eligible.length > 0;
 
 		const canInspect = repo.localPath !== null && repo.localReady && report !== null && report.projects.length > 0 && !repo.busy;
 		const meta = [
@@ -1205,7 +1252,7 @@ const clientScript = `<script>
 		const reviewCount = report ? report.findings.filter((finding) => finding.status === 'manual').length : 0;
 		const blockedCount = report ? report.findings.filter((finding) => finding.status === 'blocked').length : 0;
 		const compatibleCount = report ? report.findings.filter((finding) => finding.status === 'update').length : 0;
-		const readyCount = report && blockingCount === 0 && repo.writable && !repo.busy ? compatibleCount : 0;
+		const readyCount = report && blockingCount === 0 && repo.writable && !repo.busy && gitReady(repo) ? compatibleCount : 0;
 		const summaryMetrics = report
 			? '<div class="repo-summary-metrics" aria-label="Repository dependency summary">'
 				+ '<span><strong>' + readyCount + '</strong><small>Ready</small></span>'
@@ -1216,7 +1263,7 @@ const clientScript = `<script>
 				+ '</div>'
 			: '';
 		const readiness = blockers.length
-			? '<div class="repo-blockers"><strong>' + (eligible.length > 0 ? 'Automatic updates temporarily unavailable' : 'Automatic updates unavailable') + '</strong><ul>' + blockers.map((blocker) => '<li>' + esc(blocker) + '</li>').join('') + '</ul></div>'
+			? '<div class="repo-blockers"><strong>' + (compatibleCount > 0 ? 'Automatic updates temporarily unavailable' : 'Automatic updates unavailable') + '</strong><ul>' + blockers.map((blocker) => '<li>' + esc(blocker) + '</li>').join('') + '</ul></div>'
 			: eligible.length > 0
 				? '<div class="repo-ready">' + eligible.length + ' compatible update' + (eligible.length === 1 ? '' : 's') + ' ready to apply.</div>'
 				: '';
@@ -1228,13 +1275,17 @@ const clientScript = `<script>
 			? '<p class="repo-path"><button type="button" class="copy-path" data-action="copy-path" data-path="' + esc(repo.localPath) + '" title="Copy path" aria-label="Copy path ' + esc(repo.localPath) + '"><code>' + esc(repo.localPath) + '</code></button></p>'
 			: '';
 		return '<section class="repository-detail" data-repository="' + esc(repo.name) + '">'
-			+ '<div class="repo-detail-head"><div class="repo-heading">' + repositoryStatusHtml(report, status, activity, repo.busy) + '</div>'
+			+ '<div class="repo-detail-head"><div class="repo-heading">' + repositoryStatusHtml(report, status, activity, repo.busy) + gitStatusHtml(repo) + '</div>'
 			+ '<span class="repo-counts">' + esc(counts(repo)) + '</span></div>'
 			+ '<p class="repo-meta muted">' + meta.join(' · ') + '</p>'
 			+ pathLine
 			+ '<div class="repo-toolbar"><div class="repo-links">' + (repo.url ? '<a href="' + esc(repo.url) + '" rel="noreferrer">View on GitHub</a>' : '')
 			+ (repo.writable
-				? '<span class="muted">' + (repo.localReady ? 'Local updates enabled' : 'Working copy will be created on update') + '</span>'
+				? '<span class="muted' + (gitReady(repo) ? '' : ' git-warning') + '">'
+					+ (gitReady(repo)
+						? (repo.localReady ? 'Local updates enabled' : 'Working copy will be created on update')
+						: 'Local updates blocked')
+					+ '</span>'
 				: '<span class="muted">Read-only</span>')
 			+ (repo.scannedAt ? '<span class="muted">Scanned ' + esc(formatTime(repo.scannedAt)) + '</span>' : '')
 			+ '</div><div class="repo-actions">'
@@ -1929,7 +1980,7 @@ const clientScript = `<script>
 		selected = new Map();
 		for (const repo of state.repositories) {
 			for (const finding of selectableFindings(repo)) {
-				if (finding.status === 'update' && repo.writable && !repo.busy && repo.report && blockingProblemCount(repo.report) === 0) {
+				if (finding.status === 'update' && repo.writable && !repo.busy && gitReady(repo) && repo.report && blockingProblemCount(repo.report) === 0) {
 					setFindingsSelection(repo, [finding], true);
 				}
 			}
@@ -1981,14 +2032,14 @@ const clientScript = `<script>
 		if (target.classList.contains('update-select')) {
 			const repo = repoByName(target.dataset.repository);
 			const finding = findingFor(target.dataset.repository, target.dataset.id);
-			if (!repo || !finding) {
+			if (!repo || !finding || !gitReady(repo)) {
 				return;
 			}
 			setFindingsSelection(repo, [finding], target.checked);
 			syncSelection();
 		} else if (target.classList.contains('repo-select')) {
 			const repo = repoByName(target.dataset.repository);
-			if (repo) {
+			if (repo && gitReady(repo)) {
 				setFindingsSelection(repo, selectableFindings(repo), target.checked);
 				syncSelection();
 			}
