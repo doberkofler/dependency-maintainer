@@ -1,7 +1,7 @@
 import {basename} from 'node:path';
 
 import {repositoryStatus, type FleetProject, type FleetReport, type FleetRepository, type FleetStatus} from './fleet.js';
-import {blockingProblems, type Section} from './project.js';
+import {blockingProblems, type Problem, type Section} from './project.js';
 import {type Finding, type Report} from './scan.js';
 import {type WorkingCopyKind} from './workingCopy.js';
 
@@ -83,7 +83,7 @@ function projectLockfile(project: FleetProject): string | null {
 	if (project.lockfile === null) {
 		return null;
 	}
-	return project.workspace === '.' ? project.lockfile : `${project.workspace}/${project.lockfile}`;
+	return project.workspace === '.' || project.workspace === null ? project.lockfile : `${project.workspace}/${project.lockfile}`;
 }
 
 function verificationLines(project: FleetProject | undefined): string[] {
@@ -505,38 +505,53 @@ function findingRow(finding: Finding, payload: DashboardSelection | undefined): 
 	</tr>`;
 }
 
+function projectProblems(repository: FleetRepository, project: FleetProject): readonly Problem[] {
+	return blockingProblems(repository.problems).filter(
+		(item) => item.project === project.path || (project.workspace !== null && item.project === project.workspace),
+	);
+}
+
 function projectFindings(
 	repository: FleetRepository,
 	project: FleetProject | undefined,
+	path: string,
 	findings: readonly Finding[],
 	showHeading: boolean,
 ): string {
+	const unsupported = project?.status === 'unsupported';
 	const rows = findings.map((finding) => {
 		if (!isSelectable(finding)) {
 			return findingRow(finding, undefined);
 		}
 		return findingRow(finding, selectionPayload(repository, project, finding, findingLine(finding)));
 	});
-	const path = findings[0]?.project ?? '.';
-	const manager = project?.manager ?? 'unknown';
+	if (rows.length === 0) {
+		const problems = project === undefined ? [] : projectProblems(repository, project);
+		const message = unsupported
+			? (problems[0]?.message ?? 'Project has no supported npm or pnpm configuration.')
+			: 'No outdated dependencies.';
+		rows.push(`<tr><td colspan="4" class="muted">${unsupported ? `Not scanned: ${escapeHtml(message)}` : escapeHtml(message)}</td></tr>`);
+	}
+	const manager = project === undefined ? 'unknown' : project.manager === null ? 'no manager' : project.manager;
 	const details = [
-		project?.workspace !== undefined ? `workspace root ${project.workspace}` : null,
-		project?.lockfile ? projectLockfile(project) : 'no lockfile',
+		project?.workspace !== null && project?.workspace !== undefined ? `workspace root ${project.workspace}` : null,
+		project?.lockfile ? projectLockfile(project) : unsupported ? 'not scanned' : 'no lockfile',
 	]
 		.filter((value): value is string => value !== null)
 		.join(' · ');
 	const heading = path === '.' ? 'Root project' : path;
-	const verification = project
-		? [
-				project.verify ? `Verification: ${project.verify.join(' ')}` : 'Verification: not configured',
-				...(project.verifyWarning ? [project.verifyWarning] : []),
-			].join(' · ')
-		: '';
+	const verification =
+		!project || unsupported
+			? ''
+			: [
+					project.verify ? `Verification: ${project.verify.join(' ')}` : 'Verification: not configured',
+					...(project.verifyWarning ? [project.verifyWarning] : []),
+				].join(' · ');
 	const summary = `<span class="muted">${escapeHtml(manager)} · ${escapeHtml(details)}</span>${verification ? `<div class="muted">${escapeHtml(verification)}</div>` : ''}`;
 	const header = showHeading
 		? `<header class="project-header"><div><h4>${escapeHtml(heading)}</h4>${summary}</div></header>`
 		: `<div class="project-meta">${summary}</div>`;
-	return `<section class="project">
+	return `<section class="project" data-project="${escapeHtml(path)}">
 		${header}
 		<div class="table-scroll"><table class="outdated"><thead><tr><th class="select-cell"><span class="visually-hidden">Select</span></th><th>Package</th><th>Versions</th><th>Action</th></tr></thead><tbody>${rows.join('\n')}</tbody></table></div>
 	</section>`;
@@ -602,12 +617,14 @@ function repositoryCard(repository: FleetRepository): string {
 		group.push(finding);
 		groups.set(finding.project, group);
 	}
-	const showProjectHeadings = repository.projects.length > 1 || groups.size > 1;
-	const projects = [...groups].map(([path, findings]) =>
+	const paths = new Set([...repository.projects.map((project) => project.path), ...groups.keys()]);
+	const showProjectHeadings = paths.size > 1 || repository.projects.length > 1;
+	const projects = [...paths].map((path) =>
 		projectFindings(
 			repository,
 			repository.projects.find((project) => project.path === path),
-			findings,
+			path,
+			groups.get(path) ?? [],
 			showProjectHeadings,
 		),
 	);
@@ -635,6 +652,7 @@ function repositoryCard(repository: FleetRepository): string {
 	const searchText = [
 		repository.name,
 		repository.reason ?? '',
+		...repository.projects.map((project) => `${project.path} ${project.manager ?? ''} ${project.status}`),
 		...repository.findings.map((finding) => `${finding.package} ${finding.project}`),
 		...repository.problems.map(({project, message}) => `${project} ${message}`),
 	]
@@ -767,6 +785,20 @@ export function renderLocalDashboard(report: Report, root: string): string {
 	const outdated = findings.filter(({status}) => status !== 'linked' && status !== 'unsupported').length;
 	const blocking = blockingProblems(report.problems);
 	const status = repositoryStatus(report.projects.length, findings, blocking.length);
+	const unsupported = [...new Set(blocking.map(({project}) => project))]
+		.filter((path) => !report.projects.some((project) => project.path === path || project.workspace === path))
+		.map((path): FleetProject => ({
+			path,
+			manager: null,
+			workspace: null,
+			lockfile: null,
+			verify: null,
+			status: 'unsupported',
+		}));
+	const projects: readonly FleetProject[] = [
+		...report.projects.map((project) => ({...project, status: 'supported' as const})),
+		...unsupported,
+	].sort((left, right) => left.path.localeCompare(right.path, 'en'));
 	const repository: FleetRepository = {
 		name: basename(root) || root,
 		url: '',
@@ -795,13 +827,13 @@ export function renderLocalDashboard(report: Report, root: string): string {
 			unsupported: findings.filter(({status: state}) => state === 'unsupported').length,
 			problems: blocking.length,
 		},
-		projects: report.projects,
+		projects,
 		findings,
 		problems: report.problems,
 		warnings: [],
 	};
 	const metrics = [
-		countBadge('Projects', report.projects.length),
+		countBadge('Projects', projects.length),
 		countBadge('Compatible updates', updates),
 		countBadge('Manual review', review),
 		countBadge('Blocked', blocked),

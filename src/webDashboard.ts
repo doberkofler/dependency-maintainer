@@ -190,6 +190,12 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .repo-table tbody tr:first-child th, .repo-table tbody tr:first-child td { border-top: 0; }
 .repository-row { cursor: pointer; transition: background .12s; }
 .repository-row:hover, .repository-row:focus-within { background: var(--surface-2); }
+.project-row { background: var(--surface-2); cursor: pointer; transition: background .12s; }
+.project-row:hover, .project-row:focus-within { background: var(--surface-hover); }
+.project-row .project-cell { padding-left: 30px; font-size: .78rem; }
+.project-row .project-cell::before { content: '↳'; margin-right: 6px; color: var(--muted); }
+.project-row .repo-open { font-size: .78rem; font-weight: 500; color: var(--ink-2); }
+.project-row .num-cell { font-weight: 500; }
 .repo-cell { min-width: 210px; font-weight: 400; white-space: normal !important; }
 .repo-open { padding: 0; border: 0; background: none; box-shadow: none; color: var(--ink); font-size: .86rem; font-weight: 650; text-align: left; white-space: normal; cursor: pointer; }
 .repo-open:hover:not(:disabled) { background: none; color: var(--accent); text-decoration: underline; }
@@ -685,7 +691,7 @@ const clientScript = `<script>
 	}
 
 	function verificationHtml(project) {
-		if (!project) {
+		if (!project || project.status === 'unsupported') {
 			return '';
 		}
 		const command = project.verify && project.verify.length ? project.verify.join(' ') : '';
@@ -857,10 +863,13 @@ const clientScript = `<script>
 			const status = report ? report.status : 'pending';
 			const attention = attentionRepo(repo);
 			let statusMatch = true;
+			const projectStatuses = report ? report.projects.map((project) => projectStatus(report, project)) : [];
 			if (filter === 'attention') {
-				statusMatch = attention;
+				statusMatch =
+					attention ||
+					projectStatuses.some((projectStatusValue) => ['updates', 'review', 'blocked', 'error'].includes(projectStatusValue));
 			} else if (filter !== 'all') {
-				statusMatch = status === filter;
+				statusMatch = status === filter || projectStatuses.includes(filter);
 			}
 			if (!statusMatch) {
 				return false;
@@ -871,6 +880,7 @@ const clientScript = `<script>
 			const text = [
 				repo.name,
 				report ? report.reason || '' : '',
+				...(report ? report.projects.map((project) => project.path + ' ' + (project.manager || '') + ' ' + (project.status || '')) : []),
 				...(report ? report.findings.map((finding) => finding.package + ' ' + finding.project) : []),
 				...(report ? report.problems.map((problem) => problem.project + ' ' + problem.message) : []),
 			].join(' ').toLowerCase();
@@ -939,6 +949,43 @@ const clientScript = `<script>
 			+ detailHtml + '</td></tr>';
 	}
 
+	function projectProblemsFor(report, project) {
+		if (!report) {
+			return [];
+		}
+		const workspace = project && project.workspace;
+		return report.problems.filter((problem) => problemSeverity(problem) !== 'info' && (problem.project === project.path || (workspace && problem.project === workspace)));
+	}
+
+	function projectStatus(report, project) {
+		if (!report) {
+			return 'pending';
+		}
+		if (!project) {
+			return 'unknown';
+		}
+		if (project.status === 'unsupported') {
+			return 'unsupported';
+		}
+		if (projectProblemsFor(report, project).length > 0) {
+			return 'error';
+		}
+		const findings = report.findings.filter((finding) => finding.project === project.path);
+		if (findings.some((finding) => finding.status === 'update')) {
+			return 'updates';
+		}
+		if (findings.some((finding) => finding.status === 'manual' || finding.status === 'unsupported')) {
+			return 'review';
+		}
+		if (findings.some((finding) => finding.status === 'blocked')) {
+			return 'blocked';
+		}
+		if (findings.some((finding) => finding.status === 'deferred')) {
+			return 'deferred';
+		}
+		return 'clean';
+	}
+
 	function renderProjects(repo) {
 		const report = repo.report;
 		if (!report) {
@@ -955,7 +1002,7 @@ const clientScript = `<script>
 			groups.set(finding.project, group);
 		}
 		if (groups.size === 0) {
-			return '<p class="muted">No supported projects or outdated dependencies.</p>';
+			return '<p class="muted">No projects were discovered.</p>';
 		}
 		const showHeadings = groups.size > 1;
 		return [...groups].map(([path, allFindings]) => {
@@ -965,15 +1012,22 @@ const clientScript = `<script>
 				return '';
 			}
 			const project = report.projects.find((entry) => entry.path === path);
+			const unsupported = project ? project.status === 'unsupported' : false;
+			const problems = project ? projectProblemsFor(report, project) : [];
 			const details = [];
 			if (project) {
-				details.push('workspace root ' + project.workspace);
-				details.push(project.lockfile ? (project.workspace === '.' ? project.lockfile : project.workspace + '/' + project.lockfile) : 'no lockfile');
+				if (project.workspace !== null && project.workspace !== undefined) {
+					details.push('workspace root ' + project.workspace);
+				}
+				details.push(project.lockfile ? (project.workspace === '.' ? project.lockfile : (project.workspace || path) + '/' + project.lockfile) : unsupported ? 'not scanned' : 'no lockfile');
 			}
-			const rows = findings.length ? findings.map((finding) => renderFinding(repo, finding)).join('') : '<tr><td colspan="4" class="muted">No outdated dependencies.</td></tr>';
+			const rows = findings.length
+				? findings.map((finding) => renderFinding(repo, finding)).join('')
+				: '<tr><td colspan="4" class="muted">' + (unsupported ? 'Not scanned: ' + esc(problems[0] ? problems[0].message : 'No supported npm or pnpm configuration.') : 'No outdated dependencies.') + '</td></tr>';
 			const heading = path === '.' ? 'Root project' : path;
 			const linkedNote = hiddenLinked > 0 ? '<span class="muted"> · ' + hiddenLinked + ' linked hidden</span>' : '';
-			const summary = '<span class="muted">' + esc((project ? project.manager : 'unknown') + ' · ' + details.join(' · ')) + '</span>' + linkedNote + verificationHtml(project);
+			const manager = project && project.manager ? project.manager : 'no manager';
+			const summary = '<span class="muted">' + esc(manager + ' · ' + details.join(' · ')) + '</span>' + linkedNote + (unsupported ? '' : verificationHtml(project));
 			const header = showHeadings
 				? '<header class="project-header"><div><h4>' + esc(heading) + '</h4>' + summary + '</div></header>'
 				: '<div class="project-meta">' + summary + '</div>';
@@ -1094,6 +1148,39 @@ const clientScript = `<script>
 			+ '<td class="row-detail-cell"><button type="button" data-action="details" data-repository="' + esc(repo.name) + '">Details</button></td></tr>';
 	}
 
+	function renderProjectRow(repo, project) {
+		const report = repo.report;
+		const status = projectStatus(report, project);
+		const findings = report ? report.findings.filter((finding) => finding.project === project.path) : [];
+		const updates = findings.filter((finding) => finding.status === 'update').length;
+		const review = findings.filter((finding) => finding.status === 'manual' || finding.status === 'blocked').length;
+		const problems = projectProblemsFor(report, project).length;
+		const numberCell = (value) => (value > 0 ? String(value) : '<span class="muted">—</span>');
+		const label = project.path === '.' ? 'Root project' : project.path;
+		const title = status === 'unsupported'
+			? (projectProblemsFor(report, project)[0]?.message || 'No supported npm or pnpm configuration.')
+			: '';
+		return '<tr class="project-row" data-repository="' + esc(repo.name) + '" data-project="' + esc(project.path) + '">'
+			+ '<td class="select-cell"><span class="muted">—</span></td>'
+			+ '<th scope="row" class="repo-cell project-cell"><button type="button" class="repo-open" data-action="details" data-repository="' + esc(repo.name) + '">' + esc(label) + '</button></th>'
+			+ '<td title="' + esc(title) + '">' + repositoryStatusHtml(report, status, '', false) + '</td>'
+			+ '<td class="num-cell">' + numberCell(updates) + '</td>'
+			+ '<td class="num-cell">' + numberCell(review) + '</td>'
+			+ '<td class="num-cell' + (problems > 0 ? ' num-problem' : '') + '">' + numberCell(problems) + '</td>'
+			+ '<td><span class="muted">—</span></td>'
+			+ '<td><span class="muted">—</span></td>'
+			+ '<td><span class="muted">—</span></td>'
+			+ '<td class="row-detail-cell"><button type="button" data-action="details" data-repository="' + esc(repo.name) + '">Details</button></td></tr>';
+	}
+
+	function projectRows(repo) {
+		const projects = repo.report ? repo.report.projects : [];
+		if (projects.length <= 1 && projects.every((project) => project.path === '.')) {
+			return '';
+		}
+		return projects.map((project) => renderProjectRow(repo, project)).join('');
+	}
+
 	function renderRepository(repo) {
 		const report = repo.report;
 		const status = report ? report.status : 'pending';
@@ -1174,8 +1261,8 @@ const clientScript = `<script>
 		}
 		const scrollY = window.scrollY;
 		repositoriesEl.innerHTML = visible.length
-			? '<div class="repo-table-scroll"><table class="repo-table"><thead><tr><th class="select-cell"><span class="visually-hidden">Select</span></th><th>Repository</th><th>Status</th><th class="num-cell">Updates</th><th class="num-cell">Review</th><th class="num-cell">Problems</th><th>Branch</th><th>CI</th><th>Working copy</th><th><span class="visually-hidden">Actions</span></th></tr></thead><tbody>'
-				+ visible.map(renderRepositoryRow).join('')
+			? '<div class="repo-table-scroll"><table class="repo-table"><thead><tr><th class="select-cell"><span class="visually-hidden">Select</span></th><th>Repository / Project</th><th>Status</th><th class="num-cell">Updates</th><th class="num-cell">Review</th><th class="num-cell">Problems</th><th>Branch</th><th>CI</th><th>Working copy</th><th><span class="visually-hidden">Actions</span></th></tr></thead><tbody>'
+				+ visible.map((repo) => renderRepositoryRow(repo) + projectRows(repo)).join('')
 				+ '</tbody></table></div>'
 			: '<p class="muted">No repositories match the current filters.</p>';
 		window.scrollTo(0, scrollY);
@@ -1914,7 +2001,7 @@ const clientScript = `<script>
 		}
 		const target = element.closest('button[data-action]');
 		if (!target) {
-			const row = element.closest('tr.repository-row');
+			const row = element.closest('tr.repository-row, tr.project-row');
 			if (row && !element.closest('input, label, a, select')) {
 				openRepositoryDetails(row.dataset.repository, element);
 			}

@@ -107,7 +107,16 @@ export type Project = {
 	readonly scope: Scope;
 	readonly catalogReferences?: readonly CatalogReference[];
 };
-export type Inventory = {readonly projects: readonly Project[]; readonly problems: readonly Problem[]};
+export type UnsupportedProject = {
+	readonly path: string;
+	readonly manager: string | null;
+	readonly reason: string;
+};
+export type Inventory = {
+	readonly projects: readonly Project[];
+	readonly unsupported: readonly UnsupportedProject[];
+	readonly problems: readonly Problem[];
+};
 
 type CandidateSeed = {
 	readonly directory: string;
@@ -337,19 +346,33 @@ function seedProblem(error: unknown, projectPath: string): Problem {
 	});
 }
 
-async function parseCandidates(seeds: readonly CandidateSeed[], problems: Problem[]): Promise<Candidate[]> {
+function recordSeedFailure(error: unknown, path: string, problems: Problem[], unsupported: UnsupportedProject[]): void {
+	const item = seedProblem(error, path);
+	problems.push(item);
+	unsupported.push({path, manager: null, reason: item.message});
+}
+
+async function parseCandidates(
+	seeds: readonly CandidateSeed[],
+	problems: Problem[],
+	unsupported: UnsupportedProject[],
+): Promise<Candidate[]> {
 	const candidates: Candidate[] = [];
 	for (const seed of seeds) {
 		try {
 			candidates.push(await readCandidate(seed));
 		} catch (error) {
-			problems.push(seedProblem(error, seed.path));
+			recordSeedFailure(error, seed.path, problems, unsupported);
 		}
 	}
 	return candidates;
 }
 
-async function workspaceCandidates(seeds: readonly CandidateSeed[], problems: Problem[]): Promise<Candidate[]> {
+async function workspaceCandidates(
+	seeds: readonly CandidateSeed[],
+	problems: Problem[],
+	unsupported: UnsupportedProject[],
+): Promise<Candidate[]> {
 	const rootSeed = seeds.find((seed) => seed.path === '.');
 	if (rootSeed === undefined) {
 		return [];
@@ -358,7 +381,7 @@ async function workspaceCandidates(seeds: readonly CandidateSeed[], problems: Pr
 	try {
 		root = await readCandidate(rootSeed);
 	} catch (error) {
-		problems.push(seedProblem(error, rootSeed.path));
+		recordSeedFailure(error, rootSeed.path, problems, unsupported);
 		return [];
 	}
 	const byPath = new Map<string, Candidate>([[root.path, root]]);
@@ -381,7 +404,7 @@ async function workspaceCandidates(seeds: readonly CandidateSeed[], problems: Pr
 				}
 				changed = true;
 			} catch (error) {
-				problems.push(seedProblem(error, path));
+				recordSeedFailure(error, path, problems, unsupported);
 			}
 			pending.delete(path);
 		}
@@ -486,11 +509,14 @@ function owningWorkspace(candidate: Candidate, workspaces: readonly Candidate[])
 export async function discover(root: string, config: Config): Promise<Inventory> {
 	const seeds: CandidateSeed[] = [];
 	const problems: Problem[] = [];
+	const unsupported: UnsupportedProject[] = [];
 	const useGit = config.discovery.respectGitignore && config.discovery.mode !== 'recursive';
 	const gitDirectories = useGit ? await gitProjectDirectories(root) : null;
 	await walk(root, root, config, seeds, problems, gitDirectories);
 	const candidates =
-		config.discovery.mode === 'workspace' ? await workspaceCandidates(seeds, problems) : await parseCandidates(seeds, problems);
+		config.discovery.mode === 'workspace'
+			? await workspaceCandidates(seeds, problems, unsupported)
+			: await parseCandidates(seeds, problems, unsupported);
 	const workspaces = candidates.filter((candidate) => candidate.workspace !== undefined);
 	const scopes = new Map<Candidate, Scope>();
 	const projects: Project[] = [];
@@ -516,8 +542,20 @@ export async function discover(root: string, config: Config): Promise<Inventory>
 				...(resolved.catalogReferences.length === 0 ? {} : {catalogReferences: resolved.catalogReferences}),
 			});
 		} catch (error) {
-			problems.push(seedProblem(error, candidate.path));
+			const item = seedProblem(error, candidate.path);
+			problems.push(item);
+			let manager: string | null = null;
+			try {
+				[manager = null] = evidence(candidate);
+			} catch {
+				manager = null;
+			}
+			unsupported.push({path: candidate.path, manager, reason: item.message});
 		}
 	}
-	return {projects: projects.sort((left, right) => left.path.localeCompare(right.path, 'en')), problems};
+	return {
+		projects: projects.sort((left, right) => left.path.localeCompare(right.path, 'en')),
+		unsupported: unsupported.sort((left, right) => left.path.localeCompare(right.path, 'en')),
+		problems,
+	};
 }

@@ -81,7 +81,7 @@ function report(name: string, findings: readonly Update[] = [], overrides: Parti
 			unsupported: 0,
 			problems: 0,
 		},
-		projects: [{path: '.', manager: 'npm', workspace: '.', lockfile: 'package-lock.json', verify: ['npm', 'test']}],
+		projects: [{path: '.', manager: 'npm', workspace: '.', lockfile: 'package-lock.json', verify: ['npm', 'test'], status: 'supported'}],
 		findings,
 		problems: [],
 		warnings: [],
@@ -1114,6 +1114,8 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(html, /Confirm dependency updates/);
 	assert.match(html, /data-action="copy-repo-ai"/);
 	assert.match(html, /data-action="copy-repo-cli"/);
+	assert.match(html, /class="project-row"/);
+	assert.match(html, /function projectStatus\(report, project\)/);
 	assert.match(html, /id="repository-drawer"/);
 	assert.match(html, /id="drawer-title"/);
 	assert.match(html, /id="drawer-body"/);
@@ -1166,6 +1168,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 			'renderRepository: function(repo, jobs) { state = {repositories: [repo], jobs: jobs || []}; return renderRepository(repo); }, ' +
 			'renderRepositoryRow: function(repo, jobs) { state = {repositories: [repo], jobs: jobs || []}; return renderRepositoryRow(repo); }, ' +
 			'renderRepositoryDetails: function(repo, jobs) { state = {repositories: [repo], jobs: jobs || []}; renderRepositoryDetails(repo); return drawerBody.innerHTML; }, ' +
+			'projectRows: function(repo) { state = {repositories: [repo], jobs: []}; return projectRows(repo); }, ' +
 			'openRepository: function(repo) { state = {repositories: [repo], jobs: []}; openRepositoryDetails(repo.name); }, ' +
 			'selectRepository: function(repo, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "repo-select"; }}; input.dataset = {repository: repo.name}; handleRepositoryChange({target: input}); }, ' +
 			'selectDependency: function(repo, id, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "update-select"; }}; input.dataset = {repository: repo.name, id: id}; handleRepositoryChange({target: input}); }, ' +
@@ -1210,6 +1213,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 				renderRepository: (repo: unknown, jobs?: readonly unknown[]) => string;
 				renderRepositoryRow: (repo: unknown, jobs?: readonly unknown[]) => string;
 				renderRepositoryDetails: (repo: unknown, jobs?: readonly unknown[]) => string;
+				projectRows: (repo: unknown) => string;
 				openRepository: (repo: unknown) => void;
 				selectRepository: (repo: unknown, checked: boolean) => void;
 				selectDependency: (repo: unknown, id: string, checked: boolean) => void;
@@ -1262,6 +1266,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 					verify: ['pnpm', 'run', 'ci'],
 					verifySource: 'ci',
 					verifyWarning: 'No "verify" script found; using the "ci" script.',
+					status: 'supported',
 				},
 			],
 			findings: [update('ready-package'), linked, manual],
@@ -1385,6 +1390,64 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.doesNotMatch(multiProjectHtml, /class="project-select"/);
 	assert.doesNotMatch(multiProjectHtml, /Update project/);
 	assert.match(multiProjectHtml, /Update repository/);
+	const projectsHtml = dashboardTest.projectRows({
+		...dashboardRepo,
+		report: {
+			...dashboardRepo.report,
+			projects: [
+				...dashboardRepo.report.projects,
+				{
+					path: 'packages/app',
+					manager: 'pnpm',
+					workspace: '.',
+					lockfile: 'pnpm-lock.yaml',
+					verify: ['pnpm', 'run', 'verify'],
+					verifySource: 'verify',
+					status: 'supported',
+				},
+				{
+					path: 'packages/legacy',
+					manager: null,
+					workspace: null,
+					lockfile: null,
+					verify: null,
+					status: 'unsupported',
+				},
+			],
+			problems: [
+				...dashboardRepo.report.problems,
+				problem({project: 'packages/legacy', code: 'unsupported-manager', message: 'No npm or pnpm manager evidence.'}),
+			],
+		},
+	});
+	assert.match(projectsHtml, /class="project-row" data-repository="sample" data-project="packages\/app"/);
+	assert.match(projectsHtml, /class="project-row" data-repository="sample" data-project="packages\/legacy"/);
+	assert.match(projectsHtml, /data-project="packages\/legacy".*No npm\/pnpm project/);
+	assert.match(projectsHtml, /data-project="packages\/legacy".*No npm or pnpm manager evidence\./);
+	const unsupportedDetailHtml = dashboardTest.renderRepository({
+		...dashboardRepo,
+		report: {
+			...dashboardRepo.report,
+			projects: [
+				...dashboardRepo.report.projects,
+				{
+					path: 'packages/legacy',
+					manager: null,
+					workspace: null,
+					lockfile: null,
+					verify: null,
+					status: 'unsupported',
+				},
+			],
+			problems: [
+				...dashboardRepo.report.problems,
+				problem({project: 'packages/legacy', code: 'unsupported-manager', message: 'No npm or pnpm manager evidence.'}),
+			],
+		},
+	});
+	assert.match(unsupportedDetailHtml, /<h4>packages\/legacy<\/h4>/);
+	assert.match(unsupportedDetailHtml, /no manager · not scanned/);
+	assert.match(unsupportedDetailHtml, /Not scanned: No npm or pnpm manager evidence\./);
 	const operationBase = {
 		id: 'job-failed',
 		kind: 'update',

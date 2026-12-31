@@ -30,7 +30,7 @@ function project(declared: string, scope: Scope = SCOPE): Project {
 }
 
 function check(item: Project) {
-	return scan({projects: [item], problems: []}, undefined, CONFIG, SIGNAL);
+	return scan({projects: [item], unsupported: [], problems: []}, undefined, CONFIG, SIGNAL);
 }
 
 beforeEach(() => {
@@ -92,9 +92,15 @@ test('an otherwise eligible update requires verification for local application',
 });
 
 test('allows updates without verification when verification is not required', async () => {
-	const report = await scan({projects: [project('1.0.0', {...SCOPE, verify: undefined})], problems: []}, undefined, CONFIG, SIGNAL, {
-		requireVerification: false,
-	});
+	const report = await scan(
+		{projects: [project('1.0.0', {...SCOPE, verify: undefined})], unsupported: [], problems: []},
+		undefined,
+		CONFIG,
+		SIGNAL,
+		{
+			requireVerification: false,
+		},
+	);
 	expect(report.findings[0]).toMatchObject({status: 'update', target: '1.1.0'});
 });
 
@@ -333,7 +339,7 @@ test('applies a peer fallback without verification when verification is not requ
 		typedoc: {current: '0.28.0', peers: {'0.28.0': {typescript: '<2.0.0'}}},
 	});
 	const item = {...multiProject(dependencies), scope: {...SCOPE, verify: undefined}};
-	const report = await scan({projects: [item], problems: []}, undefined, CONFIG, SIGNAL, {requireVerification: false});
+	const report = await scan({projects: [item], unsupported: [], problems: []}, undefined, CONFIG, SIGNAL, {requireVerification: false});
 	expect(report.findings[0]).toMatchObject({package: 'typescript', status: 'update', target: '1.1.0'});
 });
 
@@ -464,6 +470,6 @@ test('workspace peer providers are considered only when they resolve to one vers
 		typescript: {current: '1.0.0', versions: ['1.0.0', '1.1.0'], latest: '1.1.0'},
 		typedoc: {current: '0.28.0', peers: {'0.28.0': {typescript: '<1.1.0'}}},
 	});
-	const report = await scan({projects: [root, member], problems: []}, undefined, CONFIG, SIGNAL);
+	const report = await scan({projects: [root, member], unsupported: [], problems: []}, undefined, CONFIG, SIGNAL);
 	expect(report.findings.find(({package: name}) => name === 'typescript')).toMatchObject({status: 'blocked'});
 });

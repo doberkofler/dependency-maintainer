@@ -37,7 +37,7 @@ test('npm workspace ownership respects exclusions and keeps conflicting members 
 		await writeFile(join(path, 'package.json'), JSON.stringify(manifest));
 	}
 	const config = configSchema.parse({exclude: ['apps/ignored'], verifyByProject: {'.': ['npm', 'test']}});
-	const {projects, problems} = await discover(root, config);
+	const {projects, unsupported, problems} = await discover(root, config);
 	expect(projects.map(({path, scope}) => [path, scope.path, scope.manager])).toEqual([
 		['.', '.', 'npm'],
 		['apps/independent', 'apps/independent', 'pnpm'],
@@ -47,6 +47,12 @@ test('npm workspace ownership respects exclusions and keeps conflicting members 
 	expect(problems).toHaveLength(2);
 	expect(problems.find(({project}) => project === 'apps/nested')?.message).toContain('Nested workspace');
 	expect(problems.find(({project}) => project === 'apps/conflict')?.message).toContain('conflicting manager');
+	expect(unsupported.map(({path, manager}) => ({path, manager}))).toEqual([
+		{path: 'apps/conflict', manager: 'pnpm'},
+		{path: 'apps/nested', manager: 'npm'},
+	]);
+	expect(unsupported[0]?.reason).toContain('conflicting manager');
+	expect(unsupported[1]?.reason).toContain('Nested workspace');
 });
 
 test('verification scripts are detected with verify preferred and ci as a warned fallback', async (context) => {
@@ -124,12 +130,37 @@ test.for([
 	if (workspace !== undefined) {
 		await writeFile(join(root, 'pnpm-workspace.yaml'), workspace);
 	}
-	const {projects, problems} = await discover(root, configSchema.parse({}));
+	const {projects, unsupported, problems} = await discover(root, configSchema.parse({}));
 	expect(projects).toEqual([]);
 	expect(problems[0]?.message).toContain(error);
 	expect(problems[0]?.severity).toBe('error');
 	expect(problems[0]?.code).toMatch(/invalid-|unsupported-manager|workspace-conflict/);
 	expect(problems[0]?.suggestion.length).toBeGreaterThan(0);
+	expect(unsupported).toHaveLength(1);
+	expect(unsupported[0]).toMatchObject({path: '.', reason: problems[0]?.message});
+	expect(unsupported[0]?.manager === null || typeof unsupported[0]?.manager === 'string').toBe(true);
+});
+
+test('discovery retains manifest projects without manager evidence as unsupported entries', async (context) => {
+	const root = await temporary(context);
+	await writeFile(join(root, 'package.json'), JSON.stringify({dependencies: {eslint: '7.22.0'}}));
+	const example = join(root, 'examples', 'electron-test');
+	await mkdir(example, {recursive: true});
+	await writeFile(join(example, 'package.json'), JSON.stringify({devDependencies: {eslint: '7.22.0'}}));
+	const broken = join(root, 'broken');
+	await mkdir(broken, {recursive: true});
+	await writeFile(join(broken, 'package.json'), '{ invalid json');
+	const {projects, unsupported, problems} = await discover(root, configSchema.parse({}));
+	expect(projects).toEqual([]);
+	expect(unsupported.map(({path, manager}) => ({path, manager}))).toEqual([
+		{path: '.', manager: null},
+		{path: 'broken', manager: null},
+		{path: 'examples/electron-test', manager: null},
+	]);
+	expect(unsupported[0]?.reason).toBe('No npm or pnpm manager evidence.');
+	expect(unsupported[1]?.reason).toContain('JSON');
+	expect(unsupported[2]?.reason).toBe('No npm or pnpm manager evidence.');
+	expect(problems.map(({project}) => project).sort()).toEqual(['.', 'broken', 'examples/electron-test']);
 });
 
 test('Git-aware discovery skips ignored projects and nested repositories while reporting informational diagnostics', async (context) => {

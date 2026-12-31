@@ -5,7 +5,7 @@ import {runCommand} from './command.js';
 import {errorMessage} from './config.js';
 import {type FleetConfig, checkoutDirectory, scanConfigFor, selectedByFleetConfig} from './fleetConfig.js';
 import {listRepositories, repositoryMetadata, type Repository, type RepositoryMetadata} from './github.js';
-import {blockingProblems, discover, problem, type Manager, type Problem} from './project.js';
+import {blockingProblems, discover, problem, type Problem} from './project.js';
 import {scan, type Finding} from './scan.js';
 import {
 	cleanupManagedWorkingCopy,
@@ -34,12 +34,13 @@ export type FleetTotals = {
 
 export type FleetProject = {
 	readonly path: string;
-	readonly manager: Manager;
-	readonly workspace: string;
+	readonly manager: string | null;
+	readonly workspace: string | null;
 	readonly lockfile: string | null;
 	readonly verify: readonly string[] | null;
 	readonly verifySource?: 'configured' | 'verify' | 'ci' | undefined;
 	readonly verifyWarning?: string | null | undefined;
+	readonly status: 'supported' | 'unsupported';
 };
 
 export type FleetRepository = {
@@ -287,15 +288,26 @@ async function inspect(repository: Repository, options: FleetRun): Promise<Fleet
 						? 'No supported npm/pnpm project.'
 						: null,
 			totals: summary,
-			projects: scanned.inventory.projects.map(({path, scope}) => ({
-				path,
-				manager: scope.manager,
-				workspace: scope.path,
-				lockfile: scope.lockfile,
-				verify: scope.verify === undefined ? null : [...scope.verify],
-				...(scope.verifySource === undefined ? {} : {verifySource: scope.verifySource}),
-				...(scope.verifyWarning === undefined ? {} : {verifyWarning: scope.verifyWarning}),
-			})),
+			projects: [
+				...scanned.inventory.projects.map(({path, scope}) => ({
+					path,
+					manager: scope.manager,
+					workspace: scope.path,
+					lockfile: scope.lockfile,
+					verify: scope.verify === undefined ? null : [...scope.verify],
+					...(scope.verifySource === undefined ? {} : {verifySource: scope.verifySource}),
+					...(scope.verifyWarning === undefined ? {} : {verifyWarning: scope.verifyWarning}),
+					status: 'supported' as const,
+				})),
+				...scanned.inventory.unsupported.map(({path, manager}) => ({
+					path,
+					manager,
+					workspace: null,
+					lockfile: null,
+					verify: null,
+					status: 'unsupported' as const,
+				})),
+			].sort((left, right) => left.path.localeCompare(right.path, 'en')),
 			findings: scanned.report.findings,
 			problems,
 			warnings: metadata.warnings,

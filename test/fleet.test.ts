@@ -29,6 +29,16 @@ const fleetReport = z.object({
 			checks: z.string(),
 			latestRelease: z.object({tag: z.string(), url: z.string()}).nullable(),
 			totals: z.object({outdated: z.number(), eligible: z.number()}),
+			projects: z.array(
+				z.object({
+					path: z.string(),
+					manager: z.string().nullable(),
+					workspace: z.string().nullable(),
+					lockfile: z.string().nullable(),
+					verify: z.array(z.string()).nullable(),
+					status: z.string(),
+				}),
+			),
 			findings: z.array(z.object({package: z.string(), current: z.string(), latest: z.string(), target: z.string().optional()})),
 			problems: z.array(z.unknown()),
 		}),
@@ -688,6 +698,19 @@ test('fleet applies repository scan overrides and reports each problem once', as
 	assert.equal(sample.status, 'updates');
 	assert.deepEqual(sample.problems, []);
 	assert.equal(privateRepository.status, 'error');
+	assert.deepEqual(
+		privateRepository.projects.filter(({path}) => path === 'test/fixtures/broken'),
+		[
+			{
+				path: 'test/fixtures/broken',
+				manager: null,
+				workspace: null,
+				lockfile: null,
+				verify: null,
+				status: 'unsupported',
+			},
+		],
+	);
 	assert.deepEqual(privateRepository.problems, [
 		{
 			project: 'test/fixtures/broken',

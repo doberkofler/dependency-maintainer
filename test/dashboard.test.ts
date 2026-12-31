@@ -210,6 +210,7 @@ test('renderFleetDashboard summarises dependency states and renders interactive 
 						verify: ['npm', 'run', 'verify'],
 						verifySource: 'ci',
 						verifyWarning: 'No "verify" script found; using the "ci" script.',
+						status: 'supported',
 					},
 				],
 				findings: [
@@ -304,8 +305,8 @@ test('renderFleetDashboard shows project headings only for multi-project reposit
 				localReady: false,
 				totals: {projects: 2, outdated: 2, eligible: 2, review: 0, blocked: 0, deferred: 0, linked: 0, unsupported: 0, problems: 0},
 				projects: [
-					{path: '.', manager: 'pnpm', workspace: '.', lockfile: 'pnpm-lock.yaml', verify: null},
-					{path: 'apps/web', manager: 'pnpm', workspace: '.', lockfile: 'pnpm-lock.yaml', verify: null},
+					{path: '.', manager: 'pnpm', workspace: '.', lockfile: 'pnpm-lock.yaml', verify: null, status: 'supported'},
+					{path: 'apps/web', manager: 'pnpm', workspace: '.', lockfile: 'pnpm-lock.yaml', verify: null, status: 'supported'},
 				],
 				findings: [
 					finding({id: '.:dependencies:root-package', package: 'root-package', status: 'update', target: '1.1.0'}),
@@ -421,6 +422,48 @@ test('renderFleetDashboard renders repository metadata, warnings, and non-attent
 	assert.match(html, /Release lookup failed\./);
 	assert.match(html, /Warning only\./);
 	assert.match(html, /1 problem/);
+});
+
+test('renderFleetDashboard lists clean and unsupported projects individually', () => {
+	const report: FleetReport = {
+		version: 1,
+		generatedAt: '2026-12-30T08:37:21.221Z',
+		owner: 'fleet-owner',
+		repositories: [
+			repository({
+				name: 'examples',
+				status: 'error',
+				totals: {projects: 2, outdated: 0, eligible: 0, review: 0, blocked: 0, deferred: 0, linked: 0, unsupported: 0, problems: 1},
+				projects: [
+					{
+						path: 'ollama',
+						manager: 'pnpm',
+						workspace: 'ollama',
+						lockfile: 'pnpm-lock.yaml',
+						verify: ['pnpm', 'run', 'verify'],
+						status: 'supported',
+					},
+					{
+						path: 'electron-test',
+						manager: null,
+						workspace: null,
+						lockfile: null,
+						verify: null,
+						status: 'unsupported',
+					},
+				],
+				problems: [problem({project: 'electron-test', code: 'unsupported-manager', message: 'No npm or pnpm manager evidence.'})],
+			}),
+		],
+	};
+	const html = renderFleetDashboard(report);
+	assert.match(html, /data-search="[^"]*electron-test/);
+	assert.match(html, /<h4>ollama<\/h4>/);
+	assert.match(html, /No outdated dependencies\./);
+	assert.match(html, /<h4>electron-test<\/h4>/);
+	assert.match(html, /Not scanned: No npm or pnpm manager evidence\./);
+	assert.match(html, /no manager · not scanned/);
+	assert.doesNotMatch(html, /Verification: not configured/);
 });
 
 test('renderFleetDashboard pluralises repository counts and renders fallback project metadata', () => {
