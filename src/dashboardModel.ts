@@ -1,7 +1,24 @@
-import {type FleetProject, type FleetRepository, type FleetStatus} from './fleet.js';
-import {type Section} from './project.js';
-import {type Finding} from './scan.js';
-import {type WorkingCopyKind} from './workingCopy.js';
+import {
+	type DashboardCapabilities,
+	type DashboardFleetStatus as FleetStatus,
+	type DashboardFinding as Finding,
+	type DashboardProject as FleetProject,
+	type DashboardSection as Section,
+	type DashboardWorkingCopyKind as WorkingCopyKind,
+} from './dashboardTypes.js';
+
+export type {DashboardCapabilities} from './dashboardTypes.js';
+
+/** Minimal repository data required to build a copied CLI or prompt selection. */
+export type DashboardSelectionRepository = {
+	readonly name: string;
+	readonly url: string;
+	readonly localPath: string | null;
+	readonly localKind?: WorkingCopyKind | undefined;
+	readonly localReady?: boolean | undefined;
+	readonly cloneUrl?: string | undefined;
+	readonly defaultBranch?: string | undefined;
+};
 
 export type DashboardSelection = {
 	readonly repository: string;
@@ -27,17 +44,6 @@ export type DashboardSelection = {
 	readonly id: string;
 	readonly line: string;
 	readonly cliEligible: boolean;
-};
-
-export type DashboardCapabilities = {
-	readonly observeJobs: boolean;
-	readonly refreshRepositories: boolean;
-	readonly applyUpdates: boolean;
-	readonly inspectChanges: boolean;
-	readonly manageExclusions: boolean;
-	readonly copyPromptAndCommands: boolean;
-	readonly selectFindings: boolean;
-	readonly filterRepositories: boolean;
 };
 
 export const liveDashboardCapabilities: DashboardCapabilities = {
@@ -199,12 +205,13 @@ export function verificationLines(project: FleetProject | undefined): string[] {
 }
 
 export function selectionPayload(
-	repository: FleetRepository,
+	repository: DashboardSelectionRepository,
 	project: FleetProject | undefined,
 	finding: Finding & {readonly status: 'update' | 'manual'},
 	line: string,
 ): DashboardSelection {
 	const cloneUrl = repository.cloneUrl ?? (repository.url === '' ? undefined : `${repository.url.replace(/\/$/u, '')}.git`);
+	const defaultBranch = repository.defaultBranch ?? '';
 	return {
 		repository: repository.name,
 		repositoryUrl: repository.url,
@@ -212,7 +219,7 @@ export function selectionPayload(
 		...(repository.localKind === undefined ? {} : {localKind: repository.localKind}),
 		localReady: repository.localReady ?? repository.localPath !== null,
 		...(cloneUrl === undefined ? {} : {cloneUrl}),
-		...(repository.defaultBranch === '' ? {} : {branch: repository.defaultBranch}),
+		...(defaultBranch === '' ? {} : {branch: defaultBranch}),
 		project: finding.project,
 		manager: project?.manager ?? null,
 		workspace: project?.workspace ?? null,
@@ -305,10 +312,16 @@ export function dashboardPrompt(selected: readonly DashboardSelection[]): string
 	return lines.join('\n');
 }
 
+/** Explains the effect of every copied update command. */
+export const dashboardCommandsHeader =
+	'# dependency-maintainer update --apply: updates the selected dependency inputs, verifies the changed projects, commits the verified changes as "chore(deps): update dependencies", and pushes each repository’s current branch.';
+
 /**
  * Builds one dependency-maintainer update command per selected local repository.
  *
- * Returns null when any selected finding cannot be applied by the CLI.
+ * The copied text starts with a header stating the update, commit, and push
+ * effects of `--apply`. Returns null when any selected finding cannot be
+ * applied by the CLI.
  */
 export function dashboardCommands(selected: readonly DashboardSelection[]): string | null {
 	if (selected.length === 0) {
@@ -348,7 +361,7 @@ export function dashboardCommands(selected: readonly DashboardSelection[]): stri
 		const clone = `git clone --single-branch${branch} ${quote(group.prepare.cloneUrl)} ${quote(group.prepare.path)}`;
 		lines.push(`mkdir -p ${quote(parent)} && (test -d ${quote(`${group.prepare.path}/.git`)} || ${clone}) && ${update}`);
 	}
-	return lines.join('\n');
+	return `${dashboardCommandsHeader}\n${lines.join('\n')}`;
 }
 
 /**

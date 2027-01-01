@@ -13,6 +13,7 @@ import {
 	type DashboardSelection,
 } from '../src/dashboard.js';
 import {
+	dashboardCommandsHeader,
 	dashboardTotals,
 	findingDetailRows,
 	findingLabels,
@@ -196,10 +197,18 @@ test('dashboardCommands groups compatible selections by local repository and quo
 			selection({localPath: '/work/other', id: '.:dependencies:beta', package: 'beta'}),
 		]),
 		[
+			dashboardCommandsHeader,
 			"dependency-maintainer update --root '/work/bob'\\''s repo' '.:devDependencies:alpha' '.:devDependencies:gamma' --apply",
 			"dependency-maintainer update --root '/work/other' '.:dependencies:beta' --apply",
 		].join('\n'),
 	);
+});
+
+test('dashboardCommandsHeader states the --apply update, commit, and push side effects', () => {
+	assert.match(dashboardCommandsHeader, /--apply/);
+	assert.match(dashboardCommandsHeader, /updates the selected dependency inputs/);
+	assert.match(dashboardCommandsHeader, /commits the verified changes/);
+	assert.match(dashboardCommandsHeader, /pushes each repository’s current branch/);
 });
 
 test('dashboardCommands rejects manual, unmapped, ineligible, and empty selections', () => {
@@ -222,6 +231,7 @@ test('dashboardCommands prepares a pending managed working copy before updating'
 			}),
 		]),
 		[
+			dashboardCommandsHeader,
 			`mkdir -p '/work/fleet/.dependency-maintainer/workspaces/owner' && (test -d '${managedPath}/.git' || git clone --single-branch --branch 'main' 'https://github.com/owner/sample-repo.git' '${managedPath}') && dependency-maintainer update --root '${managedPath}' '.:devDependencies:alpha' --apply`,
 		].join('\n'),
 	);
@@ -329,7 +339,7 @@ test('renderFleetDashboard embeds a read-only shared console state and capabilit
 	assert.match(markup, /id="select-all-updates"/);
 	assert.match(markup, /id="select-whole-fleet"/);
 	assert.match(markup, /id="copy-ai-prompt"/);
-	assert.match(markup, /id="copy-cli-commands"/);
+	assert.match(markup, /id="copy-cli-commands"[^>]*>Copy CLI commands \(--apply: update, commit &amp; push\)<\/button>/);
 	assert.match(markup, /id="select-cli-compatible"/);
 	assert.match(markup, /id="column-picker"/);
 	assert.match(markup, /id="repository-result-count"/);

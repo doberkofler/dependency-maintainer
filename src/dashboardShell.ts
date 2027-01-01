@@ -85,7 +85,7 @@ function renderSelectionToolbar(capabilities: DashboardCapabilities): string {
 			<button type="button" id="select-cli-compatible" disabled>Select CLI-compatible updates</button>
 			${capabilities.applyUpdates ? '<button type="button" id="update-selected" class="primary" disabled>Update selected</button>\n\t\t\t<span class="action-divider" aria-hidden="true"></span>' : ''}
 			<button type="button" id="copy-ai-prompt" disabled>Copy AI prompt</button>
-			<button type="button" id="copy-cli-commands" disabled>Copy CLI commands</button>
+			<button type="button" id="copy-cli-commands" disabled title="Copies update --apply commands that update dependencies, commit, and push">Copy CLI commands (--apply: update, commit &amp; push)</button>
 		</div>
 	</div>
 </section>

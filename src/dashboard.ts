@@ -2,43 +2,14 @@ import {basename} from 'node:path';
 
 import {staticFleetDashboardCapabilities, staticLocalDashboardCapabilities, type DashboardCapabilities} from './dashboardModel.js';
 import {renderDashboardShell} from './dashboardShell.js';
+import {type DashboardRepository, type DashboardState} from './dashboardTypes.js';
 import {repositoryStatus, type FleetProject, type FleetReport, type FleetRepository} from './fleet.js';
 import {blockingProblems} from './project.js';
 import {type Report} from './scan.js';
 
 export {dashboardCliBlockReason, dashboardCommands, dashboardPrompt, type DashboardSelection} from './dashboardModel.js';
 
-type StaticDashboardRepository = {
-	readonly name: string;
-	readonly url: string;
-	readonly localPath: string | null;
-	readonly localKind: string | null;
-	readonly localReady: boolean;
-	readonly localCandidates?: readonly string[];
-	readonly private: boolean;
-	readonly archived: boolean;
-	readonly fork: boolean;
-	readonly writable: false;
-	readonly git: null;
-	readonly busy: false;
-	readonly scannedAt: null;
-	readonly report: FleetRepository;
-	readonly deferRules: readonly never[];
-	readonly excludeRules: readonly string[];
-	readonly globalExcludeRules: readonly string[];
-	readonly configuration: FleetRepository['configuration'] | null;
-};
-
-type StaticDashboardState = {
-	readonly version: 1;
-	readonly root: string;
-	readonly owner: string;
-	readonly generatedAt: string;
-	readonly repositories: readonly StaticDashboardRepository[];
-	readonly jobs: readonly never[];
-};
-
-function staticRepository(repository: FleetRepository): StaticDashboardRepository {
+function staticRepository(repository: FleetRepository): DashboardRepository {
 	return {
 		name: repository.name,
 		url: repository.url,
@@ -61,7 +32,7 @@ function staticRepository(repository: FleetRepository): StaticDashboardRepositor
 	};
 }
 
-function staticState(root: string, owner: string, generatedAt: string, repositories: readonly FleetRepository[]): StaticDashboardState {
+function staticState(root: string, owner: string, generatedAt: string, repositories: readonly FleetRepository[]): DashboardState {
 	return {
 		version: 1,
 		root,
@@ -76,7 +47,7 @@ function renderStaticDashboard(options: {
 	readonly title: string;
 	readonly meta: string;
 	readonly capabilities: DashboardCapabilities;
-	readonly state: StaticDashboardState;
+	readonly state: DashboardState;
 }): string {
 	return renderDashboardShell({
 		title: options.title,

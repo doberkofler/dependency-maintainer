@@ -1211,8 +1211,8 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(html, /id="clear-filters"/);
 	assert.match(html, /id="column-picker"/);
 	assert.match(html, /<section class="toolbar" aria-label="Update selection" hidden>/);
-	assert.match(html, /sortHeader\('Repository \/ Project', 'name'/);
-	assert.match(html, /sortHeader\('Updates', 'updates', 'num-cell'\)/);
+	assert.match(html, /renderSortHeader\("Repository \/ Project", "name"/);
+	assert.match(html, /renderSortHeader\("Updates", "updates", "num-cell"/);
 	assert.doesNotMatch(html, /<th class="num-cell">Review<\/th>/);
 	assert.doesNotMatch(html, /<th class="num-cell">Problems<\/th>/);
 	assert.doesNotMatch(html, /\.toolbar \{ position: sticky;/);
@@ -1256,8 +1256,8 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 		addEventListener() {},
 	};
 	const instrumented = script.replace(
-		'void start();',
-		'globalThis.dashboardTest = { ' +
+		'\n\tstart();\n})();',
+		'\n\tglobalThis.dashboardTest = { ' +
 			'renderRepository: function(repo, jobs) { state = {repositories: [repo], jobs: jobs || []}; return renderRepository(repo); }, ' +
 			'renderRepositoryRow: function(repo, jobs) { state = {repositories: [repo], jobs: jobs || []}; return renderRepositoryRow(repo); }, ' +
 			'renderRepositoryDetails: function(repo, jobs) { state = {repositories: [repo], jobs: jobs || []}; renderRepositoryDetails(repo); return drawerBody.innerHTML; }, ' +
@@ -1279,7 +1279,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 			'acceptJob: function(currentJobs, incomingJob) { state = {repositories: [], jobs: currentJobs}; acceptQueuedJob({job: incomingJob}); return state.jobs; }, ' +
 			'renderMetricsFor: function(repos, jobs) { state = {repositories: repos, jobs: jobs || []}; renderMetrics(); return {repositories: document.querySelector("#metric-repositories").textContent, ready: document.querySelector("#metric-ready").textContent, updates: document.querySelector("#metric-updates").textContent, review: document.querySelector("#metric-review").textContent, blocked: document.querySelector("#metric-blocked").textContent, errors: document.querySelector("#metric-errors").textContent, gitBlocked: document.querySelector("#metric-git-blocked").textContent}; }, ' +
 			'sortRepositories: function(repos, key, direction) { state = {repositories: repos, jobs: []}; statusFilter.value = "all"; gitStatusFilter.value = "all"; searchInput.value = ""; sortKey = key; sortDirection = direction; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
-			'renderTable: function(repos, hidden) { state = {repositories: repos, jobs: []}; statusFilter.value = "all"; gitStatusFilter.value = "all"; searchInput.value = ""; sortKey = "name"; sortDirection = "asc"; hiddenColumns = new Set(hidden || []); renderRepositories(); return {html: repositoriesEl.innerHTML, count: repositoryCountEl.textContent, clearHidden: clearFiltersButton.hidden}; }, ' +
+			'renderTable: function(repos, hidden) { state = {repositories: repos, jobs: []}; statusFilter.value = "all"; gitStatusFilter.value = "all"; searchInput.value = ""; sortKey = "name"; sortDirection = "asc"; hiddenColumns.clear(); (hidden || []).forEach(function(column) { hiddenColumns.add(column); }); renderRepositories(); return {html: repositoriesEl.innerHTML, count: repositoryCountEl.textContent, clearHidden: clearFiltersButton.hidden}; }, ' +
 			'applyMetricFilterFor: function(repos, metric) { state = {repositories: repos, jobs: []}; statusFilter.value = "all"; gitStatusFilter.value = "all"; searchInput.value = ""; applyMetricFilter(metric); return {visible: (applyFilters() || []).map(function(repo) { return repo.name; }), status: statusFilter.value, git: gitStatusFilter.value, count: repositoryCountEl.textContent, clearHidden: clearFiltersButton.hidden}; }, ' +
 			'confirmUpdate: function(repos, selections) { state = {repositories: repos, jobs: []}; openUpdateConfirmation(selections); return {title: modalTitle.textContent, body: modalBody.innerHTML, hidden: modal.hidden}; }, ' +
 			'runScopedSelection: function(repos, filter, query, mode) { state = {repositories: repos, jobs: []}; selected = new Map(); statusFilter.value = filter || "all"; gitStatusFilter.value = "all"; searchInput.value = query || ""; handleFiltersChanged(); if (mode === "visible") { selectAll.checked = true; setVisibleFindingsSelection(true); } else if (mode === "fleet") { selectWholeFleet(); } else if (mode === "compatible") { selectCompatibleInView(); } syncSelection(); return {selected: selectedList().map(function(item) { return item.repository + ":" + item.id; }), visible: (applyFilters() || []).map(function(repo) { return repo.name; }), updateAll: updateAll.textContent, updateAllDisabled: updateAll.disabled, updateFleet: updateFleet.textContent, updateFleetHidden: updateFleet.hidden, updateFleetDisabled: updateFleet.disabled, selectAllChecked: selectAll.checked, selectFleetHidden: selectFleet.hidden, selectAllLabel: selectAllLabel.textContent, count: selectionCount.textContent, visibleUpdateCount: visibleUpdateSelections().length, fleetUpdateCount: updateSelections().length}; }, ' +
@@ -1289,7 +1289,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 			'captureFocus: function(container) { return captureFocus(container); }, ' +
 			'restoreFocus: function(container, snapshot) { restoreFocus(container, snapshot); }, ' +
 			'setActiveElement: function(element) { document.activeElement = element; } ' +
-			'};',
+			'};\n})();',
 	);
 	class FakeInput {}
 	class FakeElement {

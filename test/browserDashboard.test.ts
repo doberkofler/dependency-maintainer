@@ -1,0 +1,388 @@
+/// <reference lib="dom" />
+
+import {strict as assert} from 'node:assert';
+import {existsSync} from 'node:fs';
+import {writeFile} from 'node:fs/promises';
+import {createServer, type ServerResponse} from 'node:http';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+
+import {chromium, type Browser, type Page} from 'playwright-core';
+import {test, type TestContext} from 'vitest';
+
+import {renderFleetDashboard, renderLocalDashboard} from '../src/dashboard.js';
+import {type DashboardState} from '../src/dashboardTypes.js';
+import {renderWebDashboard} from '../src/webDashboard.js';
+import {type FleetReport, type FleetRepository, type FleetStatus} from '../src/fleet.js';
+import {type Finding, type Report} from '../src/scan.js';
+import {temporary} from './temporary.js';
+
+function chromeExecutable(): string | undefined {
+	const configured = process.env['CHROME_PATH'];
+	const candidates = [
+		configured,
+		'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+		'/usr/bin/google-chrome',
+		'/usr/bin/google-chrome-stable',
+		'/usr/bin/chromium',
+		'/usr/bin/chromium-browser',
+		'/opt/google/chrome/chrome',
+	].filter((value): value is string => Boolean(value));
+	return candidates.find((candidate) => existsSync(candidate));
+}
+
+const executablePath = chromeExecutable();
+
+function updateFinding(pkg: string): Finding {
+	return {
+		id: `.:dependencies:${pkg}`,
+		project: '.',
+		section: 'dependencies',
+		package: pkg,
+		declared: '^1.0.0',
+		status: 'update',
+		reason: 'Update the declaration and lockfile.',
+		current: '1.0.0',
+		latest: '2.0.0',
+		target: '1.1.0',
+		replacement: '^1.1.0',
+	};
+}
+
+function fleetRepository(name: string, findings: readonly Finding[], overrides: Partial<FleetRepository> = {}): FleetRepository {
+	const status: FleetStatus = findings.some((finding) => finding.status === 'update')
+		? 'updates'
+		: findings.some((finding) => finding.status === 'manual')
+			? 'review'
+			: 'clean';
+	return {
+		name,
+		url: `https://github.example/owner/${name}`,
+		localPath: `/work/${name}`,
+		localKind: 'discovered',
+		localReady: true,
+		private: false,
+		archived: false,
+		fork: false,
+		defaultBranch: 'main',
+		pushedAt: null,
+		commit: null,
+		latestRelease: null,
+		checks: 'none',
+		deployment: null,
+		status,
+		reason: null,
+		totals: {
+			projects: 1,
+			outdated: findings.length,
+			eligible: findings.filter((finding) => finding.status === 'update').length,
+			review: findings.filter((finding) => finding.status === 'manual' || finding.status === 'unsupported').length,
+			blocked: 0,
+			deferred: 0,
+			linked: 0,
+			unsupported: 0,
+			problems: 0,
+		},
+		projects: [
+			{
+				path: '.',
+				manager: 'npm',
+				workspace: '.',
+				lockfile: 'package-lock.json',
+				verify: ['npm', 'run', 'verify'],
+				status: 'supported',
+			},
+		],
+		findings,
+		problems: [],
+		warnings: [],
+		...overrides,
+	};
+}
+
+function stateRepository(repository: FleetRepository): DashboardState['repositories'][number] {
+	return {
+		name: repository.name,
+		url: repository.url,
+		localPath: repository.localPath,
+		localKind: repository.localKind ?? 'discovered',
+		localReady: repository.localReady ?? true,
+		private: repository.private,
+		archived: repository.archived,
+		fork: repository.fork,
+		writable: true,
+		git: {
+			ready: true,
+			state: 'ready',
+			branch: 'main',
+			upstream: 'origin/main',
+			ahead: 0,
+			behind: 0,
+			staged: 0,
+			modified: 0,
+			untracked: 0,
+			summary: '',
+			reason: '',
+			suggestion: '',
+		},
+		busy: false,
+		scannedAt: '2026-12-30T08:37:21.221Z',
+		report: repository,
+		deferRules: [],
+		excludeRules: [],
+		globalExcludeRules: [],
+		configuration: null,
+	};
+}
+
+async function withBrowser<T>(context: TestContext, action: (browser: Browser, page: Page) => Promise<T>): Promise<T> {
+	assert(executablePath, 'Chrome is required for browser tests.');
+	const browser = await chromium.launch({executablePath, headless: true, args: ['--no-sandbox']});
+	context.onTestFinished(async () => {
+		await browser.close();
+	});
+	const page = await browser.newPage({viewport: {width: 1280, height: 800}});
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+	return await action(browser, page);
+}
+
+async function writeReport(root: string, name: string, html: string): Promise<string> {
+	const path = join(root, name);
+	await writeFile(path, html, 'utf8');
+	return pathToFileURL(path).href;
+}
+
+async function readClipboard(page: Page): Promise<string> {
+	await page.waitForFunction(() => document.querySelector('#notice')?.textContent === 'Copied to clipboard.');
+	return await page.evaluate(async () => await navigator.clipboard.readText());
+}
+
+test.skipIf(executablePath === undefined)(
+	'static fleet report supports filters, compatible selection, clipboard, and focus',
+	async (context) => {
+		const root = await temporary(context);
+		const report: FleetReport = {
+			version: 1,
+			generatedAt: '2026-12-30T08:37:21.221Z',
+			owner: 'fleet-owner',
+			repositories: [
+				fleetRepository('alpha-repo', [updateFinding('pkg-a')]),
+				fleetRepository('beta-repo', [updateFinding('pkg-b')], {
+					localPath: null,
+					localReady: false,
+				}),
+			],
+		};
+		const url = await writeReport(root, 'fleet.html', renderFleetDashboard(report));
+		await withBrowser(context, async (_browser, page) => {
+			const requests: string[] = [];
+			page.on('request', (request) => requests.push(request.url()));
+			await page.goto(url);
+			await page.waitForSelector('.repository-row');
+			assert.equal(await page.locator('.repository-row').count(), 2);
+			assert.equal(await page.locator('#refresh-changed').count(), 0);
+			assert.equal(await page.locator('#update-all').count(), 0);
+			assert.match((await page.locator('.readonly-note').textContent()) ?? '', /Offline report · read-only/);
+
+			await page.fill('#repo-search', 'beta');
+			assert.equal(await page.locator('.repository-row').count(), 1);
+			assert.equal(await page.locator('#selection-count').textContent(), '0 selected');
+			await page.check('#select-all-updates');
+			assert.equal(await page.locator('#selection-count').textContent(), '1 selected');
+			await page.click('#select-whole-fleet');
+			assert.match((await page.locator('#selection-count').textContent()) ?? '', /2 selected · 1 outside current view/);
+			await page.click('#clear-filters');
+			assert.equal(await page.locator('.repository-row').count(), 2);
+
+			await page.uncheck('#select-all-updates');
+			await page.check('#select-all-updates');
+			assert.match((await page.locator('#selection-count').textContent()) ?? '', /2 selected/);
+			assert.equal(await page.isDisabled('#copy-cli-commands'), true);
+			await page.click('#select-cli-compatible');
+			assert.equal(await page.locator('#selection-count').textContent(), '1 selected');
+			assert.equal(await page.isDisabled('#copy-cli-commands'), false);
+			await page.click('#copy-cli-commands');
+			const copied = await readClipboard(page);
+			assert.match(copied, /^# dependency-maintainer update --apply:/);
+			assert.match(copied, /commits the verified changes/);
+			assert.match(copied, /--apply$/m);
+			assert.match(copied, /\/work\/alpha-repo/);
+			assert.doesNotMatch(copied, /\/work\/beta-repo/);
+
+			const trigger = page.locator('.repository-row[data-repository="alpha-repo"] .repo-open');
+			await trigger.focus();
+			await trigger.click();
+			await page.waitForSelector('#repository-drawer:not([hidden])');
+			assert.match((await page.locator('#drawer-body').textContent()) ?? '', /Effective configuration|Verification:/);
+			assert.equal(await page.locator('#drawer-body [data-action="refresh"]').count(), 0);
+			assert.equal(await page.locator('#drawer-body [data-action="update-repo"]').count(), 0);
+			assert.equal(await page.locator('#drawer-body [data-action="changes"]').count(), 0);
+			await page.locator('#drawer-close').focus();
+			await page.keyboard.press('Escape');
+			await page.waitForSelector('#repository-drawer', {state: 'hidden'});
+			assert.equal(await trigger.evaluate((element) => element === document.activeElement), true);
+			assert.deepEqual(
+				requests.filter((request) => !request.startsWith('file:')),
+				[],
+			);
+		});
+	},
+);
+
+test.skipIf(executablePath === undefined)(
+	'static local report renders the shared read-only interface without repository filters',
+	async (context) => {
+		const root = await temporary(context);
+		const report: Report = {
+			version: 1,
+			projects: [{path: '.', manager: 'npm', workspace: '.', lockfile: 'package-lock.json', verify: ['npm', 'run', 'verify']}],
+			findings: [updateFinding('local-package')],
+			problems: [],
+		};
+		const url = await writeReport(root, 'local.html', renderLocalDashboard(report, '/work/local-repo'));
+		await withBrowser(context, async (_browser, page) => {
+			await page.goto(url);
+			await page.waitForSelector('.repository-row');
+			assert.equal(await page.locator('.repository-row').count(), 1);
+			assert.equal(await page.locator('#repo-search').count(), 0);
+			assert.equal(await page.locator('#repo-status').count(), 0);
+			assert.equal(await page.locator('#refresh-changed').count(), 0);
+			assert.equal(await page.locator('#update-all').count(), 0);
+			await page.check('#select-all-updates');
+			assert.equal(await page.isDisabled('#copy-cli-commands'), false);
+			await page.click('#copy-cli-commands');
+			const copied = await readClipboard(page);
+			assert.match(copied, /^# dependency-maintainer update --apply:/);
+			assert.match(copied, /commits the verified changes/);
+			assert.match(copied, /\/work\/local-repo/);
+		});
+	},
+);
+
+test.skipIf(executablePath === undefined)(
+	'live dashboard keeps drawer focus across snapshots and confirms update side effects',
+	async (context) => {
+		const root = await temporary(context);
+		const alpha = fleetRepository('alpha-repo', [updateFinding('pkg-a')]);
+		const beta = fleetRepository('beta-repo', [updateFinding('pkg-b')]);
+		let currentState: DashboardState = {
+			version: 1,
+			root,
+			owner: 'live-owner',
+			generatedAt: '2026-12-30T08:37:21.221Z',
+			repositories: [stateRepository(alpha), stateRepository(beta)],
+			jobs: [],
+		};
+		const clients = new Set<ServerResponse>();
+		const server = createServer((request, response) => {
+			const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+			if (url.pathname === '/') {
+				response.writeHead(200, {'content-type': 'text/html; charset=utf-8'});
+				response.end(renderWebDashboard('browser-test-token'));
+				return;
+			}
+			if (url.pathname === '/api/state') {
+				response.writeHead(200, {'content-type': 'application/json'});
+				response.end(JSON.stringify(currentState));
+				return;
+			}
+			if (url.pathname === '/api/events') {
+				response.writeHead(200, {
+					'content-type': 'text/event-stream',
+					'cache-control': 'no-cache',
+					connection: 'keep-alive',
+				});
+				response.write(`event: snapshot\ndata: ${JSON.stringify(currentState)}\n\n`);
+				clients.add(response);
+				request.on('close', () => {
+					clients.delete(response);
+				});
+				return;
+			}
+			if (url.pathname === '/emit' && request.method === 'POST') {
+				let body = '';
+				request.on('data', (chunk: Buffer) => {
+					body += chunk.toString();
+				});
+				request.on('end', () => {
+					const parsed: unknown = JSON.parse(body);
+					currentState = parsed as DashboardState;
+					for (const client of clients) {
+						client.write(`event: snapshot\ndata: ${JSON.stringify(currentState)}\n\n`);
+					}
+					response.writeHead(204);
+					response.end();
+				});
+				return;
+			}
+			response.writeHead(404);
+			response.end();
+		});
+		await new Promise<void>((resolve) => {
+			server.listen(0, '127.0.0.1', resolve);
+		});
+		context.onTestFinished(async () => {
+			for (const client of clients) {
+				client.destroy();
+			}
+			await new Promise<void>((resolve) => {
+				server.close(() => resolve());
+			});
+		});
+		const address = server.address();
+		assert(address && typeof address === 'object');
+		const baseUrl = `http://127.0.0.1:${String(address.port)}`;
+		await withBrowser(context, async (_browser, page) => {
+			await page.goto(baseUrl);
+			await page.waitForSelector('.repository-row');
+			await page.waitForFunction(() => document.querySelector('#connection')?.textContent === 'Live connection active');
+			assert.equal(await page.locator('#refresh-changed').count(), 1);
+			assert.equal(await page.locator('#update-all').count(), 1);
+
+			await page.fill('#repo-search', 'beta');
+			assert.equal(await page.locator('.repository-row').count(), 1);
+			await page.check('#select-all-updates');
+			assert.equal(await page.locator('#selection-count').textContent(), '1 selected · 1 ready to update');
+			assert.equal(await page.locator('#update-all').textContent(), 'Update visible (1)');
+			await page.click('#select-whole-fleet');
+			assert.match((await page.locator('#selection-count').textContent()) ?? '', /2 selected · 1 outside current view/);
+			await page.click('#clear-filters');
+			await page.uncheck('#select-all-updates');
+
+			const trigger = page.locator('.repository-row[data-repository="alpha-repo"] .repo-open');
+			await trigger.focus();
+			await trigger.click();
+			await page.waitForSelector('#repository-drawer:not([hidden])');
+			const drawerCheckbox = page.locator('#drawer-body .update-select').first();
+			await drawerCheckbox.focus();
+			const findingId = await drawerCheckbox.getAttribute('data-id');
+			assert(findingId);
+			const updated = fleetRepository('alpha-repo', [{...updateFinding('pkg-a'), reason: 'Updated reason from a live snapshot.'}]);
+			await fetch(`${baseUrl}/emit`, {
+				method: 'POST',
+				body: JSON.stringify({...currentState, repositories: [stateRepository(updated), stateRepository(beta)]}),
+			});
+			await page.waitForFunction(() => document.querySelector('#drawer-body .reason')?.textContent?.includes('Updated reason'));
+			assert.equal(await page.locator('#repository-drawer').isVisible(), true);
+			const activeFinding = await page.evaluate(() => {
+				const active = document.activeElement;
+				return active instanceof HTMLElement ? active.dataset['id'] : undefined;
+			});
+			assert.equal(activeFinding, findingId);
+			assert.equal(await drawerCheckbox.isChecked(), false);
+
+			await drawerCheckbox.check();
+			await page.click('#drawer-close');
+			await page.waitForSelector('#repository-drawer', {state: 'hidden'});
+			await page.click('#update-selected');
+			await page.waitForSelector('#modal:not([hidden])');
+			assert.equal(await page.locator('#modal-title').textContent(), 'Confirm dependency updates');
+			const modalText = (await page.locator('#modal-body').textContent()) ?? '';
+			assert.match(modalText, /committed as chore\(deps\): update dependencies and pushed/);
+			assert.match(modalText, /branch main/);
+			assert.match(modalText, /push fails after a verified commit, that commit remains local for retry/);
+			await page.click('#modal-cancel');
+			await page.waitForSelector('#modal', {state: 'hidden'});
+		});
+	},
+);
