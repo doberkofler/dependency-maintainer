@@ -7,6 +7,13 @@ import {repositoryStatus, type FleetProject, type FleetReport, type FleetReposit
 import {blockingProblems} from './project.js';
 import {type Report} from './scan.js';
 
+export {
+	allFailureDiagnosticPrompt,
+	failureDiagnosticPrompt,
+	failureStageLabel,
+	redactSecrets,
+	repositoryScanDiagnosticPrompt,
+} from './dashboardDiagnostics.js';
 export {dashboardCliBlockReason, dashboardCommands, dashboardPrompt, type DashboardSelection} from './dashboardModel.js';
 
 function staticRepository(repository: FleetRepository): DashboardRepository {
@@ -43,18 +50,27 @@ function staticState(root: string, owner: string, generatedAt: string, repositor
 	};
 }
 
+export type StaticDashboardOptions = {
+	/** Render only server markup and native HTML details; omit the client runtime and embedded data. */
+	readonly interactive?: boolean;
+};
+
 function renderStaticDashboard(options: {
 	readonly title: string;
 	readonly meta: string;
 	readonly capabilities: DashboardCapabilities;
 	readonly state: DashboardState;
+	readonly interactive?: boolean;
 }): string {
+	const interactive = options.interactive ?? true;
 	return renderDashboardShell({
 		title: options.title,
 		heading: options.title,
 		capabilities: options.capabilities,
 		meta: options.meta,
 		generatedAt: options.state.generatedAt,
+		initialState: options.state,
+		interactive,
 		embedded: {capabilities: options.capabilities, state: options.state},
 	});
 }
@@ -118,7 +134,7 @@ function localRepository(report: Report, root: string): FleetRepository {
 }
 
 /** Renders the interactive dashboard for a single-checkout `check --html` report. */
-export function renderLocalDashboard(report: Report, root: string): string {
+export function renderLocalDashboard(report: Report, root: string, options?: StaticDashboardOptions): string {
 	const owner = basename(root) || root;
 	const state = staticState(root, owner, new Date().toISOString(), [localRepository(report, root)]);
 	return renderStaticDashboard({
@@ -126,17 +142,19 @@ export function renderLocalDashboard(report: Report, root: string): string {
 		meta: `${owner} · ${root}`,
 		capabilities: staticLocalDashboardCapabilities,
 		state,
+		interactive: options?.interactive ?? true,
 	});
 }
 
 /** Renders the self-contained interactive browser dashboard for a fleet scan. */
-export function renderFleetDashboard(report: FleetReport): string {
+export function renderFleetDashboard(report: FleetReport, options?: StaticDashboardOptions): string {
 	const state = staticState(report.owner, report.owner, report.generatedAt, report.repositories);
 	return renderStaticDashboard({
 		title: 'Dependency maintenance dashboard',
 		meta: report.owner,
 		capabilities: staticFleetDashboardCapabilities,
 		state,
+		interactive: options?.interactive ?? true,
 	});
 }
 

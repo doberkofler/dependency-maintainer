@@ -19,7 +19,15 @@
 		"allowUnusedLabels": false,
 		"forceConsistentCasingInFileNames": true,
 		"skipLibCheck": true,
-		"noEmit": true
+		"noEmit": true,
+		"jsx": "react-jsx"
 	},
-	"include": ["src/browser/**/*.ts", "src/dashboardModel.ts", "src/dashboardTypes.ts"]
+	"include": [
+		"src/browser/**/*.ts",
+		"src/browser/**/*.tsx",
+		"src/ui/**/*.ts",
+		"src/ui/**/*.tsx",
+		"src/dashboardModel.ts",
+		"src/dashboardTypes.ts"
+	]
 }

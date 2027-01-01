@@ -194,10 +194,64 @@ export type DashboardJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' |
 
 export type DashboardJobKind = 'refresh' | 'update';
 
+export type DashboardFailureStage =
+	| 'discovery'
+	| 'scan'
+	| 'git'
+	| 'installation'
+	| 'verification'
+	| 'commit'
+	| 'push'
+	| 'refresh'
+	| 'update'
+	| 'unknown';
+
+export type DashboardFailureSelection = {
+	readonly id: string;
+	readonly project: string;
+	readonly section: DashboardSection;
+	readonly package: string;
+	readonly declared: string;
+	readonly current: string | null;
+	readonly target: string | null;
+	readonly replacement: string | null;
+};
+
+export type DashboardFailureWorkingCopy = {
+	readonly path: string | null;
+	readonly ready: boolean;
+	readonly kind: DashboardWorkingCopyKind | null;
+	readonly git: DashboardGitReadiness | null;
+	readonly files: readonly string[];
+	readonly diff: string;
+	readonly diffTruncated: boolean;
+};
+
+export type DashboardFailureEnvironment = {
+	readonly platform: string;
+	readonly nodeVersion: string;
+	readonly packageManager: string | null;
+};
+
+export type DashboardJobFailure = {
+	readonly repository: string;
+	readonly message: string;
+	readonly stage: DashboardFailureStage;
+	readonly failedCommand: string | null;
+	readonly exitCode: number | null;
+	readonly output: string;
+	readonly outputTruncated: boolean;
+	readonly logs: readonly string[];
+	readonly logsTruncated: boolean;
+	readonly selections: readonly DashboardFailureSelection[];
+	readonly workingCopy: DashboardFailureWorkingCopy | null;
+	readonly environment: DashboardFailureEnvironment;
+};
+
 export type DashboardJobResult = {
 	readonly updated: number;
 	readonly changedFiles: readonly {readonly repository: string; readonly path: string}[];
-	readonly failures: readonly {readonly repository: string; readonly message: string}[];
+	readonly failures: readonly DashboardJobFailure[];
 };
 
 export type DashboardRefreshResult = {
@@ -226,6 +280,8 @@ export type DashboardJob = {
 	};
 	readonly message: string | null;
 	readonly logs: readonly string[];
+	readonly logsTruncated: boolean;
+	readonly failures: readonly DashboardJobFailure[];
 	readonly result: DashboardJobResult | null;
 	readonly refresh: DashboardRefreshResult | null;
 };
@@ -237,6 +293,7 @@ export type DashboardState = {
 	readonly generatedAt: string;
 	readonly repositories: readonly DashboardRepository[];
 	readonly jobs: readonly DashboardJob[];
+	readonly configPath?: string | null | undefined;
 };
 
 export type DashboardCapabilities = {
@@ -246,6 +303,8 @@ export type DashboardCapabilities = {
 	readonly inspectChanges: boolean;
 	readonly manageExclusions: boolean;
 	readonly copyPromptAndCommands: boolean;
+	readonly copyAnyValue: boolean;
+	readonly diagnoseFailedOperation: boolean;
 	readonly selectFindings: boolean;
 	readonly filterRepositories: boolean;
 };

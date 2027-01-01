@@ -17,7 +17,7 @@ export default defineConfig({
 			// Include compiled subprocesses before source-map remapping and unimported TypeScript sources.
 			autoAttachSubprocess: true,
 			include: ['src/**/*.ts', 'dist/**/*.js'],
-			exclude: ['src/browser/**/*.ts', 'dist/dashboardClient.bundle.js'],
+			exclude: ['src/browser/**', 'src/ui/**', 'dist/browser/**', 'dist/ui/**', 'dist/dashboardIcons.js', 'dist/dashboardClient.bundle.js'],
 			reporter: ['text', 'html'],
 			thresholds: {statements: 90, lines: 90, functions: 90, branches: 85},
 		},

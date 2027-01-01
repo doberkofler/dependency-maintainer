@@ -247,6 +247,38 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .copy-path { max-width: 100%; justify-content: flex-start; padding: 0; border: 0; background: none; color: inherit; text-align: left; white-space: normal; cursor: copy; box-shadow: none; }
 .copy-path:hover:not(:disabled) { background: none; }
 .copy-path:hover code { color: var(--accent); text-decoration: underline; }
+.copyable { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; vertical-align: middle; }
+.copyable > code, .copyable > span:first-child { min-width: 0; }
+.copyable-url a { display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.external-link-icon { flex: none; opacity: .6; }
+.copy-control, .copy-button { flex: none; cursor: pointer; }
+.copy-control { padding: 3px; border: 0; border-radius: 5px; background: none; color: var(--muted); opacity: .62; box-shadow: none; transition: opacity .15s, background .15s, color .15s; }
+.copy-control:hover:not(:disabled), .copy-control:focus-visible { opacity: 1; background: var(--surface-hover); color: var(--accent); }
+.copy-control .copy-check, .copy-button .copy-check { display: none; }
+.copy-control.copied, .copy-button.copied { color: var(--good); opacity: 1; }
+.copy-control.copied .copy-icon, .copy-button.copied .copy-icon { display: none; }
+.copy-control.copied .copy-check, .copy-button.copied .copy-check { display: inline-flex; }
+.copy-control.copy-failed, .copy-button.copy-failed { color: var(--bad); opacity: 1; }
+.copy-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.copy-button .copy-icon, .copy-button .copy-check { flex: none; }
+.copy-feedback { font-size: .72rem; }
+.copy-feedback.copy-error { display: inline; color: var(--bad); }
+.copyable-multiline { align-items: flex-start; white-space: pre-wrap; overflow-wrap: anywhere; }
+.problem-copy { display: inline-flex; align-items: center; gap: 1px; margin-left: 4px; vertical-align: middle; }
+.configuration-toolbar { display: flex; justify-content: flex-end; margin: 8px 0 0; }
+.failure-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.failure-message { margin-top: 4px; color: var(--ink-2); overflow-wrap: anywhere; }
+.failure-command { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; margin: 6px 0 0; font-size: .75rem; }
+.failure-command dt { color: var(--muted); }
+.failure-command dd { margin: 0; }
+.failure-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.failure-actions button { padding: 4px 8px; font-size: .74rem; }
+.failure-recovery { margin: 8px 0 0; color: var(--warn); font-size: .75rem; }
+.failure-files { margin: 6px 0 0; padding-left: 18px; }
+.prompt-preview { width: 100%; min-height: 320px; margin-top: 4px; padding: 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .74rem; line-height: 1.45; resize: vertical; }
+@media (hover: none) {
+	.copy-control { opacity: .85; }
+}
 .repo-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 9px 14px; }
 .repo-links { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; color: var(--muted); font-size: .78rem; }
 .repo-links .muted { font-size: inherit; }
@@ -324,6 +356,7 @@ tbody tr:hover { background: var(--surface-2); }
 .exclusion-rule-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 5px 0; }
 .exclusion-rule-row code { flex: 1 1 auto; }
 .modal textarea { width: 100%; min-height: 74px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: .82rem; }
+.modal textarea.prompt-preview { min-height: 320px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .74rem; line-height: 1.45; }
 .problems details { margin: 8px 0 0; color: var(--ink); }
 .problems ul, .technical ul, .defer-rules ul { margin: 6px 0; padding-left: 20px; }
 .problem-group summary { cursor: pointer; color: var(--bad); }

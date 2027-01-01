@@ -11,7 +11,7 @@ import {chromium, type Browser, type Page} from 'playwright-core';
 import {test, type TestContext} from 'vitest';
 
 import {renderFleetDashboard, renderLocalDashboard} from '../src/dashboard.js';
-import {type DashboardState} from '../src/dashboardTypes.js';
+import {type DashboardJob, type DashboardJobFailure, type DashboardState} from '../src/dashboardTypes.js';
 import {renderWebDashboard} from '../src/webDashboard.js';
 import {type FleetReport, type FleetRepository, type FleetStatus} from '../src/fleet.js';
 import {type Finding, type Report} from '../src/scan.js';
@@ -217,6 +217,37 @@ test.skipIf(executablePath === undefined)(
 			assert.equal(await page.locator('#drawer-body [data-action="refresh"]').count(), 0);
 			assert.equal(await page.locator('#drawer-body [data-action="update-repo"]').count(), 0);
 			assert.equal(await page.locator('#drawer-body [data-action="changes"]').count(), 0);
+
+			const repoUrl = 'https://github.example/owner/alpha-repo';
+			const urlLink = page.locator('#drawer-body .repo-url a').first();
+			assert.equal(await urlLink.getAttribute('href'), repoUrl);
+			assert.equal(await urlLink.getAttribute('target'), '_blank');
+			const urlCopy = page.locator('#drawer-body .repo-url .copy-control').first();
+			assert.equal(await urlCopy.getAttribute('data-copy-value'), repoUrl);
+			await urlCopy.click();
+			await page.waitForFunction(async (expected) => (await navigator.clipboard.readText()) === expected, repoUrl);
+			assert.equal(await urlCopy.evaluate((element) => element.classList.contains('copied')), true);
+			assert.equal(await urlCopy.locator('.copy-check').isVisible(), true);
+			await page.waitForFunction(
+				() => !document.querySelector('#drawer-body .repo-url .copy-control')?.classList.contains('copied'),
+				undefined,
+				{timeout: 3500},
+			);
+			assert.equal(await urlCopy.evaluate((element) => element.classList.contains('copied')), false);
+
+			await page.evaluate(() => {
+				Object.defineProperty(navigator.clipboard, 'writeText', {
+					configurable: true,
+					value: () => Promise.reject(new Error('Clipboard denied.')),
+				});
+				document.execCommand = () => false;
+			});
+			const pathCopy = page.locator('#drawer-body .repo-path .copy-control').first();
+			await pathCopy.click();
+			await page.waitForSelector('#drawer-body .copy-feedback.copy-error');
+			assert.match((await page.locator('#drawer-body .copy-feedback.copy-error').first().textContent()) ?? '', /Could not copy/);
+			assert.equal(await pathCopy.evaluate((element) => element.classList.contains('copy-failed')), true);
+
 			await page.locator('#drawer-close').focus();
 			await page.keyboard.press('Escape');
 			await page.waitForSelector('#repository-drawer', {state: 'hidden'});
@@ -383,6 +414,95 @@ test.skipIf(executablePath === undefined)(
 			assert.match(modalText, /push fails after a verified commit, that commit remains local for retry/);
 			await page.click('#modal-cancel');
 			await page.waitForSelector('#modal', {state: 'hidden'});
+
+			const failure: DashboardJobFailure = {
+				repository: 'alpha-repo',
+				message: 'pnpm run verify exited with 1.\nVerification rejected: GITHUB_TOKEN=ghp_1234567890abcdefghijklmnopqrstuvwxyz',
+				stage: 'verification',
+				failedCommand: 'pnpm run verify',
+				exitCode: 1,
+				output: 'Error: verification rejected',
+				outputTruncated: false,
+				logs: ['alpha-repo: $ pnpm run verify', 'alpha-repo: Authorization: Bearer abcdef1234567890'],
+				logsTruncated: true,
+				selections: [
+					{
+						id: '.:dependencies:pkg-a',
+						project: '.',
+						section: 'dependencies',
+						package: 'pkg-a',
+						declared: '^1.0.0',
+						current: '1.0.0',
+						target: '1.1.0',
+						replacement: '^1.1.0',
+					},
+				],
+				workingCopy: {
+					path: '/work/alpha-repo',
+					ready: true,
+					kind: 'discovered',
+					git: {
+						ready: false,
+						state: 'uncommitted',
+						branch: 'main',
+						upstream: 'origin/main',
+						ahead: 0,
+						behind: 0,
+						staged: 0,
+						modified: 1,
+						untracked: 0,
+						summary: '1 uncommitted change',
+						reason: 'Working tree has 1 uncommitted change.',
+						suggestion: 'Commit or stash them first.',
+					},
+					files: ['package.json'],
+					diff: 'diff --git a/package.json b/package.json\n-pkg-a ^1.0.0\n+pkg-a ^1.1.0',
+					diffTruncated: false,
+				},
+				environment: {platform: 'darwin', nodeVersion: 'v26.0.0', packageManager: 'npm'},
+			};
+			const failureJob: DashboardJob = {
+				id: 'job-failed-browser',
+				kind: 'update',
+				label: 'Update pkg-a in alpha-repo',
+				status: 'failed',
+				repositoryNames: ['alpha-repo'],
+				findingIds: ['.:dependencies:pkg-a'],
+				createdAt: '2026-12-30T08:00:00.000Z',
+				startedAt: '2026-12-30T08:00:01.000Z',
+				finishedAt: '2026-12-30T08:00:03.000Z',
+				progress: {completed: 1, total: 1, current: null, active: []},
+				message: 'Updated 0 dependencies; 1 repository(ies) failed.',
+				logs: [...failure.logs],
+				logsTruncated: true,
+				failures: [failure],
+				result: {updated: 0, changedFiles: [], failures: [failure]},
+				refresh: null,
+			};
+			currentState = {...currentState, jobs: [failureJob]};
+			await fetch(`${baseUrl}/emit`, {
+				method: 'POST',
+				body: JSON.stringify(currentState),
+			});
+			await page.waitForTimeout(100);
+			const triggerAgain = page.locator('.repository-row[data-repository="alpha-repo"] .repo-open');
+			await triggerAgain.click();
+			await page.waitForSelector('#repository-drawer:not([hidden])');
+			await page.waitForSelector('#drawer-body [data-action="diagnose-failure"]');
+			await page.click('#drawer-body [data-action="diagnose-failure"]');
+			await page.waitForSelector('#modal:not([hidden])');
+			assert.equal(await page.locator('#modal-title').textContent(), 'Failure diagnostic prompt · alpha-repo');
+			const preview = await page.locator('#diagnostic-prompt-preview').inputValue();
+			assert.match(preview, /## Failed operation/);
+			assert.match(preview, /Failure stage: Verification/);
+			assert.match(preview, /Command: pnpm run verify/);
+			assert.match(preview, /Exit code: 1/);
+			assert.match(preview, /pkg-a/);
+			assert.match(preview, /## Recovery/);
+			assert.match(preview, /\[REDACTED/);
+			assert.doesNotMatch(preview, /ghp_1234567890abcdefghijklmnopqrstuvwxyz|abcdef1234567890/);
+			await page.click('#modal-confirm');
+			await page.waitForFunction(async (expected) => (await navigator.clipboard.readText()) === expected, preview);
 		});
 	},
 );

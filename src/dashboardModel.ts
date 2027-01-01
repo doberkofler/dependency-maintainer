@@ -53,6 +53,8 @@ export const liveDashboardCapabilities: DashboardCapabilities = {
 	inspectChanges: true,
 	manageExclusions: true,
 	copyPromptAndCommands: true,
+	copyAnyValue: true,
+	diagnoseFailedOperation: true,
 	selectFindings: true,
 	filterRepositories: true,
 };
@@ -64,6 +66,8 @@ export const staticLocalDashboardCapabilities: DashboardCapabilities = {
 	inspectChanges: false,
 	manageExclusions: false,
 	copyPromptAndCommands: true,
+	copyAnyValue: true,
+	diagnoseFailedOperation: false,
 	selectFindings: true,
 	filterRepositories: false,
 };

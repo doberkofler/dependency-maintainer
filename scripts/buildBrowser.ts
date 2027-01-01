@@ -7,10 +7,11 @@ import {rolldown} from 'rolldown';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const outputDirectory = join(root, 'dist');
 const bundle = await rolldown({
-	input: join(root, 'src/browser/main.ts'),
+	input: join(root, 'src/browser/main.tsx'),
 	platform: 'browser',
 	treeshake: false,
-	resolve: {extensionAlias: {'.js': ['.ts', '.js']}},
+	resolve: {extensionAlias: {'.js': ['.tsx', '.ts', '.js']}},
+	transform: {define: {'process.env.NODE_ENV': JSON.stringify('production')}},
 });
 const generated = await bundle.generate({format: 'iife'});
 await bundle.close();
@@ -21,5 +22,7 @@ if (!chunk) {
 if (chunk.code.includes('</script')) {
 	throw new Error('The dashboard browser bundle must not contain a closing script tag.');
 }
+// Avoid literal "<script" sequences in inline strings so embedded scripts stay easy to extract.
+const code = chunk.code.replaceAll('<script', '\\x3cscript');
 await mkdir(outputDirectory, {recursive: true});
-await writeFile(join(outputDirectory, 'dashboardClient.bundle.js'), chunk.code, 'utf8');
+await writeFile(join(outputDirectory, 'dashboardClient.bundle.js'), code, 'utf8');

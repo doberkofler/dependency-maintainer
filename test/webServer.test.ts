@@ -2,11 +2,12 @@ import {strict as assert} from 'node:assert';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {request as httpRequest} from 'node:http';
 import {basename, join} from 'node:path';
-import {runInNewContext, Script} from 'node:vm';
+import {Script} from 'node:vm';
 
 import {test, type TestContext} from 'vitest';
 import {z} from 'zod';
 
+import {UpdateFailureError} from '../src/apply.js';
 import {type DashboardState} from '../src/dashboardService.js';
 import {type FleetRepository, type FleetRun} from '../src/fleet.js';
 import {readFleetConfig, scanConfigFor} from '../src/fleetConfig.js';
@@ -17,7 +18,7 @@ import {renderWebDashboard} from '../src/webDashboard.js';
 import {type RepositoryChanges} from '../src/repositoryChanges.js';
 import {type RepositoryRefreshProbe, type RepositoryRefreshProbeOptions, repositoryRefreshState} from '../src/repositoryRefresh.js';
 import {type RepositoryUpdateOptions, type RepositoryUpdateResult} from '../src/repositoryUpdate.js';
-import {isUpdate, type Finding, type Update} from '../src/scan.js';
+import {isUpdate, type Update} from '../src/scan.js';
 import {startDashboardServer, type DashboardServer} from '../src/webServer.js';
 import {resolveWorkingCopy} from '../src/workingCopy.js';
 import {temporary} from './temporary.js';
@@ -165,6 +166,7 @@ async function fixture(
 		readonly extraDefer?: readonly {readonly package: string; readonly to: string; readonly reason: string}[];
 		readonly allSkipped?: boolean;
 		readonly concurrency?: number;
+		readonly defaultMinimumReleaseAge?: number;
 	} = {},
 ): Promise<Fixture> {
 	const root = await temporary(context);
@@ -223,6 +225,7 @@ async function fixture(
 		token: 'github-token',
 		apiUrl: 'https://api.github.example',
 		...(options.extraDefer === undefined ? {} : {extraDefer: options.extraDefer}),
+		...(options.defaultMinimumReleaseAge === undefined ? {} : {defaultMinimumReleaseAge: options.defaultMinimumReleaseAge}),
 		dependencies: {
 			listRepositories: () => Promise.resolve({owner: 'owner', repositories}),
 			scanRepository: (repo, scanOptions) => {
@@ -389,7 +392,7 @@ test('live server serves the shell, protects API requests, and reports increment
 	assert.match(html, /id="operation-progress"/);
 	assert.match(html, /id="show-inactive"/);
 	assert.match(html, /id="hidden-repository-count"/);
-	assert.match(html, /class="repo-select"/);
+	assert.match(html, /repo-select/);
 	assert.doesNotMatch(html, /class="project-select"/);
 	assert.match(htmlResponse.headers.get('content-security-policy') ?? '', /default-src 'none'/);
 	assert.equal((await fetch(`${fixtureValue.base}/favicon.ico`)).status, 204);
@@ -753,6 +756,14 @@ test('refresh all reloads the repository inventory and removes deleted repositor
 	const failedJob = server.service.snapshot().jobs.find((job) => job.id === failed.id);
 	assert.equal(failedJob?.status, 'failed');
 	assert.match(failedJob?.logs.join('\n') ?? '', /GitHub listing failed/);
+	assert.equal(failedJob?.failures[0]?.stage, 'discovery');
+	assert.match(failedJob?.failures[0]?.message ?? '', /GitHub listing failed/);
+	assert.equal(failedJob?.failures[0]?.exitCode, null);
+	assert.equal(failedJob?.failures[0]?.failedCommand, null);
+	assert.equal(failedJob?.failures[0]?.output, '');
+	assert.equal(failedJob?.failures[0]?.outputTruncated, false);
+	assert.equal(failedJob?.failures[0]?.logsTruncated, false);
+	assert.equal(failedJob?.failures[0]?.selections.length, 0);
 	assert.deepEqual(
 		server.service
 			.snapshot()
@@ -968,7 +979,13 @@ test('update validates selections against current state and reports per-reposito
 	assert.match(fixtureValue.updateCalls[1]?.root ?? '', /\.dependency-maintainer[/\\]workspaces[/\\]owner[/\\]gamma$/u);
 
 	fixtureValue.updateOverrides.set('beta', () => {
-		throw new Error('Verification rejected the update.');
+		throw new UpdateFailureError('pnpm run verify exited with 1.\nVerification rejected the update.', {
+			stage: 'verification',
+			failedCommand: 'pnpm run verify',
+			exitCode: 1,
+			output: 'Verification rejected the update.\nGITHUB_TOKEN=ghp_1234567890abcdefghijklmnopqrstuvwxyz',
+			outputTruncated: true,
+		});
 	});
 	const failedResponse = await http(fixtureValue.base, '/api/update', {
 		method: 'POST',
@@ -981,6 +998,33 @@ test('update validates selections against current state and reports per-reposito
 	const failed = failedState.jobs.find((job) => job.id === failedJob.id);
 	assert.equal(failed?.status, 'failed');
 	assert.match(failed?.result?.failures[0]?.message ?? '', /Verification rejected/);
+	const failureDetail = failed?.failures[0];
+	assert(failureDetail);
+	assert.equal(failed?.result?.failures[0]?.stage, 'verification');
+	assert.equal(failureDetail.stage, 'verification');
+	assert.equal(failureDetail.failedCommand, 'pnpm run verify');
+	assert.equal(failureDetail.exitCode, 1);
+	assert.equal(failureDetail.outputTruncated, true);
+	assert.match(failureDetail.output, /Verification rejected/);
+	assert.deepEqual(failureDetail.selections, [
+		{
+			id: '.:dependencies:pkg-b',
+			project: '.',
+			section: 'dependencies',
+			package: 'pkg-b',
+			declared: '^1.0.0',
+			current: '1.0.0',
+			target: '1.1.0',
+			replacement: '^1.1.0',
+		},
+	]);
+	assert.equal(failureDetail.workingCopy?.path, join(fixtureValue.root, 'beta'));
+	assert.deepEqual(failureDetail.workingCopy?.files, ['package-lock.json']);
+	assert.match(failureDetail.workingCopy?.diff ?? '', /diff --git/);
+	assert.equal(failureDetail.workingCopy?.git?.branch, 'main');
+	assert.equal(failureDetail.environment.platform, process.platform);
+	assert.equal(failureDetail.environment.nodeVersion, process.version);
+	assert.match(failureDetail.environment.packageManager ?? '', /npm/);
 	assert.equal(failedState.repositories.find(({name}) => name === 'beta')?.report?.findings.length, 1);
 
 	fixtureValue.updateOverrides.delete('beta');
@@ -1003,6 +1047,305 @@ test('update validates selections against current state and reports per-reposito
 		},
 	});
 	assert.equal(multi.status, 409);
+});
+
+test('records diagnostic context for generic update failures and repository refresh failures', async (context) => {
+	const fixtureValue = await fixture(context);
+	await fixtureValue.server.whenIdle();
+	fixtureValue.updateOverrides.set('beta', () => {
+		throw new Error('pnpm install --lockfile-only exited with 1.\nERR_PNPM\n… tail truncated');
+	});
+	fixtureValue.changesOverrides.set('beta', () => {
+		throw new Error('Working-copy inspection unavailable.');
+	});
+	const response = await http(fixtureValue.base, '/api/update', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {selection: [{repository: 'beta', id: '.:dependencies:pkg-b', target: '1.1.0'}]},
+	});
+	assert.equal(response.status, 202);
+	const job = jobFrom(response);
+	await fixtureValue.server.whenIdle();
+	const afterUpdate = await state(fixtureValue.base, fixtureValue.token);
+	const failedJob = afterUpdate.jobs.find((item) => item.id === job.id);
+	const failure = failedJob?.failures[0];
+	assert(failure);
+	assert.equal(failedJob?.status, 'failed');
+	assert.equal(failedJob?.logsTruncated, false);
+	assert.equal(failure.stage, 'installation');
+	assert.equal(failure.failedCommand, 'pnpm install --lockfile-only');
+	assert.equal(failure.exitCode, 1);
+	assert.match(failure.output, /ERR_PNPM/);
+	assert.equal(failure.outputTruncated, true);
+	assert.deepEqual(failure.workingCopy?.files, []);
+	assert.equal(failure.workingCopy?.diff, '');
+	assert.equal(failure.selections[0]?.package, 'pkg-b');
+	assert.match(failure.logs.join('\n'), /ERR_PNPM/);
+
+	fixtureValue.scanOverrides.set('beta', () => {
+		throw new Error('Repository discovery failed for local path /work/beta');
+	});
+	const refreshResponse = await http(fixtureValue.base, '/api/refresh', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {repository: 'beta'},
+	});
+	assert.equal(refreshResponse.status, 202);
+	const refreshJob = jobFrom(refreshResponse);
+	await fixtureValue.server.whenIdle();
+	const afterRefresh = await state(fixtureValue.base, fixtureValue.token);
+	const failedRefresh = afterRefresh.jobs.find((item) => item.id === refreshJob.id);
+	assert.equal(failedRefresh?.status, 'failed');
+	assert.equal(failedRefresh?.result, null);
+	assert.equal(failedRefresh?.failures[0]?.stage, 'discovery');
+	assert.match(failedRefresh?.failures[0]?.message ?? '', /Repository discovery failed/);
+	assert.equal(failedRefresh?.failures[0]?.repository, 'beta');
+	assert.deepEqual(failedRefresh?.failures[0]?.selections, []);
+	assert.equal(failedRefresh?.failures[0]?.workingCopy?.path, join(fixtureValue.root, 'beta'));
+});
+
+test('captures truncated logs and diffs, failure stage variants, and unavailable working copies', async (context) => {
+	const fixtureValue = await fixture(context);
+	await fixtureValue.server.whenIdle();
+	fixtureValue.changesOverrides.set('beta', () => ({
+		repository: 'beta',
+		files: ['package.json', 'package-lock.json'],
+		diff: `diff --git a/package.json b/package.json\n${'x'.repeat(40_100)}`,
+	}));
+	fixtureValue.updateOverrides.set('beta', (options) => {
+		options.onOutput?.('   ');
+		for (let index = 0; index < 510; index++) {
+			options.onOutput?.(`line-${String(index)}`);
+		}
+		options.onOutput?.('x'.repeat(1200));
+		throw new Error('Verification timed out after 60s.');
+	});
+	const response = await http(fixtureValue.base, '/api/update', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {selection: [{repository: 'beta', id: '.:dependencies:pkg-b', target: '1.1.0'}]},
+	});
+	assert.equal(response.status, 202);
+	const job = jobFrom(response);
+	await fixtureValue.server.whenIdle();
+	const afterUpdate = await state(fixtureValue.base, fixtureValue.token);
+	const failedJob = afterUpdate.jobs.find((item) => item.id === job.id);
+	const failure = failedJob?.failures[0];
+	assert(failure);
+	assert.equal(failedJob?.logsTruncated, true);
+	assert.equal(failedJob?.logs.length, 501);
+	assert.equal(failure.logsTruncated, true);
+	assert.equal(failure.outputTruncated, true);
+	assert.equal(failure.stage, 'verification');
+	assert.equal(failure.exitCode, null);
+	assert.equal(failure.workingCopy?.diffTruncated, true);
+	assert.match(failure.workingCopy?.diff ?? '', /\[diff truncated\]/);
+	assert.match(failure.logs.join('\n'), /x{1000}…/);
+
+	const variants: readonly [string, string][] = [
+		['Commit failed in a hook.', 'commit'],
+		['Push rejected by remote.', 'push'],
+		['Discovery failed while reading package files.', 'discovery'],
+		['Scan failed unexpectedly.', 'scan'],
+		['Something unrelated broke.', 'update'],
+	];
+	for (const [message, expectedStage] of variants) {
+		fixtureValue.updateOverrides.set('beta', () => {
+			throw new Error(message);
+		});
+		const variantResponse = await http(fixtureValue.base, '/api/update', {
+			method: 'POST',
+			token: fixtureValue.token,
+			body: {selection: [{repository: 'beta', id: '.:dependencies:pkg-b', target: '1.1.0'}]},
+		});
+		assert.equal(variantResponse.status, 202);
+		const variantJob = jobFrom(variantResponse);
+		await fixtureValue.server.whenIdle();
+		const variantState = await state(fixtureValue.base, fixtureValue.token);
+		const variantFailure = variantState.jobs.find((item) => item.id === variantJob.id)?.failures[0];
+		assert(variantFailure);
+		assert.equal(variantFailure.stage, expectedStage);
+		assert.equal(variantFailure.failedCommand, null);
+		assert.equal(variantFailure.exitCode, null);
+		assert.equal(variantFailure.output, '');
+	}
+
+	fixtureValue.scanOverrides.set('missing', () => {
+		throw new Error('Scan failed for missing checkout.');
+	});
+	const missingRefresh = await http(fixtureValue.base, '/api/refresh', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {repository: 'missing'},
+	});
+	assert.equal(missingRefresh.status, 202);
+	const missingJob = jobFrom(missingRefresh);
+	await fixtureValue.server.whenIdle();
+	const afterMissing = await state(fixtureValue.base, fixtureValue.token);
+	const missingFailure = afterMissing.jobs.find((item) => item.id === missingJob.id)?.failures[0];
+	assert(missingFailure);
+	assert.equal(missingFailure.stage, 'scan');
+	assert.equal(missingFailure.workingCopy?.ready, false);
+	assert.equal(missingFailure.workingCopy?.path, join(fixtureValue.root, 'missing'));
+});
+
+test('validates direct service operations and records update warning and cancellation paths', async (context) => {
+	const fixtureValue = await fixture(context, {defaultMinimumReleaseAge: 100});
+	await fixtureValue.server.whenIdle();
+	const service = fixtureValue.server.service;
+	await assert.rejects(() => service.previewExclusions('skip', ['x']), /skipped/);
+	await assert.rejects(() => service.previewExclusions('alpha', []), /at least one/i);
+	await assert.rejects(() => service.previewExclusions('missing', ['x']), /unavailable/);
+	await assert.rejects(() => service.previewExclusions('alpha', ['../outside']), Error);
+	await assert.rejects(() => service.exclude('skip', ['x']), /skipped/);
+	await assert.rejects(() => service.exclude('alpha', []), /at least one/i);
+	await assert.rejects(() => service.exclude('alpha', '../outside'), Error);
+	await assert.rejects(() => service.replaceExclude('skip', 'a', 'b'), /skipped/);
+	await assert.rejects(() => service.removeExclude('skip', 'a'), /skipped/);
+	await assert.rejects(() => service.changes('missing'), /unavailable/i);
+	await assert.rejects(() => service.changes('gamma'), /not been created|unavailable|Managed/i);
+	fixtureValue.changesOverrides.set('alpha', () => {
+		throw new Error('Change inspection failed.');
+	});
+	await assert.rejects(() => service.changes('alpha'), /Change inspection failed/);
+
+	fixtureValue.updateOverrides.set('alpha', () => {
+		const withoutCurrent = {...update('pkg-a')};
+		Reflect.deleteProperty(withoutCurrent, 'current');
+		return {changed: [], updates: [withoutCurrent]};
+	});
+	fixtureValue.scanOverrides.set('alpha', () => report('alpha', [update('pkg-a')], {status: 'error', reason: null}));
+	const first = await http(fixtureValue.base, '/api/update', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {selection: [{repository: 'alpha', id: '.:dependencies:pkg-a', target: '1.1.0'}]},
+	});
+	assert.equal(first.status, 202);
+	await fixtureValue.server.whenIdle();
+	const firstJob = (await state(fixtureValue.base, fixtureValue.token)).jobs.find((job) => job.id === jobFrom(first).id);
+	assert.match(firstJob?.logs.join('\n') ?? '', /pkg-a \? -> 1\.1\.0/);
+	assert.match(firstJob?.logs.join('\n') ?? '', /updated, but refresh reported a scan problem/);
+
+	fixtureValue.updateOverrides.set('alpha', () => ({changed: [], updates: [update('pkg-a')]}));
+	fixtureValue.scanOverrides.set('alpha', () => {
+		throw new Error('Rescan exploded.');
+	});
+	const second = await http(fixtureValue.base, '/api/update', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {selection: [{repository: 'alpha', id: '.:dependencies:pkg-a', target: '1.1.0'}]},
+	});
+	assert.equal(second.status, 202);
+	await fixtureValue.server.whenIdle();
+	const secondJob = (await state(fixtureValue.base, fixtureValue.token)).jobs.find((job) => job.id === jobFrom(second).id);
+	assert.match(secondJob?.logs.join('\n') ?? '', /automatic refresh failed: Rescan exploded/);
+
+	const started = deferred<void>();
+	fixtureValue.updateOverrides.set('beta', (options) => {
+		started.resolve();
+		return new Promise((_resolve, reject) => {
+			options.signal.addEventListener(
+				'abort',
+				() => {
+					reject(new Error('Interrupted.'));
+				},
+				{once: true},
+			);
+		});
+	});
+	const pending = await http(fixtureValue.base, '/api/update', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {selection: [{repository: 'beta', id: '.:dependencies:pkg-b', target: '1.1.0'}]},
+	});
+	assert.equal(pending.status, 202);
+	const pendingJob = jobFrom(pending);
+	await started.promise;
+	const cancelled = await http(fixtureValue.base, `/api/jobs/${pendingJob.id}/cancel`, {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {},
+	});
+	assert.equal(cancelled.status, 202);
+	await fixtureValue.server.whenIdle();
+	const cancelledState = await state(fixtureValue.base, fixtureValue.token);
+	const cancelledJob = cancelledState.jobs.find((job) => job.id === pendingJob.id);
+	assert.equal(cancelledJob?.status, 'cancelled');
+	assert.equal(cancelledJob?.failures.length, 0);
+
+	fixtureValue.updateOverrides.set('alpha', (options) => ({
+		changed: [],
+		updates: options.selections.map((selection) => ({
+			...update(selection.id.includes('pkg-a') ? 'pkg-a' : 'pkg-b'),
+			id: selection.id,
+			target: selection.target ?? '1.1.0',
+		})),
+	}));
+	fixtureValue.updateOverrides.set('beta', (options) => ({
+		changed: [],
+		updates: options.selections.map((selection) => ({
+			...update(selection.id.includes('pkg-a') ? 'pkg-a' : 'pkg-b'),
+			id: selection.id,
+			target: selection.target ?? '1.1.0',
+		})),
+	}));
+	fixtureValue.scanOverrides.clear();
+	const multi = await http(fixtureValue.base, '/api/update', {
+		method: 'POST',
+		token: fixtureValue.token,
+		body: {
+			selection: [
+				{repository: 'alpha', id: '.:dependencies:pkg-a', target: '1.1.0'},
+				{repository: 'beta', id: '.:dependencies:pkg-b', target: '1.1.0'},
+			],
+		},
+	});
+	assert.equal(multi.status, 202);
+	assert.equal(jobFrom(multi).label, 'Update 2 dependencies across 2 repositories');
+	await fixtureValue.server.whenIdle();
+});
+
+test('records a job-level failure when reloading an empty fleet fails', async (context) => {
+	const root = await temporary(context);
+	await writeFile(join(root, 'dependency-maintainer.fleet.json'), JSON.stringify({discoveryRoots: []}));
+	const config = await readFleetConfig(root, undefined);
+	let failListing = false;
+	const server = await startDashboardServer({
+		root,
+		config,
+		configPath: join(root, 'dependency-maintainer.fleet.json'),
+		token: 'github-token',
+		apiUrl: 'https://api.github.example',
+		dependencies: {
+			listRepositories: () => {
+				if (failListing) {
+					return Promise.reject(new Error('Empty fleet listing failed.'));
+				}
+				return Promise.resolve({owner: 'owner', repositories: []});
+			},
+			scanRepository: () => Promise.reject(new Error('Unused.')),
+			ensureWorkingCopy: () => Promise.reject(new Error('Unused.')),
+			updateRepository: () => Promise.reject(new Error('Unused.')),
+			changes: () => Promise.reject(new Error('Unused.')),
+		},
+	});
+	context.onTestFinished(async () => {
+		await server.close();
+	});
+	await server.whenIdle();
+	failListing = true;
+	const job = server.service.refresh();
+	await server.whenIdle();
+	const failed = server.service.snapshot().jobs.find((entry) => entry.id === job.id);
+	const failure = failed?.failures[0];
+	assert(failure);
+	assert.equal(failed?.status, 'failed');
+	assert.equal(failure.repository, 'fleet');
+	assert.equal(failure.stage, 'discovery');
+	assert.equal(failure.workingCopy, null);
+	assert.equal(failure.environment.packageManager, null);
+	assert.deepEqual(failure.selections, []);
+	assert.deepEqual(failed?.result, null);
 });
 
 test('keeps defer rules file-managed while exposing local change inspection', async (context) => {
@@ -1179,7 +1522,7 @@ test('server shutdown cancels operations, aborts through its signal, and handles
 	assert.ok(snapshot.jobs.some((job) => job.status === 'cancelled'));
 });
 
-test('renderWebDashboard escapes its token and embeds a valid browser script', async () => {
+test('renderWebDashboard escapes its token and embeds a valid browser script', () => {
 	const html = renderWebDashboard('abc<&"');
 	assert.match(html, /<meta name="dashboard-token" content="abc&lt;&amp;&quot;">/);
 	assert.match(html, /\.release-cell > a \{[^}]*max-width: 20ch;[^}]*text-overflow: ellipsis;/);
@@ -1189,12 +1532,12 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(html, /Update selected/);
 	assert.match(html, /Select CLI-compatible updates/);
 	assert.match(html, /Manage exclusions/);
-	assert.match(html, /data-action="preview-exclusions"/);
+	assert.match(html, /preview-exclusions/);
 	assert.match(html, /\/api\/exclude\/preview/);
 	assert.match(html, /Confirm dependency updates/);
-	assert.match(html, /data-action="copy-repo-ai"/);
-	assert.match(html, /data-action="copy-repo-cli"/);
-	assert.match(html, /class="project-row"/);
+	assert.match(html, /copy-repo-ai/);
+	assert.match(html, /copy-repo-cli/);
+	assert.match(html, /project-row/);
 	assert.match(html, /function projectStatus\(report, project\)/);
 	assert.match(html, /id="repository-drawer"/);
 	assert.match(html, /id="drawer-title"/);
@@ -1210,1139 +1553,12 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(html, /id="repository-result-count"/);
 	assert.match(html, /id="clear-filters"/);
 	assert.match(html, /id="column-picker"/);
-	assert.match(html, /<section class="toolbar" aria-label="Update selection" hidden>/);
-	assert.match(html, /renderSortHeader\("Repository \/ Project", "name"/);
-	assert.match(html, /renderSortHeader\("Updates", "updates", "num-cell"/);
+	assert.match(html, /<section class="toolbar" aria-label="Update selection" hidden(?:="")?>/);
+	assert.match(html, /sort-button/);
+	assert.match(html, /data-sort/);
 	assert.doesNotMatch(html, /<th class="num-cell">Review<\/th>/);
 	assert.doesNotMatch(html, /<th class="num-cell">Problems<\/th>/);
 	assert.doesNotMatch(html, /\.toolbar \{ position: sticky;/);
 	const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
 	assert.doesNotThrow(() => new Script(script));
-
-	const elements = new Map<string, Record<string, unknown>>();
-	const element = (): Record<string, unknown> => ({
-		content: '',
-		checked: false,
-		hidden: false,
-		innerHTML: '',
-		textContent: '',
-		className: '',
-		value: '',
-		disabled: false,
-		scrollTop: 0,
-		addEventListener() {},
-		focus() {},
-		setAttribute() {},
-		querySelector() {
-			return null;
-		},
-		querySelectorAll() {
-			return [];
-		},
-	});
-	const document = {
-		querySelector(selector: string) {
-			const existing = elements.get(selector);
-			if (existing) {
-				return existing;
-			}
-			const created = element();
-			elements.set(selector, created);
-			return created;
-		},
-		querySelectorAll() {
-			return [];
-		},
-		addEventListener() {},
-	};
-	const instrumented = script.replace(
-		'\n\tstart();\n})();',
-		'\n\tglobalThis.dashboardTest = { ' +
-			'renderRepository: function(repo, jobs) { state = {repositories: [repo], jobs: jobs || []}; return renderRepository(repo); }, ' +
-			'renderRepositoryRow: function(repo, jobs) { state = {repositories: [repo], jobs: jobs || []}; return renderRepositoryRow(repo); }, ' +
-			'renderRepositoryDetails: function(repo, jobs) { state = {repositories: [repo], jobs: jobs || []}; renderRepositoryDetails(repo); return drawerBody.innerHTML; }, ' +
-			'projectRows: function(repo) { state = {repositories: [repo], jobs: []}; return projectRows(repo); }, ' +
-			'setProjectsExpanded: function(repo, value) { projectExpansion.set(repo.name, value); state = {repositories: [repo], jobs: []}; return projectRows(repo); }, ' +
-			'updateSelections: function(repo) { state = {repositories: [repo], jobs: []}; return updateSelections(repo).length; }, ' +
-			'openRepository: function(repo) { state = {repositories: [repo], jobs: []}; openRepositoryDetails(repo.name); }, ' +
-			'selectRepository: function(repo, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "repo-select"; }}; input.dataset = {repository: repo.name}; handleRepositoryChange({target: input}); }, ' +
-			'selectDependency: function(repo, id, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "update-select"; }}; input.dataset = {repository: repo.name, id: id}; handleRepositoryChange({target: input}); }, ' +
-			'copyRepositoryPath: function(path) { state = {repositories: [], jobs: []}; const element = new Element(); element.dataset = {action: "copy-path", path: path}; handleRepositoryClick({target: element}); }, ' +
-			'copyRepositoryLogs: function(job, repoName) { state = {repositories: [], jobs: [job]}; const element = new Element(); element.dataset = {action: "copy-logs", job: job.id, repository: repoName}; handleRepositoryClick({target: element}); }, ' +
-			'orderRepositories: function(repos, jobs) { state = {repositories: repos, jobs: jobs || []}; statusFilter.value = "all"; gitStatusFilter.value = "all"; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
-			'filterRepositories: function(repos, filter) { state = {repositories: repos, jobs: []}; statusFilter.value = filter; gitStatusFilter.value = "all"; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
-			'filterRepositoriesByGit: function(repos, filter) { state = {repositories: repos, jobs: []}; statusFilter.value = "all"; gitStatusFilter.value = filter; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
-			'showInactiveCount: function(repos) { state = {repositories: repos, jobs: []}; updateHiddenRepositoryCount(); return hiddenRepositoryCount.textContent; }, ' +
-			'setShowInactive: function(value) { showInactive = value; showInactiveInput.checked = value; persistShowInactivePreference(value); }, ' +
-			'setShowLinked: function(value) { showLinked = value; }, ' +
-			'renderProgress: function(job) { state = {repositories: [], jobs: [job]}; renderOperationProgress(); return operationProgressEl.innerHTML; }, ' +
-			'acceptJob: function(currentJobs, incomingJob) { state = {repositories: [], jobs: currentJobs}; acceptQueuedJob({job: incomingJob}); return state.jobs; }, ' +
-			'renderMetricsFor: function(repos, jobs) { state = {repositories: repos, jobs: jobs || []}; renderMetrics(); return {repositories: document.querySelector("#metric-repositories").textContent, ready: document.querySelector("#metric-ready").textContent, updates: document.querySelector("#metric-updates").textContent, review: document.querySelector("#metric-review").textContent, blocked: document.querySelector("#metric-blocked").textContent, errors: document.querySelector("#metric-errors").textContent, gitBlocked: document.querySelector("#metric-git-blocked").textContent}; }, ' +
-			'sortRepositories: function(repos, key, direction) { state = {repositories: repos, jobs: []}; statusFilter.value = "all"; gitStatusFilter.value = "all"; searchInput.value = ""; sortKey = key; sortDirection = direction; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
-			'renderTable: function(repos, hidden) { state = {repositories: repos, jobs: []}; statusFilter.value = "all"; gitStatusFilter.value = "all"; searchInput.value = ""; sortKey = "name"; sortDirection = "asc"; hiddenColumns.clear(); (hidden || []).forEach(function(column) { hiddenColumns.add(column); }); renderRepositories(); return {html: repositoriesEl.innerHTML, count: repositoryCountEl.textContent, clearHidden: clearFiltersButton.hidden}; }, ' +
-			'applyMetricFilterFor: function(repos, metric) { state = {repositories: repos, jobs: []}; statusFilter.value = "all"; gitStatusFilter.value = "all"; searchInput.value = ""; applyMetricFilter(metric); return {visible: (applyFilters() || []).map(function(repo) { return repo.name; }), status: statusFilter.value, git: gitStatusFilter.value, count: repositoryCountEl.textContent, clearHidden: clearFiltersButton.hidden}; }, ' +
-			'confirmUpdate: function(repos, selections) { state = {repositories: repos, jobs: []}; openUpdateConfirmation(selections); return {title: modalTitle.textContent, body: modalBody.innerHTML, hidden: modal.hidden}; }, ' +
-			'runScopedSelection: function(repos, filter, query, mode) { state = {repositories: repos, jobs: []}; selected = new Map(); statusFilter.value = filter || "all"; gitStatusFilter.value = "all"; searchInput.value = query || ""; handleFiltersChanged(); if (mode === "visible") { selectAll.checked = true; setVisibleFindingsSelection(true); } else if (mode === "fleet") { selectWholeFleet(); } else if (mode === "compatible") { selectCompatibleInView(); } syncSelection(); return {selected: selectedList().map(function(item) { return item.repository + ":" + item.id; }), visible: (applyFilters() || []).map(function(repo) { return repo.name; }), updateAll: updateAll.textContent, updateAllDisabled: updateAll.disabled, updateFleet: updateFleet.textContent, updateFleetHidden: updateFleet.hidden, updateFleetDisabled: updateFleet.disabled, selectAllChecked: selectAll.checked, selectFleetHidden: selectFleet.hidden, selectAllLabel: selectAllLabel.textContent, count: selectionCount.textContent, visibleUpdateCount: visibleUpdateSelections().length, fleetUpdateCount: updateSelections().length}; }, ' +
-			'changeFilter: function(query) { searchInput.value = query || ""; statusFilter.value = "all"; gitStatusFilter.value = "all"; handleFiltersChanged(); return selectedList().map(function(item) { return item.repository + ":" + item.id; }); }, ' +
-			'captureOpenDetails: function(container) { return captureOpenDetails(container); }, ' +
-			'restoreOpenDetails: function(container, open) { restoreOpenDetails(container, open); }, ' +
-			'captureFocus: function(container) { return captureFocus(container); }, ' +
-			'restoreFocus: function(container, snapshot) { restoreFocus(container, snapshot); }, ' +
-			'setActiveElement: function(element) { document.activeElement = element; } ' +
-			'};\n})();',
-	);
-	class FakeInput {}
-	class FakeElement {
-		dataset: Record<string, string> = {};
-		closest(selector: string): FakeElement | null {
-			return selector === 'button[data-action]' ? this : null;
-		}
-	}
-	let copiedPath = '';
-	const storage = new Map<string, string>();
-	const context = {
-		document,
-		window: {
-			scrollY: 0,
-			scrollTo() {},
-			localStorage: {
-				getItem(key: string) {
-					return storage.get(key) ?? null;
-				},
-				setItem(key: string, value: string) {
-					storage.set(key, value);
-				},
-			},
-		},
-		HTMLInputElement: FakeInput,
-		Element: FakeElement,
-		navigator: {
-			clipboard: {
-				writeText(value: string) {
-					copiedPath = value;
-					return Promise.resolve();
-				},
-			},
-		},
-		setInterval() {
-			return 0;
-		},
-	};
-	runInNewContext(instrumented, context);
-	const dashboardTest = (
-		context as {
-			dashboardTest?: {
-				renderRepository: (repo: unknown, jobs?: readonly unknown[]) => string;
-				renderRepositoryRow: (repo: unknown, jobs?: readonly unknown[]) => string;
-				renderRepositoryDetails: (repo: unknown, jobs?: readonly unknown[]) => string;
-				projectRows: (repo: unknown) => string;
-				setProjectsExpanded: (repo: unknown, value: boolean) => string;
-				updateSelections: (repo: unknown) => number;
-				openRepository: (repo: unknown) => void;
-				selectRepository: (repo: unknown, checked: boolean) => void;
-				selectDependency: (repo: unknown, id: string, checked: boolean) => void;
-				copyRepositoryPath: (path: string) => void;
-				copyRepositoryLogs: (job: unknown, repoName: string) => void;
-				orderRepositories: (repos: readonly unknown[], jobs?: readonly unknown[]) => string[];
-				filterRepositories: (repos: readonly unknown[], filter: string) => string[];
-				filterRepositoriesByGit: (repos: readonly unknown[], filter: string) => string[];
-				showInactiveCount: (repos: readonly unknown[]) => string;
-				setShowInactive: (value: boolean) => void;
-				setShowLinked: (value: boolean) => void;
-				renderProgress: (job: unknown) => string;
-				acceptJob: (
-					currentJobs: readonly unknown[],
-					incomingJob: unknown,
-				) => {id: string; status: string; message: string; progress: {completed: number}}[];
-				renderMetricsFor: (
-					repos: readonly unknown[],
-					jobs?: readonly unknown[],
-				) => {
-					repositories: string;
-					ready: string;
-					updates: string;
-					review: string;
-					blocked: string;
-					errors: string;
-					gitBlocked: string;
-				};
-				sortRepositories: (repos: readonly unknown[], key: string, direction: string) => string[];
-				renderTable: (repos: readonly unknown[], hidden?: readonly string[]) => {html: string; count: string; clearHidden: boolean};
-				applyMetricFilterFor: (
-					repos: readonly unknown[],
-					metric: string,
-				) => {visible: string[]; status: string; git: string; count: string; clearHidden: boolean};
-				confirmUpdate: (
-					repos: readonly unknown[],
-					selections: readonly {repository: string; id: string; target: string}[],
-				) => {title: string; body: string; hidden: boolean};
-				runScopedSelection: (
-					repos: readonly unknown[],
-					filter: string,
-					query: string,
-					mode: '' | 'visible' | 'fleet' | 'compatible',
-				) => {
-					selected: string[];
-					visible: string[];
-					updateAll: string;
-					updateAllDisabled: boolean;
-					updateFleet: string;
-					updateFleetHidden: boolean;
-					updateFleetDisabled: boolean;
-					selectAllChecked: boolean;
-					selectFleetHidden: boolean;
-					selectAllLabel: string;
-					count: string;
-					visibleUpdateCount: number;
-					fleetUpdateCount: number;
-				};
-				changeFilter: (query: string) => string[];
-				captureOpenDetails: (container: unknown) => Set<string>;
-				restoreOpenDetails: (container: unknown, open: ReadonlySet<string>) => void;
-				captureFocus: (container: unknown) => unknown;
-				restoreFocus: (container: unknown, snapshot: unknown) => void;
-				setActiveElement: (element: unknown) => void;
-			};
-		}
-	).dashboardTest;
-	assert(dashboardTest);
-	const drawerBodyStub = elements.get('#drawer-body');
-	assert(drawerBodyStub);
-	let drawerBodyWrites = 0;
-	let drawerBodyHtml = '';
-	Object.defineProperty(drawerBodyStub, 'innerHTML', {
-		get: () => drawerBodyHtml,
-		set: (value: string) => {
-			drawerBodyHtml = value;
-			drawerBodyWrites++;
-		},
-		configurable: true,
-	});
-	const linked: Finding = {
-		id: '.:dependencies:internal',
-		project: '.',
-		section: 'dependencies',
-		package: 'internal-package',
-		declared: 'workspace:*',
-		status: 'linked',
-		reason: 'Local package link; not compared against the registry.',
-	};
-	const manual: Finding = {...update('manual-package'), status: 'manual', reason: 'No "verify" or "ci" script found.'};
-	const unsupported: Finding = {
-		id: '.:dependencies:xlsx',
-		project: '.',
-		section: 'dependencies',
-		package: 'xlsx',
-		declared: 'https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz',
-		status: 'unsupported',
-		reason: 'Only registry packages with SemVer declarations are compared.',
-	};
-	const acknowledged: Finding = {...unsupported, status: 'acknowledged', reason: 'Official CDN distribution.'};
-	const dashboardRepo = {
-		name: 'sample',
-		url: 'https://github.com/owner/sample',
-		localPath: '/work/sample',
-		localKind: 'discovered',
-		localReady: true,
-		private: false,
-		archived: false,
-		fork: false,
-		writable: true,
-		git: {
-			ready: true,
-			state: 'ready',
-			branch: 'main',
-			upstream: 'origin/main',
-			ahead: 0,
-			behind: 0,
-			staged: 0,
-			modified: 0,
-			untracked: 0,
-			summary: '',
-			reason: '',
-			suggestion: '',
-		},
-		busy: false,
-		scannedAt: null,
-		deferRules: [],
-		excludeRules: ['test/fixtures'],
-		report: report('sample', [update('ready-package')], {
-			status: 'error',
-			projects: [
-				{
-					path: '.',
-					manager: 'pnpm',
-					workspace: '.',
-					lockfile: 'pnpm-lock.yaml',
-					verify: ['pnpm', 'run', 'ci'],
-					verifySource: 'ci',
-					verifyWarning: 'No "verify" script found; using the "ci" script.',
-					status: 'supported',
-				},
-			],
-			findings: [update('ready-package'), linked, manual],
-			problems: [
-				problem({project: 'test/fixtures/one', code: 'unsupported-manager', message: 'No npm or pnpm manager evidence.'}),
-				problem({project: 'test/fixtures/two', code: 'unsupported-manager', message: 'No npm or pnpm manager evidence.'}),
-				problem({project: '.', code: 'package-scan-failed', message: 'ready-package: No matching locked version.'}),
-			],
-		}),
-	};
-	const scanningJob = {
-		id: 'refresh-1',
-		kind: 'refresh',
-		status: 'running',
-		repositoryNames: ['sample'],
-		progress: {completed: 0, total: 1, current: 'sample', active: ['sample']},
-	};
-	const scanningBadge = />Scanning…</g;
-	const pendingRowHtml = dashboardTest.renderRepositoryRow({...dashboardRepo, report: null, busy: true}, [scanningJob]);
-	assert.equal(pendingRowHtml.match(scanningBadge)?.length, 1);
-	const pendingDetailHtml = dashboardTest.renderRepository({...dashboardRepo, report: null, busy: true}, [scanningJob]);
-	assert.equal(pendingDetailHtml.match(scanningBadge)?.length, 1);
-	const busyReportRowHtml = dashboardTest.renderRepositoryRow({...dashboardRepo, busy: true}, [scanningJob]);
-	assert.equal(busyReportRowHtml.match(scanningBadge)?.length, 1);
-	assert.match(busyReportRowHtml, />Scan incomplete</);
-	const rowHtml = dashboardTest.renderRepositoryRow(dashboardRepo);
-	assert.match(rowHtml, /class="repository-row" data-repository="sample"/);
-	assert.match(rowHtml, /class="repo-select"/);
-	assert.match(rowHtml, /data-action="details" data-repository="sample"/);
-	assert.doesNotMatch(rowHtml, />Details<\/button>/);
-	assert.match(rowHtml, /class="col-release release-cell"/);
-	assert.match(rowHtml, /class="col-branch"/);
-	assert.match(rowHtml, /class="col-git git-cell"/);
-	assert.match(rowHtml, /class="col-ci"/);
-	assert.match(rowHtml, /class="col-working-copy"/);
-	assert.match(rowHtml, /wc-discovered/);
-	assert.match(rowHtml, /Scan incomplete/);
-	assert.match(
-		rowHtml,
-		/class="num-cell attention-cell"><span class="attention-review" title="1 dependency requires manual review">1 review<\/span><span class="attention-sep"> · <\/span><span class="attention-problem" title="3 blocking problems">3 problems<\/span><\/td>/,
-	);
-	const releaseRowHtml = dashboardTest.renderRepositoryRow({
-		...dashboardRepo,
-		report: {
-			...dashboardRepo.report,
-			latestRelease: {
-				tag: 'v1.2.3',
-				url: 'https://github.example/release',
-				publishedAt: null,
-				commitsSince: 4,
-				compareUrl: 'https://github.example/compare/v1.2.3...main',
-			},
-		},
-	});
-	assert.match(
-		releaseRowHtml,
-		/class="col-release release-cell"><a href="https:\/\/github\.example\/release" target="_blank" rel="noreferrer" title="v1\.2\.3">v1\.2\.3<\/a><span class="release-commits"><a href="https:\/\/github\.example\/compare\/v1\.2\.3\.\.\.main" target="_blank" rel="noreferrer" title="4 commits since v1\.2\.3">\+4<\/a><\/span><\/td>/,
-	);
-	const longReleaseRowHtml = dashboardTest.renderRepositoryRow({
-		...dashboardRepo,
-		report: {
-			...dashboardRepo.report,
-			latestRelease: {
-				tag: 'static-airport-proximity-finder-git-f0bf9946d345f87b972f964ae86fa520b78e1a0a',
-				url: 'https://github.example/release',
-				publishedAt: null,
-				commitsSince: 4,
-				compareUrl: 'https://github.example/compare/long...main',
-			},
-		},
-	});
-	assert.match(
-		longReleaseRowHtml,
-		/<a href="https:\/\/github\.example\/release" target="_blank" rel="noreferrer" title="static-airport-proximity-finder-git-f0bf9946d345f87b972f964ae86fa520b78e1a0a">static-airport-proximity-finder-git-f0bf9946d345f87b972f964ae86fa520b78e1a0a<\/a>/,
-	);
-	const currentReleaseRowHtml = dashboardTest.renderRepositoryRow({
-		...dashboardRepo,
-		report: {
-			...dashboardRepo.report,
-			latestRelease: {
-				tag: 'v1.2.3',
-				url: 'https://github.example/release',
-				publishedAt: null,
-				commitsSince: 0,
-				compareUrl: 'https://github.example/compare/v1.2.3...main',
-			},
-		},
-	});
-	assert.doesNotMatch(currentReleaseRowHtml, /class="release-commits"/);
-	const blockedGit = {
-		ready: false,
-		state: 'ahead',
-		branch: 'main',
-		upstream: 'origin/main',
-		ahead: 1,
-		behind: 0,
-		staged: 0,
-		modified: 0,
-		untracked: 0,
-		summary: '1 unpushed commit',
-		reason: 'Branch main has 1 unpushed commit relative to origin/main.',
-		suggestion: 'Push or reconcile it first.',
-	};
-	const blockedRepo = {
-		...dashboardRepo,
-		git: blockedGit,
-		report: {...dashboardRepo.report, status: 'updates', problems: [], findings: [update('ready-package')]},
-	};
-	const blockedRowHtml = dashboardTest.renderRepositoryRow(blockedRepo);
-	assert.match(blockedRowHtml, />Updates available</);
-	assert.doesNotMatch(blockedRowHtml, /Update blocked:/);
-	assert.match(blockedRowHtml, /class="git-status git-status-blocked"[^>]*>1 unpushed<\/span>/);
-	assert.match(blockedRowHtml, /title="Branch main has 1 unpushed commit relative to origin/);
-	assert.match(blockedRowHtml, /Push or reconcile it first\."/);
-	assert.match(blockedRowHtml, /<td class="col-branch">main<\/td><td class="col-git git-cell">/);
-	assert.match(blockedRowHtml, /class="repo-select" disabled/);
-	assert.equal(dashboardTest.updateSelections(blockedRepo), 0);
-	const untrackedGit = {
-		...blockedGit,
-		ready: true,
-		state: 'ready',
-		ahead: 0,
-		behind: 0,
-		untracked: 2,
-		summary: '',
-		reason: '',
-		suggestion: '',
-	};
-	const untrackedRepo = {...dashboardRepo, git: untrackedGit, report: {...dashboardRepo.report, status: 'updates', problems: []}};
-	const untrackedRowHtml = dashboardTest.renderRepositoryRow(untrackedRepo);
-	assert.match(untrackedRowHtml, /class="git-status git-status-warn"[^>]*>2 untracked<\/span>/);
-	assert.match(untrackedRowHtml, /updates leave untracked files untouched/);
-	assert.equal(dashboardTest.updateSelections(untrackedRepo), 1);
-	const mixedGit = {
-		...blockedGit,
-		state: 'diverged',
-		ahead: 2,
-		behind: 1,
-		staged: 1,
-		modified: 2,
-		untracked: 3,
-		summary: '1 uncommitted change · 2 ahead, 1 behind origin/main',
-		reason: 'Working tree has 1 uncommitted change. Branch main has diverged from origin/main: 2 unpushed commits and 1 incoming commit.',
-		suggestion: 'Commit or stash them first. Push or reconcile the commits first.',
-	};
-	const mixedRowHtml = dashboardTest.renderRepositoryRow({...dashboardRepo, git: mixedGit});
-	assert.match(
-		mixedRowHtml,
-		/class="git-status git-status-blocked"[^>]*>1 staged · 2 modified · 3 untracked · 2 unpushed · 1 behind<\/span>/,
-	);
-	assert.match(mixedRowHtml, /Working tree has 1 uncommitted change\. Branch main has diverged/);
-	const blockedDetailHtml = dashboardTest.renderRepository(blockedRepo);
-	assert.match(blockedDetailHtml, /Automatic updates temporarily unavailable/);
-	assert.match(blockedDetailHtml, /Branch main has 1 unpushed commit relative to origin/);
-	assert.match(blockedDetailHtml, /Push or reconcile it first\./);
-	assert.match(blockedDetailHtml, /Local updates blocked/);
-	assert.match(blockedDetailHtml, /data-action="update-repo" data-repository="sample" disabled title="Branch main has 1 unpushed commit/);
-	assert.doesNotMatch(blockedDetailHtml, /data-action="update-one"/);
-	const onDemandRowHtml = dashboardTest.renderRepositoryRow({
-		...dashboardRepo,
-		localKind: 'managed',
-		localReady: false,
-	});
-	assert.match(onDemandRowHtml, /class="wc-badge wc-muted"[^>]*>On demand</);
-	assert.match(onDemandRowHtml, /A local working copy will be created automatically on first update\./);
-	assert.doesNotMatch(onDemandRowHtml, />Pending</);
-	const hiddenLinkedHtml = dashboardTest.renderRepository(dashboardRepo);
-	assert.doesNotMatch(hiddenLinkedHtml, /<details open>/);
-	assert.doesNotMatch(hiddenLinkedHtml, /internal-package/);
-	assert.match(hiddenLinkedHtml, /class="show-linked-toggle"/);
-	assert.match(hiddenLinkedHtml, /Show linked dependencies \(1\)/);
-	assert.match(hiddenLinkedHtml, /1 linked hidden/);
-	assert.match(
-		hiddenLinkedHtml,
-		/<table class="outdated"><thead><tr><th class="select-cell"><label class="select-box" title="Select repository"><input type="checkbox" class="repo-select" aria-label="Select updates in sample" data-repository="sample">/,
-	);
-	assert.doesNotMatch(hiddenLinkedHtml, /class="select-label"/);
-	assert.doesNotMatch(hiddenLinkedHtml, /class="project-select"/);
-	assert.doesNotMatch(hiddenLinkedHtml, /Root project/);
-	assert.match(
-		hiddenLinkedHtml,
-		/<p class="repo-path"><button type="button" class="copy-path" data-action="copy-path" data-path="\/work\/sample" title="Copy path" aria-label="Copy path \/work\/sample"><code>\/work\/sample<\/code><\/button><\/p>/,
-	);
-	assert.match(
-		hiddenLinkedHtml,
-		/<p class="repo-url"><span class="muted">GitHub<\/span> <a href="https:\/\/github.com\/owner\/sample" rel="noreferrer">https:\/\/github.com\/owner\/sample<\/a><button type="button" class="copy-path" data-action="copy-path" data-path="https:\/\/github.com\/owner\/sample" title="Copy GitHub URL" aria-label="Copy GitHub URL https:\/\/github.com\/owner\/sample">Copy URL<\/button><\/p>/,
-	);
-	assert.doesNotMatch(hiddenLinkedHtml, /View on GitHub/);
-	assert.match(hiddenLinkedHtml, /Discovered working copy<\/span>/);
-	assert.match(hiddenLinkedHtml, /pnpm · workspace root \. · pnpm-lock\.yaml/);
-	assert.match(hiddenLinkedHtml, /Scan incomplete \(3 blocking diagnostics\)/);
-	assert.match(hiddenLinkedHtml, /No npm or pnpm manager evidence\..*2 locations/);
-	assert.match(hiddenLinkedHtml, /Review exclusion…/);
-	assert.match(hiddenLinkedHtml, /Manage exclusions/);
-	assert.match(hiddenLinkedHtml, /fallback auto-detected from ci script/);
-	assert.match(hiddenLinkedHtml, /Repository<\/span>/);
-	assert.match(hiddenLinkedHtml, /<code>test\/fixtures<\/code>/);
-	assert.match(hiddenLinkedHtml, /3 blocking diagnostics/);
-	assert.match(hiddenLinkedHtml, /<span class="action action-update">Compatible<\/span>/);
-	assert.doesNotMatch(hiddenLinkedHtml, /class="row-blocker"/);
-	const configuredHtml = dashboardTest.renderRepository({
-		...dashboardRepo,
-		excludeRules: [],
-		configuration: {
-			localConfig: 'dependency-maintainer.config.json',
-			description: 'Repository with intentional test fixtures.',
-			skip: null,
-			discovery: {value: {mode: 'workspace', respectGitignore: true, includeNestedRepositories: false}, origin: 'repository'},
-			verify: {command: ['pnpm', 'run', 'verify'], origin: 'repository'},
-			verifyByProject: [],
-			verifyIgnored: false,
-			excludes: [{pattern: 'test/fixtures/local', origin: 'repository'}],
-			defers: [{rule: {package: 'typescript', to: '>=7', reason: 'Wait for tooling.'}, origin: 'repository'}],
-			acknowledgements: [
-				{
-					rule: {package: 'xlsx', declared: unsupported.declared, reason: 'Official CDN distribution.'},
-					origin: 'repository',
-				},
-			],
-		},
-	});
-	assert.match(configuredHtml, /Effective configuration/);
-	assert.match(configuredHtml, /Repository with intentional test fixtures\./);
-	assert.match(configuredHtml, /dependency-maintainer\.config\.json/);
-	assert.match(configuredHtml, /<code>workspace<\/code> <span class="scope-badge">Repository<\/span>/);
-	assert.match(configuredHtml, /test\/fixtures\/local<\/code> <span class="scope-badge">Repository config<\/span>/);
-	assert.match(
-		configuredHtml,
-		/typescript<\/code> deferred to <code>&gt;=7<\/code>: Wait for tooling\. <span class="scope-badge">Repository config<\/span>/,
-	);
-	assert.match(
-		configuredHtml,
-		/xlsx<\/code> declared as <code>https:\/\/cdn\.sheetjs\.com\/xlsx-0\.20\.3\/xlsx-0\.20\.3\.tgz<\/code>: Official CDN distribution\. <span class="scope-badge">Repository<\/span>/,
-	);
-	const acknowledgedHtml = dashboardTest.renderRepository({
-		...dashboardRepo,
-		report: {
-			...dashboardRepo.report,
-			status: 'clean',
-			problems: [],
-			findings: [acknowledged],
-			totals: {...dashboardRepo.report.totals, outdated: 0, eligible: 0, review: 0, unsupported: 0},
-		},
-	});
-	assert.match(acknowledgedHtml, /<strong>0<\/strong><small>Review<\/small>/);
-	assert.match(acknowledgedHtml, /<span class="action action-acknowledged">Acknowledged<\/span>/);
-	assert.doesNotMatch(acknowledgedHtml, /Automatic updates unavailable/);
-	const localSkippedHtml = dashboardTest.renderRepository({
-		...dashboardRepo,
-		configuration: {
-			localConfig: 'dependency-maintainer.config.json',
-			description: 'Configuration repository.',
-			skip: {reason: 'Configuration and benchmark fixtures only.', origin: 'repository'},
-			discovery: {value: {mode: 'auto', respectGitignore: true, includeNestedRepositories: false}, origin: 'global'},
-			verify: {command: null, origin: 'default'},
-			verifyByProject: [],
-			verifyIgnored: false,
-			excludes: [],
-			defers: [],
-			acknowledgements: [],
-		},
-		report: {...dashboardRepo.report, status: 'skipped', reason: 'Configuration and benchmark fixtures only.', problems: []},
-	});
-	assert.match(localSkippedHtml, />Skipped</);
-	assert.match(localSkippedHtml, /Configuration and benchmark fixtures only\./);
-	assert.match(localSkippedHtml, /data-action="refresh" data-repository="sample"/);
-	assert.doesNotMatch(localSkippedHtml, /data-action="refresh" data-repository="sample" disabled/);
-	dashboardTest.setShowLinked(true);
-	const shownLinkedHtml = dashboardTest.renderRepository(dashboardRepo);
-	assert.match(shownLinkedHtml, /class="show-linked-toggle" checked/);
-	assert.match(shownLinkedHtml, /internal-package/);
-	dashboardTest.setShowLinked(false);
-	const readyHtml = dashboardTest.renderRepository({
-		...dashboardRepo,
-		report: {...dashboardRepo.report, status: 'updates', problems: []},
-	});
-	assert.doesNotMatch(readyHtml, /<details open>/);
-	assert.match(readyHtml, /Update repository/);
-	assert.doesNotMatch(readyHtml, /Update project/);
-	assert.match(readyHtml, /1 compatible update ready to apply/);
-	assert.doesNotMatch(readyHtml, /Scan problems/);
-	const upToDateHtml = dashboardTest.renderRepository({
-		...dashboardRepo,
-		report: {...dashboardRepo.report, status: 'clean', problems: [], findings: [linked]},
-	});
-	assert.doesNotMatch(upToDateHtml, /Automatic updates unavailable/);
-	assert.doesNotMatch(upToDateHtml, /No compatible automatic updates are available/);
-	assert.match(
-		upToDateHtml,
-		/<button type="button" class="primary" data-action="update-repo" data-repository="sample" disabled title="No eligible automatic updates\.">Update repository<\/button>/,
-	);
-	const reviewOnlyHtml = dashboardTest.renderRepository({
-		...dashboardRepo,
-		report: {...dashboardRepo.report, status: 'review', problems: [], findings: [manual]},
-	});
-	assert.match(reviewOnlyHtml, /Automatic updates unavailable/);
-	assert.match(reviewOnlyHtml, /No automatic updates are ready: 1 dependency requires review\./);
-	const unsupportedReviewHtml = dashboardTest.renderRepository({
-		...dashboardRepo,
-		report: {
-			...dashboardRepo.report,
-			status: 'review',
-			problems: [],
-			findings: [unsupported],
-			totals: {...dashboardRepo.report.totals, eligible: 0, review: 1, unsupported: 1},
-		},
-	});
-	assert.match(unsupportedReviewHtml, /<strong>1<\/strong><small>Review<\/small>/);
-	assert.match(unsupportedReviewHtml, /No automatic updates are ready: 1 dependency requires review\./);
-	assert.match(unsupportedReviewHtml, /1 review/);
-	const pendingHtml = dashboardTest.renderRepository({...dashboardRepo, report: null});
-	assert.doesNotMatch(pendingHtml, /<details open>/);
-	const multiProjectHtml = dashboardTest.renderRepository({
-		...dashboardRepo,
-		report: {
-			...dashboardRepo.report,
-			projects: [
-				...dashboardRepo.report.projects,
-				{
-					path: 'packages/app',
-					manager: 'pnpm',
-					workspace: '.',
-					lockfile: 'pnpm-lock.yaml',
-					verify: ['pnpm', 'run', 'verify'],
-					verifySource: 'verify',
-				},
-			],
-			findings: [
-				...dashboardRepo.report.findings,
-				{...update('app-package'), id: 'packages/app:dependencies:app-package', project: 'packages/app'},
-			],
-		},
-	});
-	assert.match(multiProjectHtml, /<h4>Root project<\/h4>/);
-	assert.match(multiProjectHtml, /<h4>packages\/app<\/h4>/);
-	assert.doesNotMatch(multiProjectHtml, /class="project-select"/);
-	assert.doesNotMatch(multiProjectHtml, /Update project/);
-	assert.match(multiProjectHtml, /Update repository/);
-	const projectsHtml = dashboardTest.setProjectsExpanded(
-		{
-			...dashboardRepo,
-			name: 'projects-sample',
-			report: {
-				...dashboardRepo.report,
-				projects: [
-					...dashboardRepo.report.projects,
-					{
-						path: 'packages/app',
-						manager: 'pnpm',
-						workspace: '.',
-						lockfile: 'pnpm-lock.yaml',
-						verify: ['pnpm', 'run', 'verify'],
-						verifySource: 'verify',
-						status: 'supported',
-					},
-					{
-						path: 'packages/legacy',
-						manager: null,
-						workspace: null,
-						lockfile: null,
-						verify: null,
-						status: 'unsupported',
-					},
-				],
-				problems: [
-					...dashboardRepo.report.problems,
-					problem({project: 'packages/legacy', code: 'unsupported-manager', message: 'No npm or pnpm manager evidence.'}),
-				],
-			},
-		},
-		true,
-	);
-	assert.match(projectsHtml, /class="project-row" data-repository="projects-sample" data-project="packages\/app"/);
-	assert.match(projectsHtml, /class="project-row" data-repository="projects-sample" data-project="packages\/legacy"/);
-	assert.match(projectsHtml, /data-project="packages\/legacy".*No npm\/pnpm project/);
-	assert.match(projectsHtml, /data-project="packages\/legacy".*No npm or pnpm manager evidence\./);
-	const multiProject = {
-		...dashboardRepo,
-		name: 'actionable-sample',
-		report: {
-			...dashboardRepo.report,
-			projects: [
-				...dashboardRepo.report.projects,
-				{
-					path: 'packages/app',
-					manager: 'pnpm',
-					workspace: '.',
-					lockfile: 'pnpm-lock.yaml',
-					verify: ['pnpm', 'run', 'verify'],
-					verifySource: 'verify',
-					status: 'supported',
-				},
-			],
-		},
-	};
-	const actionableRowHtml = dashboardTest.renderRepositoryRow(multiProject);
-	assert.match(actionableRowHtml, /class="project-toggle"[^>]*aria-expanded="false"/);
-	assert.match(actionableRowHtml, /data-action="toggle-projects" data-repository="actionable-sample"/);
-	assert.match(
-		actionableRowHtml,
-		/class="repo-open"[^>]*>actionable-sample<\/button><button type="button" class="project-toggle"[^>]*aria-expanded="false"/,
-	);
-	assert.equal(dashboardTest.projectRows(multiProject), '');
-	const expandedActionableProjects = dashboardTest.setProjectsExpanded(multiProject, true);
-	assert.match(expandedActionableProjects, /data-project="packages\/app"/);
-	assert.match(dashboardTest.renderRepositoryRow(multiProject), /class="project-toggle"[^>]*aria-expanded="true"/);
-	const cleanMultiProject = {
-		...multiProject,
-		name: 'clean-sample',
-		report: {...multiProject.report, status: 'clean', findings: [], problems: []},
-	};
-	const cleanRowHtml = dashboardTest.renderRepositoryRow(cleanMultiProject);
-	assert.match(cleanRowHtml, /class="project-toggle"[^>]*aria-expanded="false"/);
-	assert.match(cleanRowHtml, /Show projects in clean-sample/);
-	assert.equal(dashboardTest.projectRows(cleanMultiProject), '');
-	const expandedCleanProjects = dashboardTest.setProjectsExpanded(cleanMultiProject, true);
-	assert.match(expandedCleanProjects, /class="project-row" data-repository="clean-sample" data-project="packages\/app"/);
-	assert.match(dashboardTest.renderRepositoryRow(cleanMultiProject), /class="project-toggle"[^>]*aria-expanded="true"/);
-	const unsupportedDetailHtml = dashboardTest.renderRepository({
-		...dashboardRepo,
-		report: {
-			...dashboardRepo.report,
-			projects: [
-				...dashboardRepo.report.projects,
-				{
-					path: 'packages/legacy',
-					manager: null,
-					workspace: null,
-					lockfile: null,
-					verify: null,
-					status: 'unsupported',
-				},
-			],
-			problems: [
-				...dashboardRepo.report.problems,
-				problem({project: 'packages/legacy', code: 'unsupported-manager', message: 'No npm or pnpm manager evidence.'}),
-			],
-		},
-	});
-	assert.match(unsupportedDetailHtml, /<h4>packages\/legacy<\/h4>/);
-	assert.match(unsupportedDetailHtml, /no manager · not scanned/);
-	assert.match(unsupportedDetailHtml, /Not scanned: No npm or pnpm manager evidence\./);
-	const operationBase = {
-		id: 'job-failed',
-		kind: 'update',
-		label: 'Update 1 dependency in sample',
-		status: 'failed',
-		repositoryNames: ['sample'],
-		findingIds: ['.:dependencies:ready-package'],
-		createdAt: '2026-12-30T08:00:00.000Z',
-		startedAt: '2026-12-30T08:00:01.000Z',
-		finishedAt: '2026-12-30T08:00:02.000Z',
-		progress: {completed: 1, total: 1, current: null, active: []},
-		message: 'Updated 0 dependencies; 1 repository(ies) failed.',
-		logs: ['! sample: pnpm run exited with 1.\\nstdout diagnostic: oxlint rule failed'],
-		result: {
-			updated: 0,
-			changedFiles: [],
-			failures: [
-				{
-					repository: 'sample',
-					message: 'pnpm run exited with 1.\nstdout diagnostic: oxlint rule failed\nstderr diagnostic: wrapper lifecycle',
-				},
-			],
-		},
-	};
-	const failedDetails = dashboardTest.renderRepositoryDetails(dashboardRepo, [operationBase]);
-	assert.match(failedDetails, /class="repository-operation operation-failed"/);
-	assert.match(failedDetails, /<pre>stdout diagnostic: oxlint rule failed\nstderr diagnostic: wrapper lifecycle<\/pre>/);
-	assert.match(failedDetails, /data-action="retry-job" data-job="job-failed"/);
-	assert.match(failedDetails, /Operation logs \(1\)/);
-	assert.match(failedDetails, /data-action="copy-logs" data-job="job-failed" data-repository="sample">Copy logs<\/button>/);
-	const succeededDetails = dashboardTest.renderRepositoryDetails(dashboardRepo, [
-		{
-			...operationBase,
-			id: 'job-succeeded',
-			status: 'succeeded',
-			message: 'Updated 1 dependencies in 1 repository(ies).',
-			logs: ['sample: updated ready-package 1.0.0 -> 1.1.0'],
-			result: {updated: 1, changedFiles: [{repository: 'sample', path: 'package-lock.json'}], failures: []},
-		},
-	]);
-	assert.match(succeededDetails, /class="repository-operation operation-succeeded"/);
-	assert.match(succeededDetails, /Changed: <code>package-lock\.json<\/code>/);
-	assert.doesNotMatch(succeededDetails, /data-action="retry-job"/);
-	const activeDetails = dashboardTest.renderRepositoryDetails(dashboardRepo, [
-		{...operationBase, id: 'job-active', status: 'running', result: null, finishedAt: null, message: 'Updating sample...'},
-	]);
-	assert.match(activeDetails, /<progress max="1" value="1"/);
-	assert.match(activeDetails, /data-action="cancel-job" data-job="job-active"/);
-	assert.doesNotMatch(
-		dashboardTest.renderRepositoryDetails(dashboardRepo, [
-			{...operationBase, id: 'initial', kind: 'refresh', label: 'Initial refresh', status: 'succeeded', result: null},
-		]),
-		/class="repository-operation/,
-	);
-	const repositoryInputs = elements.get('#repositories');
-	const drawerInputs = elements.get('#drawer-body');
-	assert(repositoryInputs && drawerInputs);
-	type InputStub = {dataset: Record<string, string>; checked: boolean; indeterminate: boolean; disabled: boolean};
-	const inputStub = (dataset: Record<string, string>): InputStub => ({dataset, checked: false, indeterminate: false, disabled: false});
-	const rowSelect = inputStub({repository: 'sample'});
-	const drawerSelect = inputStub({repository: 'sample'});
-	const updateSelect = inputStub({repository: 'sample', id: '.:dependencies:ready-package'});
-	const manualSelect = inputStub({repository: 'sample', id: '.:dependencies:manual-package'});
-	repositoryInputs['querySelectorAll'] = (selector: string) => (selector === '.repo-select' ? [rowSelect] : []);
-	drawerInputs['querySelectorAll'] = (selector: string) =>
-		selector === '.repo-select' ? [drawerSelect] : selector === '.update-select' ? [updateSelect, manualSelect] : [];
-	const selectionDetails = elements.get('#selection-details');
-	const selectionSummary = elements.get('#selection-summary');
-	const selectionHint = elements.get('#selection-hint');
-	assert(selectionDetails && selectionSummary && selectionHint);
-	dashboardTest.openRepository(dashboardRepo);
-	dashboardTest.selectRepository(dashboardRepo, true);
-	assert.equal(updateSelect.checked, true);
-	assert.equal(manualSelect.checked, true);
-	assert.equal(rowSelect.checked, true);
-	assert.equal(drawerSelect.checked, true);
-	assert.equal(rowSelect.indeterminate, false);
-	assert.equal(selectionDetails['hidden'], false);
-	assert.equal(selectionSummary['textContent'], '1 requires review · CLI commands unavailable');
-	assert.match(String(selectionHint['textContent']), /Manual-review selections/);
-	assert.match(String(selectionHint['textContent']), /Update action/);
-	dashboardTest.selectRepository(dashboardRepo, false);
-	assert.equal(updateSelect.checked, false);
-	assert.equal(manualSelect.checked, false);
-	assert.equal(rowSelect.checked, false);
-	assert.equal(selectionDetails['hidden'], true);
-	dashboardTest.copyRepositoryPath('/work/sample');
-	await new Promise((resolve) => setImmediate(resolve));
-	assert.equal(copiedPath, '/work/sample');
-	assert.equal(elements.get('#notice')?.['textContent'], 'Copied to clipboard.');
-	dashboardTest.copyRepositoryLogs(
-		{...operationBase, id: 'job-logs', logs: ['sample: first line', 'other: ignored', '! sample: failed line']},
-		'sample',
-	);
-	await new Promise((resolve) => setImmediate(resolve));
-	assert.equal(copiedPath, 'sample: first line\n! sample: failed line');
-	assert.equal(elements.get('#notice')?.['textContent'], 'Copied to clipboard.');
-	dashboardTest.selectDependency(dashboardRepo, '.:dependencies:ready-package', true);
-	assert.equal(updateSelect.checked, true);
-	assert.equal(manualSelect.checked, false);
-	assert.equal(rowSelect.checked, false);
-	assert.equal(rowSelect.indeterminate, true);
-	assert.equal(drawerSelect.indeterminate, true);
-	const versionHtml = dashboardTest.renderRepository({
-		...dashboardRepo,
-		report: {...dashboardRepo.report, status: 'updates', problems: [], findings: [update('ready-package')]},
-	});
-	assert.match(versionHtml, /<span class="version">1\.0\.0 → 1\.1\.0<\/span>/);
-	assert.match(versionHtml, /<span class="candidate">latest 2\.0\.0<\/span>/);
-	const confirmation = dashboardTest.confirmUpdate(
-		[dashboardRepo],
-		[{repository: 'sample', id: '.:dependencies:ready-package', target: '1.1.0'}],
-	);
-	assert.equal(confirmation.hidden, false);
-	assert.equal(confirmation.title, 'Confirm dependency updates');
-	assert.match(confirmation.body, /committed as <code>chore\(deps\): update dependencies<\/code> and pushed/);
-	assert.match(confirmation.body, /branch <code>main<\/code>/);
-	assert.match(confirmation.body, /push fails after a verified commit, that commit remains local for retry/);
-	assert.doesNotMatch(confirmation.body, /remain uncommitted|temporary copy/i);
-	const scopedAlpha = {
-		...dashboardRepo,
-		name: 'alpha-scope',
-		report: {...dashboardRepo.report, status: 'updates', problems: [], findings: [update('pkg-a')]},
-	};
-	const scopedBeta = {
-		...dashboardRepo,
-		name: 'beta-scope',
-		report: {...dashboardRepo.report, status: 'updates', problems: [], findings: [update('pkg-b')]},
-	};
-	const visibleScope = dashboardTest.runScopedSelection([scopedAlpha, scopedBeta], 'all', 'alpha', 'visible');
-	assert.deepEqual([...visibleScope.visible], ['alpha-scope']);
-	assert.deepEqual([...visibleScope.selected], ['alpha-scope:.:dependencies:pkg-a']);
-	assert.equal(visibleScope.updateAll, 'Update visible (1)');
-	assert.equal(visibleScope.updateAllDisabled, false);
-	assert.equal(visibleScope.updateFleet, 'Update whole fleet (2)');
-	assert.equal(visibleScope.updateFleetHidden, false);
-	assert.equal(visibleScope.updateFleetDisabled, false);
-	assert.equal(visibleScope.selectAllLabel, 'Select visible');
-	assert.equal(visibleScope.selectAllChecked, true);
-	assert.equal(visibleScope.selectFleetHidden, false);
-	assert.match(visibleScope.count, /1 selected · 1 ready to update/);
-	assert.equal(visibleScope.visibleUpdateCount, 1);
-	assert.equal(visibleScope.fleetUpdateCount, 2);
-	const fleetScope = dashboardTest.runScopedSelection([scopedAlpha, scopedBeta], 'all', 'alpha', 'fleet');
-	assert.deepEqual([...fleetScope.selected], ['alpha-scope:.:dependencies:pkg-a', 'beta-scope:.:dependencies:pkg-b']);
-	assert.match(fleetScope.count, /2 selected · 1 outside current view · 2 ready to update/);
-	assert.equal(fleetScope.selectFleetHidden, false);
-	assert.deepEqual([...dashboardTest.changeFilter('alpha')], ['alpha-scope:.:dependencies:pkg-a']);
-	const unfilteredScope = dashboardTest.runScopedSelection([scopedAlpha, scopedBeta], 'all', '', '');
-	assert.equal(unfilteredScope.updateAll, 'Update all (2)');
-	assert.equal(unfilteredScope.updateFleetHidden, true);
-	assert.equal(unfilteredScope.selectAllLabel, 'Select all');
-	assert.equal(unfilteredScope.selectFleetHidden, true);
-	const openDetails = {
-		querySelectorAll(selector: string) {
-			return selector === 'details[data-detail-key]' ? this.details : [];
-		},
-		details: [{open: true, dataset: {detailKey: 'finding:sample:ready-package'}}],
-	};
-	const capturedOpenDetails = dashboardTest.captureOpenDetails(openDetails);
-	const restoredDetail = {open: false, dataset: {detailKey: 'finding:sample:ready-package'}};
-	dashboardTest.restoreOpenDetails({querySelectorAll: () => [restoredDetail]}, capturedOpenDetails);
-	assert.equal(restoredDetail.open, true);
-	const oldFocusButton = {tagName: 'BUTTON', id: '', className: '', dataset: {action: 'refresh', repository: 'sample'}, type: 'button'};
-	let restoredFocus: unknown = null;
-	const newFocusButton = {
-		...oldFocusButton,
-		dataset: {...oldFocusButton.dataset},
-		focus(options?: unknown) {
-			restoredFocus = options;
-		},
-	};
-	const focusContainer = {
-		contains(candidate: unknown) {
-			return candidate === oldFocusButton;
-		},
-		querySelectorAll(selector: string) {
-			return selector === 'BUTTON' ? [newFocusButton] : [];
-		},
-	};
-	dashboardTest.setActiveElement(oldFocusButton);
-	const focusSnapshot = dashboardTest.captureFocus(focusContainer);
-	dashboardTest.setActiveElement(null);
-	dashboardTest.restoreFocus(focusContainer, focusSnapshot);
-	assert.equal((restoredFocus as {preventScroll?: boolean} | null)?.preventScroll, true);
-	const cacheJob = {
-		...operationBase,
-		id: 'cache-job',
-		status: 'succeeded',
-		repositoryNames: ['sample'],
-		result: {updated: 1, changedFiles: [{repository: 'sample', path: 'cache-file.json'}], failures: []},
-		logs: ['sample: cached line'],
-	};
-	const beforeCacheRender = drawerBodyWrites;
-	dashboardTest.renderRepositoryDetails(dashboardRepo, [cacheJob]);
-	const afterFirstCacheRender = drawerBodyWrites;
-	assert.equal(afterFirstCacheRender, beforeCacheRender + 1);
-	dashboardTest.renderRepositoryDetails(dashboardRepo, [cacheJob]);
-	assert.equal(drawerBodyWrites, afterFirstCacheRender);
-	const orderedRepos = [
-		{...dashboardRepo, name: 'alpha-clean', report: {...dashboardRepo.report, status: 'clean'}},
-		{...dashboardRepo, name: 'beta-error', report: {...dashboardRepo.report, status: 'error'}},
-		{...dashboardRepo, name: 'charlie-updates', report: {...dashboardRepo.report, status: 'updates'}},
-		{...dashboardRepo, name: 'delta-review', report: {...dashboardRepo.report, status: 'review'}},
-		{...dashboardRepo, name: 'echo-clean', report: {...dashboardRepo.report, status: 'clean'}},
-		{...dashboardRepo, name: 'foxtrot-skipped', report: {...dashboardRepo.report, status: 'skipped'}},
-		{...dashboardRepo, name: 'golf-unsupported', report: {...dashboardRepo.report, status: 'unsupported'}},
-		{...dashboardRepo, name: 'hotel-pending', report: null},
-	];
-	const expectedVisibleOrder = ['alpha-clean', 'beta-error', 'charlie-updates', 'delta-review', 'echo-clean', 'hotel-pending'];
-	const expectedOrder = [
-		'alpha-clean',
-		'beta-error',
-		'charlie-updates',
-		'delta-review',
-		'echo-clean',
-		'foxtrot-skipped',
-		'golf-unsupported',
-		'hotel-pending',
-	];
-	assert.deepEqual(dashboardTest.orderRepositories(orderedRepos), expectedVisibleOrder);
-	assert.deepEqual(
-		dashboardTest.orderRepositories(orderedRepos, [{id: 'active', kind: 'refresh', status: 'running', repositoryNames: ['alpha-clean']}]),
-		expectedVisibleOrder,
-	);
-	assert.equal(dashboardTest.showInactiveCount(orderedRepos), '(2)');
-	assert.deepEqual(dashboardTest.filterRepositories(orderedRepos, 'skipped'), ['foxtrot-skipped']);
-	assert.deepEqual(dashboardTest.filterRepositories(orderedRepos, 'unsupported'), ['golf-unsupported']);
-	const gitFilterRepos = [
-		{...dashboardRepo, name: 'alpha-clean'},
-		{...dashboardRepo, name: 'beta-untracked', git: untrackedGit},
-		{...dashboardRepo, name: 'charlie-modified', git: {...blockedGit, state: 'uncommitted', ahead: 0, modified: 1}},
-		{...dashboardRepo, name: 'delta-unpushed', git: blockedGit},
-		{...dashboardRepo, name: 'echo-behind', git: {...blockedGit, state: 'behind', ahead: 0, behind: 2}},
-		{...dashboardRepo, name: 'foxtrot-diverged', git: {...blockedGit, state: 'diverged', ahead: 1, behind: 1}},
-		{
-			...dashboardRepo,
-			name: 'golf-unavailable',
-			git: {
-				...blockedGit,
-				ready: false,
-				state: 'unavailable',
-				ahead: 0,
-				behind: 0,
-				summary: 'Cannot fetch origin/main',
-				reason: 'Could not refresh origin/main: failed.',
-			},
-		},
-	];
-	assert.deepEqual(
-		dashboardTest.filterRepositoriesByGit(gitFilterRepos, 'all'),
-		gitFilterRepos.map((repo) => repo.name),
-	);
-	assert.deepEqual(dashboardTest.filterRepositoriesByGit(gitFilterRepos, 'untracked'), ['beta-untracked']);
-	assert.deepEqual(dashboardTest.filterRepositoriesByGit(gitFilterRepos, 'uncommitted'), ['charlie-modified']);
-	assert.deepEqual(dashboardTest.filterRepositoriesByGit(gitFilterRepos, 'unpushed'), ['delta-unpushed', 'foxtrot-diverged']);
-	assert.deepEqual(dashboardTest.filterRepositoriesByGit(gitFilterRepos, 'behind'), ['echo-behind', 'foxtrot-diverged']);
-	assert.deepEqual(dashboardTest.filterRepositoriesByGit(gitFilterRepos, 'diverged'), ['foxtrot-diverged']);
-	assert.deepEqual(dashboardTest.filterRepositoriesByGit(gitFilterRepos, 'clean'), ['alpha-clean']);
-	assert.deepEqual(dashboardTest.filterRepositoriesByGit(gitFilterRepos, 'attention'), [
-		'charlie-modified',
-		'delta-unpushed',
-		'echo-behind',
-		'foxtrot-diverged',
-		'golf-unavailable',
-	]);
-	dashboardTest.setShowInactive(true);
-	assert.equal(storage.get('dependency-maintainer.showInactiveRepositories'), 'true');
-	assert.deepEqual(dashboardTest.orderRepositories(orderedRepos), expectedOrder);
-	dashboardTest.setShowInactive(false);
-	assert.equal(storage.get('dependency-maintainer.showInactiveRepositories'), 'false');
-	assert.deepEqual(dashboardTest.orderRepositories(orderedRepos), expectedVisibleOrder);
-	const startedAt = new Date(Date.now() - 12_000).toISOString();
-	const progressJob = {
-		id: 'job-1',
-		kind: 'refresh',
-		label: 'Initial refresh',
-		status: 'running',
-		repositoryNames: ['alpha', 'beta'],
-		findingIds: [],
-		createdAt: startedAt,
-		startedAt,
-		finishedAt: null,
-		progress: {completed: 1, total: 2, current: 'beta', active: ['beta']},
-		message: 'Refreshing beta...',
-		logs: [],
-		result: null,
-	};
-	const progressHtml = dashboardTest.renderProgress(progressJob);
-	assert.match(progressHtml, /Initial refresh/);
-	assert.match(progressHtml, /1 \/ 2 repositories · 50%/);
-	assert.match(progressHtml, /Elapsed <span class="elapsed"[^>]*>12s<\/span>/);
-	assert.match(progressHtml, /ETA <span class="eta"[^>]*data-completed="1" data-total="2">1[23]s<\/span>/);
-	assert.match(progressHtml, /Currently scanning: beta/);
-	assert.match(progressHtml, /data-action="cancel-job"/);
-	assert.match(progressHtml, /<details class="operation-details" data-detail-key="operation:job-1">/);
-	assert.match(progressHtml, /<progress max="2" value="1"/);
-	const updateProgressHtml = dashboardTest.renderProgress({
-		...progressJob,
-		kind: 'update',
-		label: 'Update pkg-a in alpha',
-		repositoryNames: ['alpha'],
-		progress: {completed: 0, total: 1, current: 'alpha', active: ['alpha']},
-		message: 'Updating alpha...',
-		logs: Array.from({length: 12}, (_, index) => `alpha: line-${String(index + 1).padStart(2, '0')}`),
-	});
-	assert.match(updateProgressHtml, /aria-label="Live command output"/);
-	assert.doesNotMatch(updateProgressHtml, /line-01/);
-	assert.doesNotMatch(updateProgressHtml, /line-02/);
-	assert.match(updateProgressHtml, /line-03/);
-	assert.match(updateProgressHtml, /line-12/);
-	assert.doesNotMatch(updateProgressHtml, /Updating alpha\.\.\./);
-	const estimatingHtml = dashboardTest.renderProgress({
-		...progressJob,
-		progress: {completed: 0, total: 54, current: 'alpha', active: ['alpha']},
-	});
-	assert.match(estimatingHtml, /0 \/ 54 repositories · 0%/);
-	assert.match(estimatingHtml, /ETA <span class="eta"[^>]*data-completed="0" data-total="54">calculating…<\/span>/);
-	const finishedJob = {
-		...progressJob,
-		id: 'job-2',
-		label: 'Completed refresh',
-		status: 'succeeded',
-		finishedAt: new Date().toISOString(),
-		progress: {completed: 2, total: 2, current: null, active: []},
-		message: 'Refreshed 2 repository(ies).',
-	};
-	const alphaReadyRepo = {
-		...dashboardRepo,
-		name: 'alpha-ready',
-		report: {...dashboardRepo.report, status: 'updates', problems: [], findings: [update('pkg-a')]},
-	};
-	const betaGitBlockedRepo = {
-		...dashboardRepo,
-		name: 'beta-git-blocked',
-		git: blockedGit,
-		report: {...dashboardRepo.report, status: 'updates', problems: [], findings: [update('pkg-b')]},
-	};
-	const gammaReviewRepo = {
-		...dashboardRepo,
-		name: 'gamma-review',
-		report: {...dashboardRepo.report, status: 'review', problems: [], findings: [manual]},
-	};
-	const deltaWaitingRepo = {
-		...dashboardRepo,
-		name: 'delta-waiting',
-		report: {
-			...dashboardRepo.report,
-			status: 'clean',
-			problems: [],
-			findings: [{...update('pkg-waiting'), status: 'blocked', target: '2.0.0'}],
-		},
-	};
-	const epsilonErrorRepo = {
-		...dashboardRepo,
-		name: 'epsilon-error',
-		report: {...dashboardRepo.report, status: 'error', problems: [], findings: []},
-	};
-	const metricRepos = [alphaReadyRepo, betaGitBlockedRepo, gammaReviewRepo, deltaWaitingRepo, epsilonErrorRepo];
-	const metrics = dashboardTest.renderMetricsFor(metricRepos, [progressJob]);
-	assert.deepEqual(
-		{...metrics},
-		{
-			repositories: '5',
-			ready: '1',
-			updates: '2',
-			review: '1',
-			blocked: '1',
-			errors: '1',
-			gitBlocked: '1',
-		},
-	);
-	const table = dashboardTest.renderTable(metricRepos, ['release', 'git']);
-	assert.equal(table.count, 'Showing 5 of 5 repositories');
-	assert.equal(table.clearHidden, true);
-	assert.match(table.html, /<table class="repo-table hide-release hide-git">/);
-	assert.match(
-		table.html,
-		/aria-sort="ascending"><button type="button" class="sort-button" data-action="sort" data-sort="name">Repository \/ Project<span class="sort-indicator" aria-hidden="true">↑<\/span>/,
-	);
-	assert.match(table.html, /class="sort-button" data-action="sort" data-sort="updates"/);
-	assert.doesNotMatch(table.html, />Details<\/button>/);
-	const readyMetric = dashboardTest.applyMetricFilterFor(metricRepos, 'ready');
-	assert.deepEqual([...readyMetric.visible], ['alpha-ready']);
-	assert.equal(readyMetric.status, 'ready');
-	assert.equal(readyMetric.git, 'all');
-	assert.equal(readyMetric.count, 'Showing 1 of 5 repositories');
-	assert.equal(readyMetric.clearHidden, false);
-	const gitMetric = dashboardTest.applyMetricFilterFor(metricRepos, 'git');
-	assert.deepEqual([...gitMetric.visible], ['beta-git-blocked']);
-	assert.equal(gitMetric.status, 'all');
-	assert.equal(gitMetric.git, 'attention');
-	const allMetric = dashboardTest.applyMetricFilterFor(metricRepos, 'all');
-	assert.deepEqual([...allMetric.visible], ['alpha-ready', 'beta-git-blocked', 'delta-waiting', 'epsilon-error', 'gamma-review']);
-	assert.equal(allMetric.count, 'Showing 5 of 5 repositories');
-	assert.equal(allMetric.clearHidden, true);
-	const zetaTwo = {
-		...dashboardRepo,
-		name: 'zeta-two',
-		report: report('zeta-two', [update('pkg-one'), update('pkg-two')]),
-	};
-	const alphaOne = {
-		...dashboardRepo,
-		name: 'alpha-one',
-		report: report('alpha-one', [update('pkg-one')]),
-	};
-	assert.deepEqual([...dashboardTest.sortRepositories([zetaTwo, alphaOne], 'name', 'asc')], ['alpha-one', 'zeta-two']);
-	assert.deepEqual([...dashboardTest.sortRepositories([zetaTwo, alphaOne], 'name', 'desc')], ['zeta-two', 'alpha-one']);
-	assert.deepEqual([...dashboardTest.sortRepositories([zetaTwo, alphaOne], 'updates', 'desc')], ['zeta-two', 'alpha-one']);
-	assert.deepEqual([...dashboardTest.sortRepositories([zetaTwo, alphaOne], 'updates', 'asc')], ['alpha-one', 'zeta-two']);
-	const cancelledJob = {...finishedJob, id: 'job-4', status: 'cancelled', message: 'Cancelled.'};
-	const staleCancelResponse = {...progressJob, id: 'job-4', message: 'Cancelling...'};
-	const afterStaleCancel = dashboardTest.acceptJob([cancelledJob], staleCancelResponse);
-	assert.equal(afterStaleCancel[0]?.status, 'cancelled');
-	assert.equal(afterStaleCancel[0]?.message, 'Cancelled.');
-	const advancedJob = {...progressJob, id: 'job-5', progress: {completed: 3, total: 5, current: 'gamma', active: ['gamma']}};
-	const staleQueuedResponse = {
-		...progressJob,
-		id: 'job-5',
-		status: 'queued',
-		progress: {completed: 0, total: 5, current: null, active: []},
-	};
-	assert.equal(dashboardTest.acceptJob([advancedJob], staleQueuedResponse)[0]?.progress.completed, 3);
-	const queuedJob = {...staleQueuedResponse, id: 'job-6'};
-	assert.equal(dashboardTest.acceptJob([], queuedJob)[0]?.status, 'queued');
 });

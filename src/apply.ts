@@ -4,40 +4,119 @@ import {join} from 'node:path';
 import {applyEdits, findNodeAtLocation, parseTree, type Edit} from 'jsonc-parser';
 import {parseDocument} from 'yaml';
 
-import {runCommand} from './command.js';
-import {isMissing} from './config.js';
+import {CommandError, runCommand} from './command.js';
+import {errorMessage, isMissing} from './config.js';
 import {gitReadiness} from './gitReadiness.js';
 import {readLock, type Lock} from './lockfile.js';
 import {catalogReference, portablePath, sections, type Project, type Scope} from './project.js';
 import {type Update} from './scan.js';
 
+export type UpdateFailureStage = 'git' | 'installation' | 'verification' | 'commit' | 'push';
+
+export type UpdateFailureOptions = {
+	readonly stage: UpdateFailureStage;
+	readonly failedCommand: string | null;
+	readonly exitCode: number | null;
+	readonly output: string;
+	readonly outputTruncated: boolean;
+};
+
+/** Carries the failing update stage and command details for local diagnostics. */
+export class UpdateFailureError extends Error {
+	readonly stage: UpdateFailureStage;
+	readonly failedCommand: string | null;
+	readonly exitCode: number | null;
+	readonly output: string;
+	readonly outputTruncated: boolean;
+
+	constructor(message: string, options: UpdateFailureOptions, cause?: unknown) {
+		super(message, cause === undefined ? undefined : {cause});
+		this.name = 'UpdateFailureError';
+		this.stage = options.stage;
+		this.failedCommand = options.failedCommand;
+		this.exitCode = options.exitCode;
+		this.output = options.output;
+		this.outputTruncated = options.outputTruncated;
+	}
+}
+
 type Planned = {readonly project: Project; readonly update: Update};
 type OutputCallback = (line: string) => void;
-type CommandOptions = {readonly cwd: string; readonly signal: AbortSignal; readonly timeoutMs?: number};
+type CommandOptions = {readonly cwd: string; readonly signal: AbortSignal; readonly timeoutMs?: number; readonly stage: UpdateFailureStage};
 type Snapshot = {readonly bytes: Buffer; readonly mode: number};
 type Change = {readonly path: string; readonly original: Snapshot; readonly updated: Snapshot};
 const COMMAND_TIMEOUT_MS = 15 * 60_000;
 const COMMIT_MESSAGE = 'chore(deps): update dependencies';
 
+function failureFor(stage: UpdateFailureStage, command: string | null, error: unknown): UpdateFailureError {
+	if (error instanceof UpdateFailureError) {
+		return error;
+	}
+	if (error instanceof CommandError) {
+		return new UpdateFailureError(
+			error.message,
+			{
+				stage,
+				failedCommand: error.command,
+				exitCode: error.exitCode,
+				output: error.output,
+				outputTruncated: error.outputTruncated,
+			},
+			error,
+		);
+	}
+	const message = errorMessage(error);
+	return new UpdateFailureError(
+		message,
+		{
+			stage,
+			failedCommand: command,
+			exitCode: null,
+			output: '',
+			outputTruncated: false,
+		},
+		error,
+	);
+}
+
+async function withStage<T>(stage: UpdateFailureStage, command: string | null, action: () => Promise<T>): Promise<T> {
+	try {
+		return await action();
+	} catch (error) {
+		throw failureFor(stage, command, error);
+	}
+}
+
 async function run(command: readonly [string, ...string[]], options: CommandOptions, onOutput?: OutputCallback): Promise<void> {
 	onOutput?.(`$ ${command.join(' ')}`);
-	await runCommand(command, {...options, ...(onOutput === undefined ? {} : {onOutput})});
+	await withStage(options.stage, command.join(' '), () =>
+		runCommand(command, {
+			cwd: options.cwd,
+			signal: options.signal,
+			...(options.timeoutMs === undefined ? {} : {timeoutMs: options.timeoutMs}),
+			...(onOutput === undefined ? {} : {onOutput}),
+		}),
+	);
 }
 
 async function git(
 	root: string,
 	args: readonly string[],
 	signal: AbortSignal,
+	stage: UpdateFailureStage,
 	onOutput?: OutputCallback,
 	gitConfig: readonly string[] = [],
 ): Promise<string> {
 	onOutput?.(`$ git ${args.join(' ')}`);
-	return await runCommand(['git', ...gitConfig, ...args], {
-		cwd: root,
-		signal,
-		timeoutMs: COMMAND_TIMEOUT_MS,
-		...(onOutput === undefined ? {} : {onOutput}),
-	});
+	const command: [string, ...string[]] = ['git', ...gitConfig, ...args];
+	return await withStage(stage, command.join(' '), () =>
+		runCommand(command, {
+			cwd: root,
+			signal,
+			timeoutMs: COMMAND_TIMEOUT_MS,
+			...(onOutput === undefined ? {} : {onOutput}),
+		}),
+	);
 }
 
 async function snapshot(path: string): Promise<Snapshot | null> {
@@ -254,7 +333,7 @@ async function updateGroup(
 		throw new Error(`Verification is required for ${scope.path}.`);
 	}
 	const directory = join(root, scope.path);
-	const options = {cwd: directory, signal, timeoutMs: COMMAND_TIMEOUT_MS};
+	const options = {cwd: directory, signal, timeoutMs: COMMAND_TIMEOUT_MS, stage: 'installation' as const};
 	const before = await readLock(scope, directory);
 	checkVersions(scope, before, planned, 'original');
 
@@ -325,10 +404,12 @@ async function assertGitReady(
 	onOutput?: OutputCallback,
 	gitConfig: readonly string[] = [],
 ): Promise<void> {
-	const readiness = await gitReadiness(root, signal, {
-		gitConfig,
-		...(onOutput === undefined ? {} : {onOutput}),
-	});
+	const readiness = await withStage('git', 'git readiness inspection', () =>
+		gitReadiness(root, signal, {
+			gitConfig,
+			...(onOutput === undefined ? {} : {onOutput}),
+		}),
+	);
 	if (readiness.ready) {
 		return;
 	}
@@ -358,9 +439,9 @@ async function assertOnlyExpectedChanges(
 	signal: AbortSignal,
 	onOutput?: OutputCallback,
 ): Promise<void> {
-	const prefix = (await git(root, ['rev-parse', '--show-prefix'], signal, onOutput)).trim();
+	const prefix = (await git(root, ['rev-parse', '--show-prefix'], signal, 'verification', onOutput)).trim();
 	const expected = new Set(changes.map(({path}) => `${prefix}${path.replaceAll('\\', '/')}`));
-	const diff = await git(root, ['diff', 'HEAD', '--name-only', '-z'], signal, onOutput);
+	const diff = await git(root, ['diff', 'HEAD', '--name-only', '-z'], signal, 'verification', onOutput);
 	const actual = new Set(diff.split('\0').filter((path) => path.length > 0));
 	const unexpected = [...actual].filter((path) => !expected.has(path));
 	if (unexpected.length > 0) {
@@ -383,7 +464,7 @@ export async function apply(
 	const groups = groupUpdates(projects, updates);
 	const leases: string[] = [];
 	try {
-		await assertGitReady(root, signal, onOutput, gitConfig);
+		await withStage('git', null, () => assertGitReady(root, signal, onOutput, gitConfig));
 		for (const directory of [...new Set([...groups.keys()].map((scope) => scope.directory))].sort()) {
 			const lease = join(directory, '.dependency-maintainer.lock');
 			try {
@@ -403,13 +484,15 @@ export async function apply(
 		}
 
 		for (const [scope, plans] of groups) {
-			await updateGroup(
-				root,
-				scope,
-				projects.filter((project) => project.scope === scope),
-				plans,
-				signal,
-				onOutput,
+			await withStage('installation', null, () =>
+				updateGroup(
+					root,
+					scope,
+					projects.filter((project) => project.scope === scope),
+					plans,
+					signal,
+					onOutput,
+				),
 			);
 		}
 
@@ -432,10 +515,12 @@ export async function apply(
 
 		for (const [scope, plans] of groups) {
 			const directory = join(root, scope.path);
-			checkVersions(scope, await readLock(scope, directory), plans, 'updated');
-			if (scope.verify) {
-				await run(scope.verify, {cwd: directory, signal, timeoutMs: COMMAND_TIMEOUT_MS}, onOutput);
-			}
+			await withStage('verification', null, async () => {
+				checkVersions(scope, await readLock(scope, directory), plans, 'updated');
+				if (scope.verify) {
+					await run(scope.verify, {cwd: directory, signal, timeoutMs: COMMAND_TIMEOUT_MS, stage: 'verification'}, onOutput);
+				}
+			});
 		}
 		for (const [path, file] of verifiedFiles) {
 			await ensureSnapshot(join(root, path), file);
@@ -444,11 +529,11 @@ export async function apply(
 
 		const changed = changes.map(({path}) => path);
 		if (changes.length > 0) {
-			await assertOnlyExpectedChanges(root, changes, signal, onOutput);
+			await withStage('verification', null, () => assertOnlyExpectedChanges(root, changes, signal, onOutput));
 			signal.throwIfAborted();
-			await git(root, ['add', '--', ...changed], signal, onOutput);
-			await git(root, ['commit', '-m', COMMIT_MESSAGE], signal, onOutput);
-			await git(root, ['push'], signal, onOutput, gitConfig);
+			await git(root, ['add', '--', ...changed], signal, 'commit', onOutput);
+			await git(root, ['commit', '-m', COMMIT_MESSAGE], signal, 'commit', onOutput);
+			await git(root, ['push'], signal, 'push', onOutput, gitConfig);
 		}
 		return changed;
 	} finally {

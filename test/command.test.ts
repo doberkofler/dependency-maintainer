@@ -1,6 +1,6 @@
 import {expect, test} from 'vitest';
 
-import {runCommand} from '../src/command.js';
+import {CommandError, runCommand} from '../src/command.js';
 
 const WAIT = [process.execPath, '-e', 'setInterval(() => {}, 1000)'] as const;
 
@@ -31,6 +31,27 @@ test('nonzero exits include diagnostics from both stdout and stderr', async () =
 			options,
 		),
 	).rejects.toThrow(/exited with 2[\s\S]*stdout diagnostic: oxlint rule failed[\s\S]*stderr diagnostic: wrapper lifecycle/);
+});
+
+test('nonzero exits preserve command, exit code, and output truncation for diagnostics', async () => {
+	const options = {cwd: process.cwd(), signal: new AbortController().signal};
+	let captured: unknown;
+	try {
+		await runCommand(
+			[process.execPath, '-e', 'console.log("x".repeat(5000)); console.error("failure detail"); process.exitCode = 3'],
+			options,
+		);
+	} catch (error) {
+		captured = error;
+	}
+	expect(captured).toBeInstanceOf(CommandError);
+	const error = captured as CommandError;
+	expect(error.exitCode).toBe(3);
+	expect(error.signal).toBeNull();
+	expect(error.command).toContain(process.execPath);
+	expect(error.output).toContain('failure detail');
+	expect(error.output.startsWith('…')).toBe(true);
+	expect(error.outputTruncated).toBe(true);
 });
 
 test('streams completed output lines and flushes trailing output', async () => {

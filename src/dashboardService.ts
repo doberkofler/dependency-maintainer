@@ -1,8 +1,16 @@
 import {randomUUID} from 'node:crypto';
 import {stripVTControlCharacters} from 'node:util';
 
+import {UpdateFailureError} from './apply.js';
 import {authorization} from './checkout.js';
 import {type Config, type RepositoryConfig, errorMessage, readRepositoryConfig} from './config.js';
+import {
+	type DashboardFailureEnvironment,
+	type DashboardFailureSelection,
+	type DashboardFailureStage,
+	type DashboardFailureWorkingCopy,
+	type DashboardJobFailure,
+} from './dashboardTypes.js';
 import {blockingProblems, discover, type Problem} from './project.js';
 import {
 	addFleetExcludeRules,
@@ -87,7 +95,7 @@ export type DashboardExclusionPreview = {
 export type DashboardJobResult = {
 	readonly updated: number;
 	readonly changedFiles: readonly {readonly repository: string; readonly path: string}[];
-	readonly failures: readonly {readonly repository: string; readonly message: string}[];
+	readonly failures: readonly DashboardJobFailure[];
 };
 
 export type DashboardRefreshResult = {
@@ -116,6 +124,8 @@ export type DashboardJob = {
 	};
 	readonly message: string | null;
 	readonly logs: readonly string[];
+	readonly logsTruncated: boolean;
+	readonly failures: readonly DashboardJobFailure[];
 	readonly result: DashboardJobResult | null;
 	readonly refresh: DashboardRefreshResult | null;
 };
@@ -127,6 +137,7 @@ export type DashboardState = {
 	readonly generatedAt: string;
 	readonly repositories: readonly DashboardRepository[];
 	readonly jobs: readonly DashboardJob[];
+	readonly configPath?: string | null | undefined;
 };
 
 export type DashboardDependencies = {
@@ -185,6 +196,8 @@ type JobRecord = {
 	current: string | null;
 	message: string | null;
 	readonly logs: string[];
+	logsTruncated: boolean;
+	readonly failureDetails: DashboardJobFailure[];
 	result: DashboardJobResult | null;
 	refresh: DashboardRefreshResult | null;
 	readonly activeRepositories: Set<string>;
@@ -224,6 +237,7 @@ const defaults: DashboardDependencies = {
 const HISTORY_LIMIT = 100;
 const JOB_LOG_LIMIT = 500;
 const MAX_LOG_LINE_LENGTH = 1000;
+const FAILURE_DIFF_LIMIT = 40_000;
 
 /** Owns the live repository snapshots, operation queue, and persistent defer rules. */
 export class DashboardService {
@@ -382,6 +396,23 @@ export class DashboardService {
 		});
 	}
 
+	private cloneFailure(failure: DashboardJobFailure): DashboardJobFailure {
+		return {
+			...failure,
+			logs: [...failure.logs],
+			selections: failure.selections.map((selection) => ({...selection})),
+			workingCopy:
+				failure.workingCopy === null
+					? null
+					: {
+							...failure.workingCopy,
+							git: failure.workingCopy.git === null ? null : {...failure.workingCopy.git},
+							files: [...failure.workingCopy.files],
+						},
+			environment: {...failure.environment},
+		};
+	}
+
 	private snapshotJob(record: JobRecord): DashboardJob {
 		return {
 			id: record.id,
@@ -401,13 +432,15 @@ export class DashboardService {
 			},
 			message: record.message,
 			logs: [...record.logs],
+			logsTruncated: record.logsTruncated,
+			failures: record.failureDetails.map((failure) => this.cloneFailure(failure)),
 			result:
 				record.result === null
 					? null
 					: {
 							updated: record.result.updated,
 							changedFiles: record.result.changedFiles.map((file) => ({...file})),
-							failures: record.result.failures.map((failure) => ({...failure})),
+							failures: record.result.failures.map((failure) => this.cloneFailure(failure)),
 						},
 			refresh: record.refresh === null ? null : {...record.refresh},
 		};
@@ -455,6 +488,7 @@ export class DashboardService {
 			root: this.root,
 			owner: this.ownerName,
 			generatedAt: new Date().toISOString(),
+			configPath: this.configPath,
 			repositories: [...this.repositories.values()].map((state) => this.snapshotRepository(state)),
 			jobs: [...this.jobs].reverse().map((record) => this.snapshotJob(record)),
 		};
@@ -492,6 +526,8 @@ export class DashboardService {
 			current: null,
 			message: null,
 			logs: [],
+			logsTruncated: false,
+			failureDetails: [],
 			result: null,
 			refresh: null,
 			activeRepositories: new Set<string>(),
@@ -616,6 +652,17 @@ export class DashboardService {
 			} else {
 				record.status = 'failed';
 				record.message = errorMessage(error);
+				const repository =
+					record.repositoryNames.length === 1 ? (record.repositoryNames[0] ?? 'fleet') : (record.repositoryNames[0] ?? 'fleet');
+				record.failureDetails.push(
+					await this.buildFailure({
+						record,
+						repository,
+						message: record.message,
+						stage: record.kind === 'refresh' ? 'discovery' : 'unknown',
+						error,
+					}),
+				);
 			}
 			record.logs.push(record.message);
 		}
@@ -629,6 +676,158 @@ export class DashboardService {
 		return this.dependencies.readiness(workingCopy.path, signal, {
 			gitConfig: authorization(state.repository, this.token),
 		});
+	}
+
+	private inferFailureStage(message: string): DashboardFailureStage {
+		if (/verification|verify/iu.test(message)) {
+			return 'verification';
+		}
+		if (/commit/iu.test(message)) {
+			return 'commit';
+		}
+		if (/push/iu.test(message)) {
+			return 'push';
+		}
+		if (/install|lockfile|manifest|dependency input/iu.test(message)) {
+			return 'installation';
+		}
+		if (/discover/iu.test(message)) {
+			return 'discovery';
+		}
+		if (/scan/iu.test(message)) {
+			return 'scan';
+		}
+		return 'update';
+	}
+
+	private failureSelections(repository: string, selections: readonly DashboardSelection[]): DashboardFailureSelection[] {
+		const state = this.repositories.get(repository);
+		const findings = state?.report?.findings ?? [];
+		return selections.flatMap((selection) => {
+			const finding = findings.find((item) => item.id === selection.id);
+			if (!finding) {
+				return [
+					{
+						id: selection.id,
+						project: '.',
+						section: 'dependencies' as const,
+						package: selection.id,
+						declared: 'unknown',
+						current: null,
+						target: selection.target,
+						replacement: null,
+					},
+				];
+			}
+			return [
+				{
+					id: finding.id,
+					project: finding.project,
+					section: finding.section,
+					package: finding.package,
+					declared: finding.declared,
+					current: finding.current ?? null,
+					target: finding.target ?? selection.target,
+					replacement: finding.replacement ?? null,
+				},
+			];
+		});
+	}
+
+	private failureEnvironment(repository: string): DashboardFailureEnvironment {
+		const state = this.repositories.get(repository);
+		const managers = [
+			...new Set(
+				(state?.report?.projects ?? [])
+					.map((project) => project.manager)
+					.filter((manager): manager is string => typeof manager === 'string' && manager.length > 0),
+			),
+		];
+		return {
+			platform: process.platform,
+			nodeVersion: process.version,
+			packageManager: managers.length > 0 ? managers.join(', ') : null,
+		};
+	}
+
+	private async buildFailure(options: {
+		readonly record: JobRecord;
+		readonly repository: string;
+		readonly message: string;
+		readonly stage: DashboardFailureStage;
+		readonly error?: unknown;
+		readonly selections?: readonly DashboardSelection[];
+	}): Promise<DashboardJobFailure> {
+		const {record, repository} = options;
+		const error = options.error;
+		const structured = error instanceof UpdateFailureError ? error : null;
+		const stage = structured?.stage ?? (options.stage === 'unknown' ? this.inferFailureStage(options.message) : options.stage);
+		const commandMatch = /^(.+?)\s+(?:exited with|timed out)\b[^\n]*(?:\n|$)/u.exec(options.message);
+		const exitMatch = /exited with (\d+)/u.exec(options.message);
+		const failedCommand = structured?.failedCommand ?? (commandMatch?.[1]?.trim() || null);
+		const exitCode = structured?.exitCode ?? (exitMatch?.[1] === undefined ? null : Number(exitMatch[1]));
+		const messageLines = options.message.split('\n');
+		const output = structured?.output ?? (messageLines.length > 1 ? messageLines.slice(1).join('\n').trim() : '');
+		const outputTruncated =
+			Boolean(structured?.outputTruncated) ||
+			options.message.includes('exceeded the output limit') ||
+			options.message.includes('timed out after') ||
+			output.includes('…');
+		const repoState = this.repositories.get(repository);
+		let workingCopy: DashboardFailureWorkingCopy | null = null;
+		if (repoState) {
+			const current = repoState.workingCopy;
+			let git = repoState.git;
+			if (current !== null && current.ready) {
+				try {
+					git = await this.probeGitReadiness(repoState, this.lifetime.signal);
+					repoState.git = git;
+				} catch {
+					// Keep the last known readiness state when inspection fails.
+				}
+			}
+			let files: string[] = [];
+			let diff = '';
+			let diffTruncated = false;
+			if (current !== null && current.ready && repoState.report !== null) {
+				try {
+					const changes = await this.dependencies.changes(current.path, repoState.report, this.lifetime.signal);
+					files = [...changes.files];
+					diff = changes.diff;
+					if (diff.length > FAILURE_DIFF_LIMIT) {
+						diff = `${diff.slice(0, FAILURE_DIFF_LIMIT)}\n… [diff truncated]`;
+						diffTruncated = true;
+					}
+				} catch {
+					// Working-copy change inspection is best-effort diagnostic context.
+				}
+			}
+			workingCopy = {
+				path: current?.path ?? null,
+				ready: current?.ready ?? false,
+				kind: current?.kind ?? null,
+				git,
+				files,
+				diff,
+				diffTruncated,
+			};
+		}
+		const logs = record.logs.filter((line) => line.startsWith(`${repository}:`) || line.startsWith(`! ${repository}:`));
+		const logsTruncated = record.logsTruncated || logs.some((line) => line.endsWith('…'));
+		return {
+			repository,
+			message: options.message,
+			stage,
+			failedCommand,
+			exitCode,
+			output,
+			outputTruncated,
+			logs,
+			logsTruncated,
+			selections: this.failureSelections(repository, options.selections ?? []),
+			workingCopy,
+			environment: this.failureEnvironment(repository),
+		};
 	}
 
 	private async scanOne(name: string, signal: AbortSignal): Promise<FleetRepository> {
@@ -802,7 +1001,17 @@ export class DashboardService {
 					signal.throwIfAborted();
 					completed++;
 					failures++;
-					record.logs.push(`${name}: ${errorMessage(error)}`);
+					const message = errorMessage(error);
+					record.logs.push(`${name}: ${message}`);
+					record.failureDetails.push(
+						await this.buildFailure({
+							record,
+							repository: name,
+							message,
+							stage: /discover|local path|config/iu.test(message) ? 'discovery' : 'scan',
+							error,
+						}),
+					);
 				} finally {
 					record.activeRepositories.delete(name);
 					record.finishedRepositories.add(name);
@@ -948,12 +1157,11 @@ export class DashboardService {
 
 	private async executeUpdate(record: JobRecord, spec: UpdateSpec, signal: AbortSignal): Promise<void> {
 		this.workingCopyDiscovery = await discoverWorkingCopies(this.root, this.persistedConfig, signal);
-		const result: {updated: number; changedFiles: {repository: string; path: string}[]; failures: {repository: string; message: string}[]} =
-			{
-				updated: 0,
-				changedFiles: [],
-				failures: [],
-			};
+		const result: {updated: number; changedFiles: {repository: string; path: string}[]; failures: DashboardJobFailure[]} = {
+			updated: 0,
+			changedFiles: [],
+			failures: [],
+		};
 		record.result = result;
 		const groups = new Map<string, DashboardSelection[]>();
 		for (const selection of spec.selections) {
@@ -985,9 +1193,13 @@ export class DashboardService {
 						return;
 					}
 					const bounded = line.length > MAX_LOG_LINE_LENGTH ? `${line.slice(0, MAX_LOG_LINE_LENGTH)}…` : line;
+					if (bounded !== line) {
+						record.logsTruncated = true;
+					}
 					record.logs.push(`${name}: ${bounded}`);
 					if (record.logs.length > JOB_LOG_LIMIT) {
 						record.logs.splice(0, record.logs.length - JOB_LOG_LIMIT);
+						record.logsTruncated = true;
 					}
 					this.emit();
 				};
@@ -1025,11 +1237,17 @@ export class DashboardService {
 					throw error;
 				}
 				const message = errorMessage(error);
-				result.failures.push({repository: name, message});
 				record.logs.push(`! ${name}: ${message}`);
-				if (!signal.aborted) {
-					state.git = await this.probeGitReadiness(state, signal);
-				}
+				const failure = await this.buildFailure({
+					record,
+					repository: name,
+					message,
+					stage: 'unknown',
+					error,
+					selections,
+				});
+				result.failures.push(failure);
+				record.failureDetails.push(failure);
 			}
 			record.activeRepositories.delete(name);
 			record.finishedRepositories.add(name);
@@ -1039,7 +1257,7 @@ export class DashboardService {
 			record.result = {
 				updated: result.updated,
 				changedFiles: result.changedFiles.map((file) => ({...file})),
-				failures: result.failures.map((failure) => ({...failure})),
+				failures: result.failures.map((failure) => this.cloneFailure(failure)),
 			};
 			this.emit();
 		}

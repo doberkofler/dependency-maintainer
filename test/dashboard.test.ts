@@ -272,6 +272,8 @@ test('shared dashboard model exposes canonical labels, version summaries, and ca
 			inspectChanges: false,
 			manageExclusions: false,
 			copyPromptAndCommands: true,
+			copyAnyValue: true,
+			diagnoseFailedOperation: false,
 			selectFindings: true,
 			filterRepositories: false,
 		},
@@ -339,7 +341,7 @@ test('renderFleetDashboard embeds a read-only shared console state and capabilit
 	assert.match(markup, /id="select-all-updates"/);
 	assert.match(markup, /id="select-whole-fleet"/);
 	assert.match(markup, /id="copy-ai-prompt"/);
-	assert.match(markup, /id="copy-cli-commands"[^>]*>Copy CLI commands \(--apply: update, commit &amp; push\)<\/button>/);
+	assert.match(markup, /id="copy-cli-commands"[^>]*>.*?Copy CLI commands \(--apply: update, commit &amp; push\)<\/span><\/button>/);
 	assert.match(markup, /id="select-cli-compatible"/);
 	assert.match(markup, /id="column-picker"/);
 	assert.match(markup, /id="repository-result-count"/);

@@ -7,6 +7,33 @@ const OUTPUT_LIMIT = 16 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 120_000;
 const FAILURE_OUTPUT_PER_STREAM = 4000;
 
+export type CommandErrorOptions = {
+	readonly command: string;
+	readonly exitCode: number | null;
+	readonly signal: string | null;
+	readonly output: string;
+	readonly outputTruncated: boolean;
+};
+
+/** Preserves command failure details for diagnostics without changing the CLI message. */
+export class CommandError extends Error {
+	readonly command: string;
+	readonly exitCode: number | null;
+	readonly signal: string | null;
+	readonly output: string;
+	readonly outputTruncated: boolean;
+
+	constructor(message: string, options: CommandErrorOptions, cause?: unknown) {
+		super(message, cause === undefined ? undefined : {cause});
+		this.name = 'CommandError';
+		this.command = options.command;
+		this.exitCode = options.exitCode;
+		this.signal = options.signal;
+		this.output = options.output;
+		this.outputTruncated = options.outputTruncated;
+	}
+}
+
 function outputTail(text: string): string {
 	return text.length > FAILURE_OUTPUT_PER_STREAM ? `…${text.slice(-FAILURE_OUTPUT_PER_STREAM)}` : text;
 }
@@ -108,8 +135,18 @@ export async function runCommand(
 				reject(failure);
 			} else if (code !== 0) {
 				const errorText = Buffer.concat(stderr).toString('utf8').trim();
-				const detail = [text.trim(), errorText].filter(Boolean).map(outputTail).join('\n');
-				reject(new Error(`${command} ${args[0] ?? ''} exited with ${code ?? childSignal}.\n${detail}`));
+				const stdoutTrimmed = text.trim();
+				const outputTruncated = stdoutTrimmed.length > FAILURE_OUTPUT_PER_STREAM || errorText.length > FAILURE_OUTPUT_PER_STREAM;
+				const detail = [stdoutTrimmed, errorText].filter(Boolean).map(outputTail).join('\n');
+				reject(
+					new CommandError(`${command} ${args[0] ?? ''} exited with ${code ?? childSignal}.\n${detail}`, {
+						command: [command, ...args].join(' '),
+						exitCode: code,
+						signal: childSignal,
+						output: detail,
+						outputTruncated,
+					}),
+				);
 			} else {
 				resolve(text);
 			}
