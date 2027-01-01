@@ -30,8 +30,8 @@ Priority: **P0** correctness or destructive-action clarity; **P1** primary workf
 | U2  | P0       | Done    | Selection safety      | Scope Select all, Update all, Select CLI-compatible, and copied output to the visible filtered result by default. Add an explicit whole-fleet scope action.                                  | Filtering to one repository cannot silently update hidden repositories.         | S      |
 | U3  | P1       | Done    | Version clarity       | Show `current → target` as the primary version change. Show `latest` and declaration replacement as secondary details when they differ.                                                      | Users see the version that will actually be installed.                          | S      |
 | U4  | P1       | Done    | Live state            | Preserve expanded details, open drawers, scroll position, and keyboard focus when snapshots arrive. Stop replacing the whole drawer on every event when its content did not change.          | Inspecting findings is not interrupted by live updates.                         | M      |
-| U5  | P1       | Planned | Information hierarchy | Compress the header, metrics, toolbar, and scan progress so the repository list starts higher on the page. Keep detailed operation output expandable.                                        | More repositories fit in the first screen during a scan.                        | M      |
-| U6  | P1       | Planned | Filters               | Make overview metrics clickable filters. Add status, Git, compatibility, and upgrade-risk filters with a visible active-filter summary and Clear filters action.                             | Users can jump directly to actionable subsets.                                  | M      |
+| U5  | P1       | Done    | Information hierarchy | Compress the header, metrics, toolbar, and scan progress so the repository list starts higher on the page. Keep detailed operation output expandable.                                        | More repositories fit in the first screen during a scan.                        | M      |
+| U6  | P1       | Partial | Filters               | Make overview metrics clickable filters. Add status, Git, compatibility, and upgrade-risk filters with a visible active-filter summary and Clear filters action.                             | Users can jump directly to actionable subsets.                                  | M      |
 | U7  | P1       | Planned | Responsive layout     | Remove page-level horizontal overflow on narrow screens, keep essential actions in view, and use a compact card/list presentation where a wide table is impractical.                         | The console is usable on narrow windows and mobile screens.                     | M      |
 | U8  | P1       | Planned | Terminology           | Separate "Refresh changed" (rescan inputs) from checking for newly published dependency releases. Explain the difference next to the control, not only in a tooltip.                         | Users understand why a refresh can legitimately find no new versions.           | S      |
 | U9  | P2       | Planned | Repository details    | Organize the drawer into Dependencies, Git and changes, Configuration, and Logs. Keep blockers above the dependency list and remove duplicated summary chrome.                               | Repository decisions require less scrolling.                                    | M      |
@@ -43,21 +43,11 @@ Priority: **P0** correctness or destructive-action clarity; **P1** primary workf
 | U15 | P2       | Planned | Discovery             | Link each package to release notes or its compare view when repository metadata provides a URL. Add keyboard shortcuts for search, repository navigation, and selection.                     | Significant upgrades are easier to assess and the console is faster to operate. | M      |
 | U16 | P2       | Partial | Static parity         | Give static local and fleet reports the same read-only table, filters, detail views, problem grouping, and copy selection experience as the live console.                                    | Offline reports remain useful after CI completes.                               | L      |
 | U17 | P2       | Planned | Code reuse            | Extract shared design tokens, labels, version formatting, finding rendering, selection policy, and clipboard payload generation.                                                             | Static and live output stop drifting independently.                             | M      |
-| U18 | P3       | Planned | Polish                | Remove redundant Details buttons, add configurable columns and sorting, refine empty states, and ensure light/dark/system contrast and focus states are consistent.                          | Lower visual noise and fewer repeated controls.                                 | M      |
+| U18 | P3       | Partial | Polish                | Remove redundant Details buttons, add configurable columns and sorting, refine empty states, and ensure light/dark/system contrast and focus states are consistent.                          | Lower visual noise and fewer repeated controls.                                 | M      |
 
-### Implemented so far
+## Update safety details (U1, U2, U14)
 
-| ID  | Implementation                                                                                                                                                             |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| U1  | The live confirmation lists affected targets, verification commands, branch, commit/push behavior, and failure recovery.                                                   |
-| U2  | Filtered repository views scope bulk selection and updates to visible results; explicit whole-fleet selection and update actions remain available.                         |
-| U3  | Live and static dashboards show `current → target` for updates and demote `latest` to secondary information when it differs.                                               |
-| U4  | Live snapshots preserve open `<details>`, drawer/table scroll position, and focus; unchanged rendered content is reused.                                                   |
-| U16 | Partial: static local and fleet reports now use the same filtered selection scope and target-first version presentation; shared layout and renderer parity remain planned. |
-
-## Update safety details
-
-### Confirmation contract
+### Confirmation contract (U1)
 
 The confirmation dialog must match the real update path, which commits the changed dependency inputs and pushes the current branch. The implemented dialog states:
 
@@ -68,9 +58,11 @@ The confirmation dialog must match the real update path, which commits the chang
 - That failure leaves the working copy at the failed point for manual recovery.
 - That a push failure after a verified commit leaves the commit local for retry.
 
+### Clipboard commands (U14)
+
 If copying CLI commands is offered from the same place, clearly distinguish commands that include `--apply` from preview-only commands.
 
-### Selection scope
+### Selection scope (U2)
 
 Selection state should be explicit rather than inferred from a global collection. Each bulk action should display its scope:
 
@@ -80,7 +72,7 @@ Selection state should be explicit rather than inferred from a global collection
 
 Selection must still be pruned when findings disappear or become ineligible on a new snapshot, without clearing unrelated valid selections.
 
-## Console layout direction
+## Console layout direction (U5, U6, U7, U9, U10, U18)
 
 ```text
 Dependency maintainer                         ● Live   Refresh changed ▾
@@ -107,27 +99,27 @@ The layout should prioritize this order:
 3. The repository and package inventory.
 4. Configuration, metadata, and diagnostics when requested.
 
-### Measurable acceptance targets
+### Measurable acceptance targets (U2, U4, U5, U6, U7)
 
-- With an active scan at 1280 × 800, the first repository row is visible in the initial viewport.
-- At 390 px width there is no page-level horizontal scrolling; wide tables scroll only inside their own container.
-- Clicking a metric applies the matching filter and updates the metric and result count visibly.
-- Select all and Update all never include filtered-out findings without an explicit whole-fleet scope choice.
-- A snapshot update does not close an open dependency detail, move focus out of the drawer, or collapse project rows chosen by the user.
+- With an active scan at 1280 × 800, the first repository row is visible in the initial viewport. (U5)
+- At 390 px width there is no page-level horizontal scrolling; wide tables scroll only inside their own container. (U7)
+- Clicking a metric applies the matching filter and updates the metric and result count visibly. (U6)
+- Select all and Update all never include filtered-out findings without an explicit whole-fleet scope choice. (U2)
+- A snapshot update does not close an open dependency detail, move focus out of the drawer, or collapse project rows chosen by the user. (U4)
 
-## Developer experience
+## Developer experience (U8, U11, U12, U13, U14, U16, U17)
 
-| Area                 | Current friction                                                                                       | Improvement                                                                                     |
-| -------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| Refresh semantics    | "Refresh changed" skips repositories whose inputs are unchanged, so it does not discover new releases. | Name the action by what it checks and show when a repository was last checked for new releases. |
-| Update completion    | A transient notice and per-repository logs are the main completion feedback.                           | Show one result summary with counts, duration, failures, and direct recovery actions.           |
-| Partial failure      | Retry repeats a whole operation.                                                                       | Retry only failed repositories after revalidating their selections.                             |
-| Clipboard commands   | Copied CLI commands include `--apply`, which commits and pushes.                                       | State the side effect in the button or copied header and offer preview-only commands.           |
-| Finding a package    | Search finds a repository row, but there is no fleet-level package comparison.                         | Add the package view described in U11.                                                          |
-| Static reports       | Offline reports use a different layout and omit most read-only live capabilities.                      | Reuse the shared dashboard surfaces with mutation capabilities disabled.                        |
-| Browser code quality | Most of the browser controller and markup lives in one large TypeScript template string.               | Split shared style, model, rendering, and browser modules and type-check the browser code.      |
+| ID  | Area                 | Current friction                                                                                       | Improvement                                                                                     |
+| --- | -------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| U8  | Refresh semantics    | "Refresh changed" skips repositories whose inputs are unchanged, so it does not discover new releases. | Name the action by what it checks and show when a repository was last checked for new releases. |
+| U13 | Update completion    | A transient notice and per-repository logs are the main completion feedback.                           | Show one result summary with counts, duration, failures, and direct recovery actions.           |
+| U12 | Partial failure      | Retry repeats a whole operation.                                                                       | Retry only failed repositories after revalidating their selections.                             |
+| U14 | Clipboard commands   | Copied CLI commands include `--apply`, which commits and pushes.                                       | State the side effect in the button or copied header and offer preview-only commands.           |
+| U11 | Finding a package    | Search finds a repository row, but there is no fleet-level package comparison.                         | Add the package-centric view.                                                                   |
+| U16 | Static reports       | Offline reports use a different layout and omit most read-only live capabilities.                      | Reuse the shared dashboard surfaces with mutation capabilities disabled.                        |
+| U17 | Browser code quality | Most of the browser controller and markup lives in one large TypeScript template string.               | Split shared style, model, rendering, and browser modules and type-check the browser code.      |
 
-## Static HTML parity
+## Static HTML parity (U16)
 
 There are two static interactive reports:
 
@@ -136,7 +128,7 @@ There are two static interactive reports:
 
 The email output produced by `renderFleetReport` should remain separate because mail clients require inline styles without scripts. It can still share labels and pure formatting functions.
 
-### Current comparison
+### Current comparison (U16)
 
 | Surface                    | Live `fleet serve`                                | Static local (`check --html`)    | Static fleet (`fleet check --html`) | Target                                                                                              |
 | -------------------------- | ------------------------------------------------- | -------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -154,11 +146,11 @@ The email output produced by `renderFleetReport` should remain separate because 
 | Changes and Git inspection | Local checkout inspection                         | Working-copy summary only        | Working-copy summary only           | Live-only capability; static shows the last scan's Git readiness result without action.             |
 | Scan freshness             | Live SSE connection state                         | Generated time and local root    | Generated time and owner            | Same scan metadata block with explicit generated time and scope.                                    |
 
-### Why full parity is not possible
+### Why full parity is not possible (U16)
 
 A downloaded or emailed HTML report has no server, cannot read local checkouts, cannot refresh GitHub metadata, and must not attempt update or exclusion mutations. Full functional parity would be unsafe and impractical. The achievable target is **presentation parity for everything read-only**, with explicit capability flags that remove or replace live-only controls.
 
-### Static capability model
+### Static capability model (U16)
 
 Represent report mode as capability data rather than checking the URL or template in scattered conditions:
 
@@ -174,9 +166,9 @@ Represent report mode as capability data rather than checking the URL or templat
 
 Shared renderers read these flags to decide whether to render a button, disabled explanation, or no control at all. Avoid rendering disabled action buttons with no explanation in static reports.
 
-## Shared code architecture
+## Shared code architecture (U17)
 
-### Duplication today
+### Duplication today (U17)
 
 | Concern                            | Live implementation                                | Static implementation                                            | Risk                                                               |
 | ---------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------ |
@@ -189,7 +181,7 @@ Shared renderers read these flags to decide whether to render a button, disabled
 
 Only prompt generation, command generation, and CLI block reasons are currently shared by serializing functions into the inline browser script. That works for self-contained functions but is fragile when a serialized function starts depending on imports or helpers.
 
-### Recommended modules
+### Recommended modules (U17)
 
 Keep the existing static delivery model, but separate these responsibilities:
 
@@ -205,7 +197,7 @@ Keep the existing static delivery model, but separate these responsibilities:
 
 The current `DashboardSelection` shape, section labels, finding labels, status labels, version summary, details rows, and prompt/command helpers are natural first extractions.
 
-### Delivery and security constraints
+### Delivery and security constraints (U17)
 
 - Static files open from `file://`, so they must not require module fetches or external resources.
 - Embedding browser code inline keeps the existing CSP and offline behavior. If the browser controller is split into modules, add a small build step that emits one inline script instead of relying on `function.toString()` across dependent functions.
@@ -213,7 +205,7 @@ The current `DashboardSelection` shape, section labels, finding labels, status l
 - Keep report content escaped at every HTML boundary and preserve the nonce/token protections already used by the live server.
 - Keep the email digest renderer on inline styles with no scripts.
 
-### Incremental reuse strategy
+### Incremental reuse strategy (U17)
 
 1. Extract shared style tokens, labels, escape helpers, and version/finding formatters used by both dashboards.
 2. Build one repository detail and finding renderer with capability flags, then use it in the static fleet report first because that report already has repository-wide data.
@@ -227,28 +219,28 @@ The current `DashboardSelection` shape, section labels, finding labels, status l
 | -------------------------------------- | ------- | --------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | 0. Safety and correctness              | Done    | U1, U2, U3, U4                    | Truthful confirmation, filtered selection scope, correct version emphasis, stable live inspection.   | Tests for confirmation copy, filtered selection scope, target version rendering, and state-preservation helpers. |
 | 1. Shared foundation and static parity | Partial | U16, U17, selected U6/U8 surfaces | Shared tokens/renderers and read-only parity for static local and fleet reports.                     | Snapshot and DOM assertions that both report types show the same read-only sections and controls.                |
-| 2. Console density and navigation      | Planned | U5, U6, U7, U8, U9, U10, U18      | Faster scan, responsive layout, actionable metrics, organized drawer, project navigation.            | Responsive viewport checks at 1440, 1280, 1024, and 390 px; keyboard and focus checks in light and dark modes.   |
+| 2. Console density and navigation      | Partial | U5, U6, U7, U8, U9, U10, U18      | Faster scan, responsive layout, actionable metrics, organized drawer, project navigation.            | Responsive viewport checks at 1440, 1280, 1024, and 390 px; keyboard and focus checks in light and dark modes.   |
 | 3. Maintenance workflows               | Planned | U11, U12, U13, U14, U15           | Package-centric planning, risk filters, safe clipboard actions, partial retry, completion summaries. | End-to-end server tests for retry and clipboard output; browser checks for package and risk filters.             |
 | 4. Browser maintainability             | Planned | U17 follow-through                | Typed shared browser modules and less template-string logic.                                         | `pnpm verify`, browser regression suite, and parity checks for generated reports.                                |
 
-## Test strategy
+## Test strategy (U1, U2, U4, U7, U14, U16)
 
 Current tests validate generated HTML fragments and selected server behavior, but most interactive behavior is embedded in browser code. Add focused browser coverage for:
 
-- Bulk action scope while a search or filter is active.
-- Confirmation text matching the actual commit-and-push behavior.
-- Open finding details and focused controls surviving an SSE snapshot.
-- Keyboard traversal in the drawer and dialogs, including focus restoration.
-- Static local and static fleet parity for read-only sections and capability-gated controls.
-- Narrow viewport overflow and table scrolling.
-- Clipboard output for preview-only and apply variants.
+- Bulk action scope while a search or filter is active. (U2)
+- Confirmation text matching the actual commit-and-push behavior. (U1)
+- Open finding details and focused controls surviving an SSE snapshot. (U4)
+- Keyboard traversal in the drawer and dialogs, including focus restoration. (U7)
+- Static local and static fleet parity for read-only sections and capability-gated controls. (U16)
+- Narrow viewport overflow and table scrolling. (U7)
+- Clipboard output for preview-only and apply variants. (U14)
 
 ## Decisions to confirm before implementation
 
-| Question                                                                                 | Recommendation                                                                                                                   |
-| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Should filtered bulk actions become the default, or remain explicit commands?            | Make filtered selection the default and require an explicit whole-fleet choice for broader operations.                           |
-| Should static reports render the full live visual design or a condensed offline variant? | Reuse the same components and styles; hide or explain live-only mutations.                                                       |
-| Should copied CLI commands keep `--apply`?                                               | Provide both preview-only and apply variants with clear labels and a warning before copying apply commands.                      |
-| Should the package-centric view replace repository search or sit beside it?              | Add it as a second primary view; keep repository search available.                                                               |
-| Is a small browser build step acceptable to share DOM code safely?                       | Prefer shared pure modules now; adopt a minimal build step if the shared browser controller grows beyond a single inline script. |
+| ID  | Question                                                                                 | Recommendation                                                                                                                   |
+| --- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| U2  | Should filtered bulk actions become the default, or remain explicit commands?            | Make filtered selection the default and require an explicit whole-fleet choice for broader operations.                           |
+| U16 | Should static reports render the full live visual design or a condensed offline variant? | Reuse the same components and styles; hide or explain live-only mutations.                                                       |
+| U14 | Should copied CLI commands keep `--apply`?                                               | Provide both preview-only and apply variants with clear labels and a warning before copying apply commands.                      |
+| U11 | Should the package-centric view replace repository search or sit beside it?              | Add it as a second primary view; keep repository search available.                                                               |
+| U17 | Is a small browser build step acceptable to share DOM code safely?                       | Prefer shared pure modules now; adopt a minimal build step if the shared browser controller grows beyond a single inline script. |
