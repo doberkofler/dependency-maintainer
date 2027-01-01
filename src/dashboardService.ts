@@ -76,6 +76,7 @@ export type DashboardRepository = {
 	readonly git: GitReadiness | null;
 	readonly busy: boolean;
 	readonly scannedAt: string | null;
+	readonly releasesCheckedAt: string | null;
 	readonly report: FleetRepository | null;
 	readonly deferRules: readonly DashboardDeferRule[];
 	readonly excludeRules: readonly string[];
@@ -210,6 +211,7 @@ type RepositoryState = {
 	readonly repository: Repository;
 	report: FleetRepository | null;
 	scannedAt: string | null;
+	releasesCheckedAt: string | null;
 	workingCopy: WorkingCopy | null;
 	git: GitReadiness | null;
 	refreshFingerprint: string | null;
@@ -279,6 +281,7 @@ export class DashboardService {
 				repository,
 				report: null,
 				scannedAt: null,
+				releasesCheckedAt: null,
 				workingCopy: null,
 				git: null,
 				refreshFingerprint: null,
@@ -473,6 +476,7 @@ export class DashboardService {
 			git: state.git,
 			busy: this.isBusy(name),
 			scannedAt: state.scannedAt,
+			releasesCheckedAt: state.releasesCheckedAt,
 			report: state.report,
 			deferRules,
 			excludeRules,
@@ -846,6 +850,9 @@ export class DashboardService {
 		});
 		state.report = report;
 		state.scannedAt = new Date().toISOString();
+		if (report.status !== 'error') {
+			state.releasesCheckedAt = state.scannedAt;
+		}
 		state.workingCopy = await this.resolveRepositoryWorkingCopy(state.repository, signal);
 		state.git = await this.probeGitReadiness(state, signal);
 		try {
@@ -907,6 +914,7 @@ export class DashboardService {
 				repository,
 				report: null,
 				scannedAt: null,
+				releasesCheckedAt: null,
 				workingCopy: null,
 				git: null,
 				refreshFingerprint: null,
@@ -984,10 +992,10 @@ export class DashboardService {
 					if (spec.mode === 'changed' && !(await this.refreshNeeded(name, signal))) {
 						completed++;
 						unchanged++;
-						record.logs.push(`${name}: unchanged`);
+						record.logs.push(`${name}: inputs unchanged (release check skipped)`);
 						continue;
 					}
-					record.message = `Refreshing ${name}...`;
+					record.message = `Rescanning ${name} and checking for new releases...`;
 					this.emit();
 					const report = await this.scanOne(name, signal);
 					completed++;
@@ -995,7 +1003,7 @@ export class DashboardService {
 					record.logs.push(
 						report.status === 'error'
 							? `${name}: ${report.reason ?? 'Scan incomplete.'}`
-							: `${name}: refreshed (${report.totals.eligible} eligible update(s))`,
+							: `${name}: rescanned and checked releases (${report.totals.eligible} eligible update(s))`,
 					);
 				} catch (error) {
 					signal.throwIfAborted();
@@ -1030,12 +1038,12 @@ export class DashboardService {
 			if (failures > 0) {
 				record.status = 'failed';
 			}
-			record.message = `${names.length} repositories checked · ${refreshed} refreshed · ${unchanged} unchanged · ${failures} failed.`;
+			record.message = `${names.length} repositories checked for input changes · ${refreshed} rescanned and checked for releases · ${unchanged} unchanged (release check skipped) · ${failures} failed.`;
 		} else if (failures > 0) {
 			record.status = 'failed';
-			record.message = `${failures} repository refresh failed.`;
+			record.message = `${failures} repository release check failed.`;
 		} else {
-			record.message = `Refreshed ${completed} repository(ies).`;
+			record.message = `Rescanned ${completed} repository(ies) and checked for new releases.`;
 		}
 	}
 
@@ -1123,7 +1131,7 @@ export class DashboardService {
 			if (fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) !== null) {
 				throw new DashboardError(`${repository} is skipped by the fleet configuration.`, 409);
 			}
-			return this.enqueue({kind: 'refresh', mode: 'all', repositoryNames: [repository], label: `Refresh ${repository}`});
+			return this.enqueue({kind: 'refresh', mode: 'all', repositoryNames: [repository], label: `Check ${repository} for new releases`});
 		}
 		const names = [...this.repositories.values()]
 			.filter((state) => fleetRepositorySkipReason(state.repository, this.persistedConfig.repositories) === null)
@@ -1136,7 +1144,7 @@ export class DashboardService {
 			kind: 'refresh',
 			mode,
 			repositoryNames: names,
-			label: mode === 'changed' ? 'Refresh changed repositories' : 'Refresh all repositories',
+			label: mode === 'changed' ? 'Rescan changed inputs' : 'Check all repositories for new releases',
 			...(reload ? {reload: true} : {}),
 		});
 	}

@@ -104,37 +104,45 @@ export function TopActions({
 	}
 	return (
 		<div className="top-actions">
-			<div className="refresh-split">
-				<button
-					type="button"
-					id="refresh-changed"
-					title="Refresh only repositories with changes since their last scan"
-					disabled={refreshBusy}
-					onClick={onRefresh}
-				>
-					Refresh changed
-				</button>
-				<button
-					type="button"
-					id="refresh-toggle"
-					aria-label="More refresh options"
-					aria-haspopup="menu"
-					aria-expanded={refreshMenuOpen ? 'true' : 'false'}
-					disabled={refreshBusy}
-					ref={toggleRef}
-					onClick={(event) => {
-						event.stopPropagation();
-						onToggleMenu();
-					}}
-				>
-					▾
-				</button>
-				<div id="refresh-menu" className="refresh-menu" role="menu" hidden={!refreshMenuOpen}>
-					<button type="button" id="refresh-all" role="menuitem" disabled={refreshBusy} onClick={onRefreshAll}>
-						Refresh all
+			<div className="refresh-group">
+				<div className="refresh-split">
+					<button
+						type="button"
+						id="refresh-changed"
+						title="Rescan repositories whose local files or remote branch changed since the last scan. Unchanged repositories are skipped without a release lookup."
+						disabled={refreshBusy}
+						onClick={onRefresh}
+					>
+						Rescan changed inputs
 					</button>
-					<small>Reload the repository list and rescan every repository, including remote changes and new dependency releases.</small>
+					<button
+						type="button"
+						id="refresh-toggle"
+						aria-label="More rescan and release-check options"
+						aria-haspopup="menu"
+						aria-expanded={refreshMenuOpen ? 'true' : 'false'}
+						disabled={refreshBusy}
+						ref={toggleRef}
+						onClick={(event) => {
+							event.stopPropagation();
+							onToggleMenu();
+						}}
+					>
+						▾
+					</button>
+					<div id="refresh-menu" className="refresh-menu" role="menu" hidden={!refreshMenuOpen}>
+						<button type="button" id="refresh-all" role="menuitem" disabled={refreshBusy} onClick={onRefreshAll}>
+							Check all for new releases
+						</button>
+						<small>
+							Reloads the repository list and rescans every repository, including remote changes and newly published dependency releases.
+						</small>
+					</div>
 				</div>
+				<small className="refresh-help">
+					Rescan changed inputs checks local and remote changes only; unchanged repositories skip release lookups. Use Check all for new
+					releases to query every repository for newly published versions.
+				</small>
 			</div>
 			<button type="button" id="update-all" className="primary" disabled={visibleUpdateCount === 0} onClick={onUpdateAll}>
 				{state

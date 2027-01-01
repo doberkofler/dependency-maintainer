@@ -181,6 +181,7 @@ export type DashboardRepository = {
 	readonly git: DashboardGitReadiness | null;
 	readonly busy: boolean;
 	readonly scannedAt: string | null;
+	readonly releasesCheckedAt: string | null;
 	readonly report: DashboardReport | null;
 	readonly deferRules: readonly DashboardDeferRule[];
 	readonly excludeRules: readonly string[];

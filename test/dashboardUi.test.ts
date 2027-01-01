@@ -130,6 +130,7 @@ function dashboardRepo(overrides: Partial<DashboardRepository> = {}): DashboardR
 		},
 		busy: false,
 		scannedAt: null,
+		releasesCheckedAt: '2026-12-31T10:15:00.000Z',
 		deferRules: [],
 		excludeRules: ['test/fixtures'],
 		globalExcludeRules: [],
@@ -193,6 +194,8 @@ test('shared components SSR repository details, findings, configuration, and cop
 	const html = renderRepository(repo);
 	assert.match(html, /class="repository-detail" data-repository="sample"/);
 	assert.match(html, /data-action="refresh" data-repository="sample"/);
+	assert.match(html, /Check for new releases/);
+	assert.match(html, /Last checked for new releases: 2026-12-31 10:15 UTC/);
 	assert.match(html, /data-action="update-repo" data-repository="sample"/);
 	assert.match(html, /data-action="changes" data-repository="sample"/);
 	assert.match(html, /Copy AI prompt for selected updates in sample/);

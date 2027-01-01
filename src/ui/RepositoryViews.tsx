@@ -304,6 +304,11 @@ export function RepositoryRow({repo, context}: {readonly repo: DashboardReposito
 			<td>
 				<div className="repo-status-cell">
 					<RepositoryStatus report={report} status={status} activity={activity} busy={repo.busy} />
+					{context.capabilities.refreshRepositories ? (
+						<span className="repo-release-check" title="Last time package registries were queried for newly published dependency versions">
+							Last checked for new releases: {formatTime(repo.releasesCheckedAt)}
+						</span>
+					) : null}
 				</div>
 			</td>
 			<td className="num-cell">{numberCell(updates)}</td>
@@ -554,6 +559,11 @@ export function RepositoryDetail({repo}: {readonly repo: DashboardRepository}) {
 						<span className="muted">Read-only</span>
 					)}
 					{repo.scannedAt ? <span className="muted">Scanned {formatTime(repo.scannedAt)}</span> : null}
+					{capabilities.refreshRepositories ? (
+						<span className="muted" title="Last time package registries were queried for newly published dependency versions">
+							Last checked for new releases: {formatTime(repo.releasesCheckedAt)}
+						</span>
+					) : null}
 				</div>
 				<div className="repo-actions">
 					{scanDiagnostic}
@@ -562,10 +572,11 @@ export function RepositoryDetail({repo}: {readonly repo: DashboardRepository}) {
 							type="button"
 							data-action="refresh"
 							data-repository={repo.name}
+							title="Rescan this repository and check package registries for newly published dependency versions"
 							disabled={!canRefresh || repo.busy}
 							onClick={() => interaction.refreshRepository(repo.name)}
 						>
-							Refresh
+							Check for new releases
 						</button>
 					) : null}
 					{capabilities.applyUpdates ? (

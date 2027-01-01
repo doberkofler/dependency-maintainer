@@ -31,6 +31,7 @@ function staticRepository(repository: FleetRepository): DashboardRepository {
 		git: null,
 		busy: false,
 		scannedAt: null,
+		releasesCheckedAt: null,
 		report: repository,
 		deferRules: [],
 		excludeRules: [],

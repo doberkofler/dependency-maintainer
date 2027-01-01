@@ -127,6 +127,7 @@ function stateRepository(repository: FleetRepository): DashboardState['repositor
 		},
 		busy: false,
 		scannedAt: '2026-12-30T08:37:21.221Z',
+		releasesCheckedAt: '2026-12-31T09:15:00.000Z',
 		report: repository,
 		deferRules: [],
 		excludeRules: [],

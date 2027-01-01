@@ -86,6 +86,7 @@ function repository(name: string, overrides: Partial<DashboardRepository> = {}):
 		git: null,
 		busy: false,
 		scannedAt: '2026-12-30T08:00:00.000Z',
+		releasesCheckedAt: '2026-12-30T08:00:00.000Z',
 		report: {
 			name,
 			url: `https://github.example/owner/${name}`,

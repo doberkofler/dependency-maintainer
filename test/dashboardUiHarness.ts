@@ -156,6 +156,7 @@ export function renderProgress(job: DashboardJob, now = Date.now()): string {
 			git: null,
 			busy: false,
 			scannedAt: null,
+			releasesCheckedAt: null,
 			report: null,
 			deferRules: [],
 			excludeRules: [],

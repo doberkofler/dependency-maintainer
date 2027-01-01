@@ -433,6 +433,10 @@ test('live server serves the shell, protects API requests, and reports increment
 			{name: 'problem', writable: true, status: 'error'},
 		],
 	);
+	const alpha = current.repositories.find(({name}) => name === 'alpha');
+	assert.ok(alpha?.scannedAt);
+	assert.equal(alpha.releasesCheckedAt, alpha.scannedAt);
+	assert.equal(current.repositories.find(({name}) => name === 'skip')?.releasesCheckedAt, null);
 	const gamma = current.repositories.find(({name}) => name === 'gamma');
 	assert.equal(gamma?.localKind, 'managed');
 	assert.equal(gamma?.localReady, false);
@@ -504,7 +508,7 @@ test('live server serves the shell, protects API requests, and reports increment
 		body: {repository: 'alpha'},
 	});
 	assert.equal(queued.status, 202);
-	await readUntil(/Refresh alpha/);
+	await readUntil(/Check alpha for new releases/);
 	controller.abort();
 	await reader.cancel().catch(() => undefined);
 	const restrictedEvents = await fetch(`${fixtureValue.base}/api/events?token=wrong`);
@@ -524,7 +528,7 @@ test('refresh queues all repositories, supports cancellation, and retries failed
 	const all = await http(fixtureValue.base, '/api/refresh', {method: 'POST', token: fixtureValue.token, body: {}});
 	assert.equal(all.status, 202);
 	const allJob = jobFrom(all);
-	assert.equal(allJob.label, 'Refresh all repositories');
+	assert.equal(allJob.label, 'Check all repositories for new releases');
 	await fixtureValue.server.whenIdle();
 	assert.equal(fixtureValue.scanCalls.filter((call) => call.name === 'alpha').length, 2);
 
@@ -590,7 +594,7 @@ test('refresh queues all repositories, supports cancellation, and retries failed
 		body: {},
 	});
 	assert.equal(retryCancelled.status, 202);
-	assert.equal(jobFrom(retryCancelled).label, 'Retry: Refresh alpha');
+	assert.equal(jobFrom(retryCancelled).label, 'Retry: Check alpha for new releases');
 	await fixtureValue.server.whenIdle();
 
 	fixtureValue.scanOverrides.set('missing', () => {
@@ -635,12 +639,20 @@ test('changed refresh skips repositories whose scan inputs and remote branch are
 	});
 	assert.equal(changed.status, 202);
 	const changedJob = jobFrom(changed);
-	assert.equal(changedJob.label, 'Refresh changed repositories');
+	assert.equal(changedJob.label, 'Rescan changed inputs');
 	await fixtureValue.server.whenIdle();
 	const first = (await state(fixtureValue.base, fixtureValue.token)).jobs.find((job) => job.id === changedJob.id);
 	assert.deepEqual(first?.refresh, {mode: 'changed', checked: 5, refreshed: 3, unchanged: 2, failed: 0});
-	assert.match(first?.message ?? '', /5 repositories checked · 3 refreshed · 2 unchanged · 0 failed/);
-	assert.equal(first?.logs.filter((line) => line === 'beta: unchanged' || line === 'gamma: unchanged').length, 2);
+	assert.match(
+		first?.message ?? '',
+		/5 repositories checked for input changes · 3 rescanned and checked for releases · 2 unchanged \(release check skipped\) · 0 failed/,
+	);
+	assert.equal(
+		first?.logs.filter(
+			(line) => line === 'beta: inputs unchanged (release check skipped)' || line === 'gamma: inputs unchanged (release check skipped)',
+		).length,
+		2,
+	);
 	assert.equal(fixtureValue.scanCalls.length - initialScans, 3);
 	assert.equal(fixtureValue.scanCalls.filter((call) => call.name === 'alpha').length, 2);
 	assert.equal(fixtureValue.scanCalls.filter((call) => call.name === 'beta').length, 1);
@@ -680,7 +692,7 @@ test('changed refresh skips repositories whose scan inputs and remote branch are
 		body: {mode: 'all'},
 	});
 	assert.equal(all.status, 202);
-	assert.equal(jobFrom(all).label, 'Refresh all repositories');
+	assert.equal(jobFrom(all).label, 'Check all repositories for new releases');
 	await fixtureValue.server.whenIdle();
 	assert.equal(fixtureValue.scanCalls.filter((call) => call.name === 'beta').length, 2);
 
@@ -746,6 +758,7 @@ test('refresh all reloads the repository inventory and removes deleted repositor
 	const afterReload = server.service.snapshot();
 	assert.deepEqual(afterReload.repositories.map((entry) => entry.name).sort(), ['alpha', 'gamma']);
 	assert.ok(afterReload.repositories.every((entry) => entry.report !== null && entry.scannedAt !== null));
+	assert.ok(afterReload.repositories.every((entry) => entry.releasesCheckedAt !== null));
 	assert.equal(scanCalls.filter((name) => name === 'alpha').length, 2);
 	assert.equal(scanCalls.filter((name) => name === 'beta').length, 1);
 	assert.equal(scanCalls.filter((name) => name === 'gamma').length, 1);
@@ -1526,8 +1539,10 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', (
 	const html = renderWebDashboard('abc<&"');
 	assert.match(html, /<meta name="dashboard-token" content="abc&lt;&amp;&quot;">/);
 	assert.match(html, /\.release-cell > a \{[^}]*max-width: 20ch;[^}]*text-overflow: ellipsis;/);
-	assert.match(html, /Refresh changed/);
-	assert.match(html, /Refresh all/);
+	assert.match(html, /Rescan changed inputs/);
+	assert.match(html, /Check all for new releases/);
+	assert.match(html, /Last checked for new releases/);
+	assert.match(html, /Check for new releases/);
 	assert.match(html, /Copy AI prompt/);
 	assert.match(html, /Update selected/);
 	assert.match(html, /Select CLI-compatible updates/);

@@ -539,10 +539,10 @@ export function BrowserDashboard({
 			});
 			acceptQueuedJob(result);
 			const message = name
-				? `Refresh queued for ${name}.`
+				? `New-release check queued for ${name}: rescanning the repository and querying package registries.`
 				: body.mode === 'all'
-					? 'Full refresh queued: reloading repositories and rescanning all repositories.'
-					: 'Changed-repository check queued.';
+					? 'New-release check queued: reloading repositories, rescanning all repositories, and querying package registries.'
+					: 'Changed-input rescan queued: unchanged repositories are skipped without a release lookup.';
 			setNotice({text: message, kind: 'ok'});
 		} catch (error) {
 			setNotice({text: errorMessage(error), kind: 'error'});
