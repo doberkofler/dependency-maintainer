@@ -415,6 +415,8 @@ const clientScript = `<script>
 	const statusFilter = document.querySelector('#repo-status');
 	const gitStatusFilter = document.querySelector('#repo-git-status');
 	const selectAll = document.querySelector('#select-all-updates');
+	const selectAllLabel = document.querySelector('#select-all-label');
+	const selectFleet = document.querySelector('#select-whole-fleet');
 	const selectCompatible = document.querySelector('#select-cli-compatible');
 	const selectionCount = document.querySelector('#selection-count');
 	const selectionDetails = document.querySelector('#selection-details');
@@ -422,6 +424,7 @@ const clientScript = `<script>
 	const selectionHint = document.querySelector('#selection-hint');
 	const updateSelected = document.querySelector('#update-selected');
 	const updateAll = document.querySelector('#update-all');
+	const updateFleet = document.querySelector('#update-whole-fleet');
 	const refreshSplit = document.querySelector('.refresh-split');
 	const refreshChanged = document.querySelector('#refresh-changed');
 	const refreshToggle = document.querySelector('#refresh-toggle');
@@ -452,6 +455,107 @@ const clientScript = `<script>
 
 	function esc(value) {
 		return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+	}
+
+	function captureOpenDetails(container) {
+		const open = new Set();
+		if (!container || typeof container.querySelectorAll !== 'function') {
+			return open;
+		}
+		for (const item of container.querySelectorAll('details[data-detail-key]')) {
+			if (item.open && item.dataset && item.dataset.detailKey) {
+				open.add(item.dataset.detailKey);
+			}
+		}
+		return open;
+	}
+
+	function restoreOpenDetails(container, open) {
+		if (!container || !open || open.size === 0 || typeof container.querySelectorAll !== 'function') {
+			return;
+		}
+		for (const item of container.querySelectorAll('details[data-detail-key]')) {
+			if (item.dataset && open.has(item.dataset.detailKey)) {
+				item.open = true;
+			}
+		}
+	}
+
+	function focusSnapshot(element) {
+		const data = element.dataset || {};
+		return {
+			tag: String(element.tagName || ''),
+			id: element.id || '',
+			className: typeof element.className === 'string' ? element.className : '',
+			action: data.action || '',
+			repository: data.repository || '',
+			findingId: data.id || '',
+			target: data.target || '',
+			job: data.job || '',
+			path: data.path || '',
+			detailKey: data.detailKey || '',
+			type: typeof element.type === 'string' ? element.type : '',
+		};
+	}
+
+	function captureFocus(container) {
+		if (!container || typeof container.contains !== 'function') {
+			return null;
+		}
+		const active = document.activeElement;
+		if (!active || !container.contains(active)) {
+			return null;
+		}
+		return focusSnapshot(active);
+	}
+
+	function restoreFocus(container, snapshot) {
+		if (!snapshot || !container || typeof container.querySelectorAll !== 'function') {
+			return;
+		}
+		const candidates = [...container.querySelectorAll(snapshot.tag)];
+		const target = candidates.find((candidate) => {
+			if (String(candidate.tagName || '') !== snapshot.tag) {
+				return false;
+			}
+			if (snapshot.id && candidate.id !== snapshot.id) {
+				return false;
+			}
+			if (snapshot.className && candidate.className !== snapshot.className) {
+				return false;
+			}
+			const data = candidate.dataset || {};
+			return (data.action || '') === snapshot.action
+				&& (data.repository || '') === snapshot.repository
+				&& (data.id || '') === snapshot.findingId
+				&& (data.target || '') === snapshot.target
+				&& (data.job || '') === snapshot.job
+				&& (data.path || '') === snapshot.path
+				&& (data.detailKey || '') === snapshot.detailKey
+				&& (typeof candidate.type === 'string' ? candidate.type : '') === snapshot.type;
+		});
+		if (target && typeof target.focus === 'function') {
+			try {
+				target.focus({preventScroll: true});
+			} catch {
+				target.focus();
+			}
+		}
+	}
+
+	function replaceContainerHtml(container, html) {
+		if (!container || container.innerHTML === html) {
+			return;
+		}
+		const openDetails = captureOpenDetails(container);
+		const focus = captureFocus(container);
+		const scrollTop = container.scrollTop || 0;
+		container.innerHTML = html;
+		restoreOpenDetails(container, openDetails);
+		if (scrollTop) {
+			container.scrollTop = scrollTop;
+		}
+		restoreFocus(container, focus);
 	}
 
 	function readShowInactivePreference() {
@@ -619,6 +723,28 @@ const clientScript = `<script>
 		return [...selected.values()];
 	}
 
+	function hasActiveFilters() {
+		return Boolean((searchInput.value || '').trim())
+			|| statusFilter.value !== 'all'
+			|| (gitStatusFilter && gitStatusFilter.value !== 'all');
+	}
+
+	function visibleRepositoryNames() {
+		const visible = applyFilters() || [];
+		return new Set(visible.map((repo) => repo.name));
+	}
+
+	function visibleRepositories() {
+		const names = visibleRepositoryNames();
+		return state ? state.repositories.filter((repo) => names.has(repo.name)) : [];
+	}
+
+	function visibleSelectableEntries() {
+		return visibleRepositories().flatMap((repo) =>
+			selectableFindings(repo).map((finding) => ({repo, finding})),
+		);
+	}
+
 	function updateSelections(repo) {
 		if (!state) {
 			return [];
@@ -631,6 +757,51 @@ const clientScript = `<script>
 					.filter((finding) => finding.status === 'update' && finding.target)
 					.map((finding) => ({repository: item.name, id: finding.id, target: finding.target})),
 			);
+	}
+
+	function visibleUpdateSelections() {
+		const names = visibleRepositoryNames();
+		return updateSelections().filter((item) => names.has(item.repository));
+	}
+
+	function setVisibleFindingsSelection(checked) {
+		for (const entry of visibleSelectableEntries()) {
+			setFindingsSelection(entry.repo, [entry.finding], checked);
+		}
+	}
+
+	function selectCompatibleInView() {
+		const visible = visibleSelectableEntries();
+		for (const entry of visible) {
+			setFindingsSelection(entry.repo, [entry.finding], entry.finding.status === 'update');
+		}
+	}
+
+	function selectWholeFleet() {
+		if (!state) {
+			return;
+		}
+		for (const repo of state.repositories) {
+			setFindingsSelection(repo, selectableFindings(repo), true);
+		}
+	}
+
+	function pruneHiddenSelection() {
+		if (!state) {
+			return;
+		}
+		const names = visibleRepositoryNames();
+		for (const [key, item] of selected) {
+			if (!names.has(item.repository)) {
+				selected.delete(key);
+			}
+		}
+	}
+
+	function handleFiltersChanged() {
+		pruneHiddenSelection();
+		renderRepositories();
+		syncSelection();
 	}
 
 	function pruneSelection() {
@@ -951,7 +1122,8 @@ const clientScript = `<script>
 				entries.push(problem);
 				groups.set(cause, entries);
 			}
-			return [...groups].map(([cause, entries]) => {
+			return [...groups].map(([cause, entries], index) => {
+				const detailKey = 'problem:' + repo.name + ':' + (open ? 'blocking' : 'info') + ':' + index;
 				const items = entries.map((problem) => {
 					const prefix = problemPrefix(problem.message);
 					const subject = prefix
@@ -963,7 +1135,7 @@ const clientScript = `<script>
 						: '';
 					return '<li><div>' + subject + exclude + '</div>' + suggestion + '</li>';
 				}).join('');
-				return '<details class="problem-group"' + (open ? ' open' : '') + '><summary><strong>' + esc(cause) + '</strong> · ' + entries.length + ' location' + (entries.length === 1 ? '' : 's') + '</summary><ul>' + items + '</ul></details>';
+				return '<details class="problem-group" data-detail-key="' + esc(detailKey) + '"' + (open ? ' open' : '') + '><summary data-detail-key="' + esc(detailKey) + '"><strong>' + esc(cause) + '</strong> · ' + entries.length + ' location' + (entries.length === 1 ? '' : 's') + '</summary><ul>' + items + '</ul></details>';
 			}).join('');
 		};
 		const blockingHtml = blocking.length
@@ -973,8 +1145,9 @@ const clientScript = `<script>
 				+ renderGroup(blocking, blocking.length <= 8)
 				+ '</section>'
 			: '';
+		const infoKey = 'discovery:' + repo.name;
 		const infoHtml = informational.length
-			? '<details class="technical discovery-notes"><summary>Discovery notes (' + informational.length + ')</summary>' + renderGroup(informational, false) + '</details>'
+			? '<details class="technical discovery-notes" data-detail-key="' + esc(infoKey) + '"><summary data-detail-key="' + esc(infoKey) + '">Discovery notes (' + informational.length + ')</summary>' + renderGroup(informational, false) + '</details>'
 			: '';
 		return blockingHtml + infoHtml;
 	}
@@ -1056,7 +1229,8 @@ const clientScript = `<script>
 				.join('<br>');
 			rows.push('<dt>Acknowledgements</dt><dd>' + acknowledgements + '</dd>');
 		}
-		return '<details class="technical repository-configuration"><summary>Effective configuration</summary><dl>' + rows.join('') + '</dl></details>';
+		const detailKey = 'configuration:' + repo.name;
+		return '<details class="technical repository-configuration" data-detail-key="' + esc(detailKey) + '"><summary data-detail-key="' + esc(detailKey) + '">Effective configuration</summary><dl>' + rows.join('') + '</dl></details>';
 	}
 
 	function counts(repo) {
@@ -1172,10 +1346,18 @@ const clientScript = `<script>
 			: '<span class="not-selectable">—</span>';
 		const current = finding.current || '—';
 		const latest = finding.latest || '—';
-		const candidate = finding.target && finding.target !== finding.latest ? '<span class="candidate">candidate ' + esc(finding.target) + '</span>' : '';
+		const updateTarget = finding.status === 'update' && finding.target ? finding.target : null;
+		const destination = updateTarget || latest;
+		const secondary = updateTarget
+			? finding.latest && finding.latest !== updateTarget
+				? '<span class="candidate">latest ' + esc(finding.latest) + '</span>'
+				: ''
+			: finding.target && finding.target !== finding.latest
+				? '<span class="candidate">candidate ' + esc(finding.target) + '</span>'
+				: '';
 		const versions = finding.current === undefined && finding.latest === undefined
 			? esc(finding.declared)
-			: '<span class="version">' + esc(current) + ' → ' + esc(latest) + '</span>' + candidate;
+			: '<span class="version">' + esc(current) + ' → ' + esc(destination) + '</span>' + secondary;
 		const details = [
 			['Finding ID', finding.id],
 			['Declared', finding.declared],
@@ -1183,12 +1365,13 @@ const clientScript = `<script>
 			['Latest', finding.latest || '—'],
 		];
 		if (finding.target !== undefined) {
-			details.push(['Candidate', finding.target]);
+			details.push([finding.status === 'update' ? 'Target' : 'Candidate', finding.target]);
 		}
 		if (finding.replacement !== undefined) {
 			details.push(['Replacement', finding.replacement]);
 		}
-		const detailHtml = '<details class="technical"><summary>Details</summary><dl>' + details.map((row) => '<dt>' + esc(row[0]) + '</dt><dd><code>' + esc(row[1]) + '</code></dd>').join('') + '</dl></details>';
+		const detailKey = 'finding:' + repo.name + ':' + finding.id;
+		const detailHtml = '<details class="technical" data-detail-key="' + esc(detailKey) + '"><summary data-detail-key="' + esc(detailKey) + '">Details</summary><dl>' + details.map((row) => '<dt>' + esc(row[0]) + '</dt><dd><code>' + esc(row[1]) + '</code></dd>').join('') + '</dl></details>';
 		const actions = [];
 		const canUpdate = finding.status === 'update' && repo.writable && !repo.busy && gitReady(repo) && blockingProblemCount(report) === 0 && finding.target;
 		let rowBlocker = '';
@@ -1346,7 +1529,8 @@ const clientScript = `<script>
 		if (report.deployment) {
 			rows.push('<dt>Deployment</dt><dd>' + esc(report.deployment.environment + ': ' + report.deployment.state + ' (' + formatTime(report.deployment.createdAt) + ')') + '</dd>');
 		}
-		return '<details class="technical"><summary>Repository metadata</summary><dl>' + rows.join('') + '</dl></details>';
+		const detailKey = 'metadata:' + repo.name;
+		return '<details class="technical" data-detail-key="' + esc(detailKey) + '"><summary data-detail-key="' + esc(detailKey) + '">Repository metadata</summary><dl>' + rows.join('') + '</dl></details>';
 	}
 
 	function workingCopyLabel(repo) {
@@ -1512,8 +1696,9 @@ const clientScript = `<script>
 			: eligible.length > 0
 				? '<div class="repo-ready">' + eligible.length + ' compatible update' + (eligible.length === 1 ? '' : 's') + ' ready to apply.</div>'
 				: '';
+		const warningKey = 'warnings:' + repo.name;
 		const warnings = report && report.warnings.length
-			? '<details class="technical"><summary>Metadata warnings (' + report.warnings.length + ')</summary><ul>' + report.warnings.map((warning) => '<li>' + esc(warning) + '</li>').join('') + '</ul></details>'
+			? '<details class="technical" data-detail-key="' + esc(warningKey) + '"><summary data-detail-key="' + esc(warningKey) + '">Metadata warnings (' + report.warnings.length + ')</summary><ul>' + report.warnings.map((warning) => '<li>' + esc(warning) + '</li>').join('') + '</ul></details>'
 			: '';
 		const updateTitle = canUpdateRepo ? '' : ' title="' + esc(blockers[0] || 'No eligible automatic updates.') + '"';
 		const urlLine = repo.url
@@ -1562,11 +1747,14 @@ const clientScript = `<script>
 			return;
 		}
 		const scrollY = window.scrollY;
-		repositoriesEl.innerHTML = visible.length
-			? '<div class="repo-table-scroll"><table class="repo-table"><thead><tr><th class="select-cell"><span class="visually-hidden">Select</span></th><th>Repository / Project</th><th>Status</th><th class="num-cell">Updates</th><th class="num-cell attention-cell">Attention</th><th>Release</th><th>Branch</th><th>Git status</th><th>CI</th><th>Working copy</th><th><span class="visually-hidden">Actions</span></th></tr></thead><tbody>'
-				+ visible.map((repo) => renderRepositoryRow(repo) + projectRows(repo)).join('')
-				+ '</tbody></table></div>'
-			: '<p class="muted">No repositories match the current filters.</p>';
+		replaceContainerHtml(
+			repositoriesEl,
+			visible.length
+				? '<div class="repo-table-scroll"><table class="repo-table"><thead><tr><th class="select-cell"><span class="visually-hidden">Select</span></th><th>Repository / Project</th><th>Status</th><th class="num-cell">Updates</th><th class="num-cell attention-cell">Attention</th><th>Release</th><th>Branch</th><th>Git status</th><th>CI</th><th>Working copy</th><th><span class="visually-hidden">Actions</span></th></tr></thead><tbody>'
+					+ visible.map((repo) => renderRepositoryRow(repo) + projectRows(repo)).join('')
+					+ '</tbody></table></div>'
+				: '<p class="muted">No repositories match the current filters.</p>',
+		);
 		window.scrollTo(0, scrollY);
 	}
 
@@ -1601,8 +1789,9 @@ const clientScript = `<script>
 		const changedHtml = changedFiles.length
 			? '<p class="repo-operation-changed">Changed: ' + changedFiles.map((file) => '<code>' + esc(file.path) + '</code>').join(' ') + '</p>'
 			: '';
+		const logKey = 'logs:' + repo.name + ':' + job.id;
 		const logsHtml = logs.length
-			? '<details class="technical"><summary>Operation logs (' + logs.length + ')</summary>'
+			? '<details class="technical" data-detail-key="' + esc(logKey) + '"><summary data-detail-key="' + esc(logKey) + '">Operation logs (' + logs.length + ')</summary>'
 				+ '<div class="operation-log-toolbar"><button type="button" data-action="copy-logs" data-job="' + esc(job.id) + '" data-repository="' + esc(repo.name) + '">Copy logs</button></div>'
 				+ '<pre>' + esc(logs.join('\\n')) + '</pre></details>'
 			: '';
@@ -1620,10 +1809,8 @@ const clientScript = `<script>
 	}
 
 	function renderRepositoryDetails(repo) {
-		const scrollTop = drawerBody.scrollTop || 0;
 		drawerTitle.textContent = repo.name;
-		drawerBody.innerHTML = renderRepositoryOperation(repo) + renderRepository(repo);
-		drawerBody.scrollTop = scrollTop;
+		replaceContainerHtml(drawerBody, renderRepositoryOperation(repo) + renderRepository(repo));
 	}
 
 	function openRepositoryDetails(name, trigger) {
@@ -1716,16 +1903,34 @@ const clientScript = `<script>
 		const allSelectable = state.repositories.flatMap((repo) =>
 			selectableFindings(repo).map((finding) => ({repo, finding, key: selectionKey(repo.name, finding.id, finding.target || null)})),
 		);
-		const totalSelected = allSelectable.filter((entry) => selected.has(entry.key)).length;
+		const visibleSelectable = visibleSelectableEntries().map((entry) => ({
+			repo: entry.repo,
+			finding: entry.finding,
+			key: selectionKey(entry.repo.name, entry.finding.id, entry.finding.target || null),
+		}));
+		const totalSelected = visibleSelectable.filter((entry) => selected.has(entry.key)).length;
 		if (selectAll) {
-			selectAll.checked = allSelectable.length > 0 && totalSelected === allSelectable.length;
-			selectAll.indeterminate = totalSelected > 0 && totalSelected < allSelectable.length;
-			selectAll.disabled = allSelectable.length === 0;
+			selectAll.checked = visibleSelectable.length > 0 && totalSelected === visibleSelectable.length;
+			selectAll.indeterminate = totalSelected > 0 && totalSelected < visibleSelectable.length;
+			selectAll.disabled = visibleSelectable.length === 0;
+		}
+		if (selectAllLabel) {
+			selectAllLabel.textContent = hasActiveFilters() ? 'Select visible' : 'Select all';
+		}
+		if (selectFleet) {
+			selectFleet.hidden = !hasActiveFilters();
+			selectFleet.textContent = 'Select whole fleet (' + allSelectable.length + ')';
+			selectFleet.disabled = allSelectable.length === 0;
 		}
 		const list = selectedList();
+		const visibleNames = visibleRepositoryNames();
+		const hiddenSelected = list.filter((item) => !visibleNames.has(item.repository)).length;
 		const eligibleUpdates = selectedEligibleUpdates();
 		if (selectionCount) {
-			selectionCount.textContent = list.length + ' selected · ' + eligibleUpdates.length + ' ready to update';
+			selectionCount.textContent =
+				list.length + ' selected'
+				+ (hiddenSelected > 0 ? ' · ' + hiddenSelected + ' outside current view' : '')
+				+ ' · ' + eligibleUpdates.length + ' ready to update';
 		}
 		if (updateSelected) {
 			updateSelected.disabled = eligibleUpdates.length === 0;
@@ -1736,7 +1941,18 @@ const clientScript = `<script>
 		const payload = selectedPayloads();
 		const blockedReason = payload.length ? dashboardCliBlockReason(payload) : '';
 		if (selectCompatible) {
-			selectCompatible.disabled = updateSelections().length === 0;
+			selectCompatible.disabled = visibleUpdateSelections().length === 0;
+		}
+		const fleetUpdates = updateSelections();
+		const visibleUpdates = visibleUpdateSelections();
+		if (updateAll) {
+			updateAll.textContent = hasActiveFilters() ? 'Update visible (' + visibleUpdates.length + ')' : 'Update all (' + fleetUpdates.length + ')';
+			updateAll.disabled = visibleUpdates.length === 0;
+		}
+		if (updateFleet) {
+			updateFleet.hidden = !hasActiveFilters();
+			updateFleet.textContent = 'Update whole fleet (' + fleetUpdates.length + ')';
+			updateFleet.disabled = fleetUpdates.length === 0;
 		}
 		if (copyCommands) {
 			copyCommands.disabled = !payload.length || blockedReason !== '';
@@ -1836,8 +2052,6 @@ const clientScript = `<script>
 		if (refreshBusy) {
 			closeRefreshMenu();
 		}
-		const updates = updateSelections();
-		updateAll.disabled = updates.length === 0;
 		renderRepositories();
 		if (drawerRepositoryName !== null) {
 			const repo = repoByName(drawerRepositoryName);
@@ -1919,6 +2133,7 @@ const clientScript = `<script>
 					verifications.set(key, {
 						repository: repo.name,
 						project: finding.project,
+						branch: repo.git && repo.git.branch ? repo.git.branch : repo.report ? repo.report.defaultBranch : '',
 						command: project && project.verify && project.verify.length ? project.verify.join(' ') : 'Not configured',
 						warning: project && project.verifyWarning ? project.verifyWarning : '',
 					});
@@ -1927,16 +2142,24 @@ const clientScript = `<script>
 			return '<li><strong>' + esc(repo ? repo.name : item.repository) + '</strong> · ' + esc(pkg) + ': <code>' + esc(from) + '</code> → <code>' + esc(item.target) + '</code>' + (replacement && replacement !== item.target ? ' <span class="muted">(declaration ' + esc(replacement) + ')</span>' : '') + '</li>';
 		}).join('');
 		const verificationRows = [...verifications.values()]
-			.map((entry) => '<li><strong>' + esc(entry.repository) + '</strong>' + (entry.project !== '.' ? ' · ' + esc(entry.project) : '') + ': <code>' + esc(entry.command) + '</code>' + (entry.warning ? ' <span class="muted">(' + esc(entry.warning) + ')</span>' : '') + '</li>')
+			.map((entry) => '<li><strong>' + esc(entry.repository) + '</strong>' + (entry.project !== '.' ? ' · ' + esc(entry.project) : '') + (entry.branch ? ' · branch <code>' + esc(entry.branch) + '</code>' : '') + ': <code>' + esc(entry.command) + '</code>' + (entry.warning ? ' <span class="muted">(' + esc(entry.warning) + ')</span>' : '') + '</li>')
 			.join('');
-		openModal('Confirm dependency updates', '<p>Dependency-maintainer will rescan, stage each repository in a temporary copy, run the displayed verification command, and apply only successful changes. Changes remain uncommitted.</p><ul class="update-preview">' + rows + '</ul><p>Verification:</p><ul class="update-preview">' + verificationRows + '</ul>', {
-			confirmLabel: 'Update ' + valid.length + ' dependenc' + (valid.length === 1 ? 'y' : 'ies'),
-			onConfirm: async () => {
-				const result = await api('/api/update', {method: 'POST', body: {selection: valid.map((item) => ({repository: item.repository, id: item.id, target: item.target}))}});
-				acceptQueuedJob(result);
-				setNotice('Update queued. Progress appears in the active operations banner.', 'ok');
+		openModal(
+			'Confirm dependency updates',
+			'<p>Dependency-maintainer will rescan each selected repository, update the selected dependency files in the local working copy, and run the displayed verification. Only verified changes are committed as <code>chore(deps): update dependencies</code> and pushed to each repository’s current branch. A failed update leaves the working copy as it was at the failure for manual recovery; if a push fails after a verified commit, that commit remains local for retry.</p><ul class="update-preview">'
+				+ rows
+				+ '</ul><p>Verification and push destination:</p><ul class="update-preview">'
+				+ verificationRows
+				+ '</ul>',
+			{
+				confirmLabel: 'Update ' + valid.length + ' dependenc' + (valid.length === 1 ? 'y' : 'ies'),
+				onConfirm: async () => {
+					const result = await api('/api/update', {method: 'POST', body: {selection: valid.map((item) => ({repository: item.repository, id: item.id, target: item.target}))}});
+					acceptQueuedJob(result);
+					setNotice('Update queued. Progress appears in the active operations banner.', 'ok');
+				},
 			},
-		});
+		);
 	}
 
 	function exclusionInputPaths() {
@@ -2186,7 +2409,10 @@ const clientScript = `<script>
 			closeRefreshMenu();
 		}
 	});
-	document.querySelector('#update-all').addEventListener('click', () => {
+	updateAll.addEventListener('click', () => {
+		openUpdateConfirmation(visibleUpdateSelections());
+	});
+	updateFleet.addEventListener('click', () => {
 		openUpdateConfirmation(updateSelections());
 	});
 	document.querySelector('#update-selected').addEventListener('click', () => {
@@ -2205,34 +2431,25 @@ const clientScript = `<script>
 		}
 	});
 	selectCompatible.addEventListener('click', () => {
-		selected = new Map();
-		for (const repo of state.repositories) {
-			for (const finding of selectableFindings(repo)) {
-				if (finding.status === 'update' && repo.writable && !repo.busy && gitReady(repo) && repo.report && blockingProblemCount(repo.report) === 0) {
-					setFindingsSelection(repo, [finding], true);
-				}
-			}
-		}
+		selectCompatibleInView();
 		syncSelection();
 	});
 	selectAll.addEventListener('change', () => {
-		if (selectAll.checked) {
-			for (const repo of state.repositories) {
-				setFindingsSelection(repo, selectableFindings(repo), true);
-			}
-		} else {
-			selected = new Map();
-		}
+		setVisibleFindingsSelection(selectAll.checked);
 		syncSelection();
 	});
-	searchInput.addEventListener('input', renderRepositories);
+	selectFleet.addEventListener('click', () => {
+		selectWholeFleet();
+		syncSelection();
+	});
+	searchInput.addEventListener('input', handleFiltersChanged);
 	showInactiveInput.addEventListener('change', () => {
 		showInactive = showInactiveInput.checked;
 		persistShowInactivePreference(showInactive);
-		renderRepositories();
+		handleFiltersChanged();
 	});
-	statusFilter.addEventListener('change', renderRepositories);
-	gitStatusFilter.addEventListener('change', renderRepositories);
+	statusFilter.addEventListener('change', handleFiltersChanged);
+	gitStatusFilter.addEventListener('change', handleFiltersChanged);
 	modalCancel.addEventListener('click', closeModal);
 	modalConfirm.addEventListener('click', () => {
 		void confirmModal();
@@ -2456,6 +2673,7 @@ export function renderWebDashboard(token: string): string {
 			</div>
 		</div>
 		<button type="button" id="update-all" class="primary" disabled>Update all</button>
+		<button type="button" id="update-whole-fleet" hidden disabled>Update whole fleet</button>
 	</div>
 </header>
 <section class="overview" aria-label="Overview">
@@ -2470,7 +2688,8 @@ export function renderWebDashboard(token: string): string {
 <section class="toolbar" aria-label="Update selection">
 	<div class="selection-row">
 		<div class="selection-summary">
-			<label><input type="checkbox" id="select-all-updates" disabled> Select all</label>
+			<label><input type="checkbox" id="select-all-updates" disabled> <span id="select-all-label">Select all</span></label>
+			<button type="button" id="select-whole-fleet" hidden disabled>Select whole fleet</button>
 			<span id="selection-count" role="status" aria-live="polite">0 selected</span>
 		</div>
 		<details id="selection-details" class="selection-details" hidden>

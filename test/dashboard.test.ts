@@ -273,6 +273,11 @@ test('renderFleetDashboard summarises dependency states and renders interactive 
 	assert.match(html, /dashboardPrompt = function dashboardPrompt|dashboardPrompt = dashboardPrompt/);
 	assert.match(html, /navigator\.clipboard\.writeText/);
 	assert.match(html, /repository\.hidden = !attention \|\| !matches/);
+	assert.match(html, /const visible = visibleSelects\(\);/);
+	assert.match(html, /selectAll\.checked = visible\.length > 0 && activeVisible\.length === visible\.length/);
+	assert.match(html, /for \(const input of visibleSelects\(\)\)/);
+	assert.match(html, /input\.checked = false;/);
+	assert.match(html, /onlyProblems\?\.addEventListener\('change', onFilterChange\)/);
 	const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
 	assert(script);
 	assert.doesNotThrow(() => new Script(script));
@@ -357,6 +362,7 @@ test('renderLocalDashboard reuses selection controls for a single checkout', () 
 	assert.doesNotMatch(html, /Repository metadata/);
 	assert.match(html, /Local path: <code>\/work\/sample-repo<\/code>/);
 	assert.match(html, /Refresh the lockfile\./);
+	assert.match(html, /<span class="version">1\.0\.0 → 1\.1\.0<\/span><span class="candidate">latest 2\.0\.0<\/span>/);
 	assert.match(html, /&quot;cliEligible&quot;:true/);
 	assert.match(html, /data-attention="true"/);
 	const parser = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];

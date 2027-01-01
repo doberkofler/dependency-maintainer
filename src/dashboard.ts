@@ -299,6 +299,11 @@ const browserScript = `<script>
 	const search = document.querySelector('#repo-search');
 	const repositories = [...document.querySelectorAll('.repository')];
 	const selected = () => selects.filter((input) => input.checked).map((input) => JSON.parse(input.dataset.payload));
+	const visibleSelects = () =>
+		selects.filter((input) => {
+			const repository = input.closest('.repository');
+			return repository !== null && !repository.hidden;
+		});
 
 	function syncSelection() {
 		for (const select of repositorySelects) {
@@ -308,10 +313,12 @@ const browserScript = `<script>
 			select.indeterminate = checked > 0 && checked < inputs.length;
 		}
 		const active = selects.filter((input) => input.checked);
+		const visible = visibleSelects();
+		const activeVisible = visible.filter((input) => input.checked);
 		if (selectAll) {
-			selectAll.checked = active.length > 0 && active.length === selects.length;
-			selectAll.indeterminate = active.length > 0 && active.length < selects.length;
-			selectAll.disabled = !selects.length;
+			selectAll.checked = visible.length > 0 && activeVisible.length === visible.length;
+			selectAll.indeterminate = activeVisible.length > 0 && activeVisible.length < visible.length;
+			selectAll.disabled = !visible.length;
 		}
 		if (count) {
 			count.textContent = active.length + ' of ' + selects.length + ' selected';
@@ -319,7 +326,7 @@ const browserScript = `<script>
 		const payload = selected();
 		const blockedReason = dashboardCliBlockReason(payload);
 		if (selectCompatible) {
-			selectCompatible.disabled = !selects.some((input) => {
+			selectCompatible.disabled = !visible.some((input) => {
 				const item = JSON.parse(input.dataset.payload);
 				return item.status === 'update' && item.cliEligible && item.localPath !== null;
 			});
@@ -346,7 +353,17 @@ const browserScript = `<script>
 			const attention = onlyProblems?.checked ? repository.dataset.attention === 'true' : true;
 			const matches = query.length === 0 || (repository.dataset.search ?? '').includes(query);
 			repository.hidden = !attention || !matches;
+			if (repository.hidden) {
+				for (const input of repository.querySelectorAll('.update-select')) {
+					input.checked = false;
+				}
+			}
 		}
+	}
+
+	function onFilterChange() {
+		applyFilters();
+		syncSelection();
 	}
 
 	async function copyText(text) {
@@ -395,13 +412,13 @@ const browserScript = `<script>
 	}
 
 	selectAll?.addEventListener('change', () => {
-		for (const input of selects) {
+		for (const input of visibleSelects()) {
 			input.checked = selectAll.checked;
 		}
 		syncSelection();
 	});
 	selectCompatible?.addEventListener('click', () => {
-		for (const input of selects) {
+		for (const input of visibleSelects()) {
 			const item = JSON.parse(input.dataset.payload);
 			input.checked = item.status === 'update' && item.cliEligible && item.localPath !== null;
 		}
@@ -426,8 +443,8 @@ const browserScript = `<script>
 			copySelection(button, () => (button.dataset.copyKind === 'ai' ? dashboardPrompt(repositoryPayload) : dashboardCommands(repositoryPayload)));
 		});
 	}
-	onlyProblems?.addEventListener('change', applyFilters);
-	search?.addEventListener('input', applyFilters);
+	onlyProblems?.addEventListener('change', onFilterChange);
+	search?.addEventListener('input', onFilterChange);
 	applyFilters();
 	syncSelection();
 }
@@ -470,7 +487,7 @@ function findingDetails(finding: Finding): string {
 		['Declared', finding.declared],
 		['Locked', finding.current ?? '—'],
 		['Latest', finding.latest ?? '—'],
-		...(finding.target === undefined ? [] : [['Candidate', finding.target]]),
+		...(finding.target === undefined ? [] : [[finding.status === 'update' ? 'Target' : 'Candidate', finding.target]]),
 		...(finding.replacement === undefined ? [] : [['Replacement', finding.replacement]]),
 	];
 	return `<details class="technical"><summary>Details</summary><dl>${rows
@@ -484,11 +501,16 @@ function versionSummary(finding: Finding): string {
 	}
 	const current = finding.current ?? '—';
 	const latest = finding.latest ?? '—';
-	const candidate =
-		finding.target !== undefined && finding.target !== finding.latest
+	const updateTarget = finding.status === 'update' && finding.target !== undefined ? finding.target : undefined;
+	const destination = updateTarget ?? latest;
+	const secondary = updateTarget
+		? finding.latest !== undefined && finding.latest !== updateTarget
+			? `<span class="candidate">latest ${escapeHtml(finding.latest)}</span>`
+			: ''
+		: finding.target !== undefined && finding.target !== finding.latest
 			? `<span class="candidate">candidate ${escapeHtml(finding.target)}</span>`
 			: '';
-	return `<span class="version">${escapeHtml(current)} → ${escapeHtml(latest)}</span>${candidate}`;
+	return `<span class="version">${escapeHtml(current)} → ${escapeHtml(destination)}</span>${secondary}`;
 }
 
 function findingRow(finding: Finding, payload: DashboardSelection | undefined): string {

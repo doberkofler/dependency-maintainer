@@ -1227,6 +1227,9 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 		addEventListener() {},
 		focus() {},
 		setAttribute() {},
+		querySelector() {
+			return null;
+		},
 		querySelectorAll() {
 			return [];
 		},
@@ -1268,7 +1271,15 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 			'setShowLinked: function(value) { showLinked = value; }, ' +
 			'renderProgress: function(job) { state = {repositories: [], jobs: [job]}; renderOperationProgress(); return operationProgressEl.innerHTML; }, ' +
 			'acceptJob: function(currentJobs, incomingJob) { state = {repositories: [], jobs: currentJobs}; acceptQueuedJob({job: incomingJob}); return state.jobs; }, ' +
-			'renderMetrics: function(jobs) { state = {repositories: [], jobs: jobs}; renderMetrics(); return document.querySelector("#metric-active").textContent; } ' +
+			'renderMetrics: function(jobs) { state = {repositories: [], jobs: jobs}; renderMetrics(); return document.querySelector("#metric-active").textContent; }, ' +
+			'confirmUpdate: function(repos, selections) { state = {repositories: repos, jobs: []}; openUpdateConfirmation(selections); return {title: modalTitle.textContent, body: modalBody.innerHTML, hidden: modal.hidden}; }, ' +
+			'runScopedSelection: function(repos, filter, query, mode) { state = {repositories: repos, jobs: []}; selected = new Map(); statusFilter.value = filter || "all"; gitStatusFilter.value = "all"; searchInput.value = query || ""; handleFiltersChanged(); if (mode === "visible") { selectAll.checked = true; setVisibleFindingsSelection(true); } else if (mode === "fleet") { selectWholeFleet(); } else if (mode === "compatible") { selectCompatibleInView(); } syncSelection(); return {selected: selectedList().map(function(item) { return item.repository + ":" + item.id; }), visible: (applyFilters() || []).map(function(repo) { return repo.name; }), updateAll: updateAll.textContent, updateAllDisabled: updateAll.disabled, updateFleet: updateFleet.textContent, updateFleetHidden: updateFleet.hidden, updateFleetDisabled: updateFleet.disabled, selectAllChecked: selectAll.checked, selectFleetHidden: selectFleet.hidden, selectAllLabel: selectAllLabel.textContent, count: selectionCount.textContent, visibleUpdateCount: visibleUpdateSelections().length, fleetUpdateCount: updateSelections().length}; }, ' +
+			'changeFilter: function(query) { searchInput.value = query || ""; statusFilter.value = "all"; gitStatusFilter.value = "all"; handleFiltersChanged(); return selectedList().map(function(item) { return item.repository + ":" + item.id; }); }, ' +
+			'captureOpenDetails: function(container) { return captureOpenDetails(container); }, ' +
+			'restoreOpenDetails: function(container, open) { restoreOpenDetails(container, open); }, ' +
+			'captureFocus: function(container) { return captureFocus(container); }, ' +
+			'restoreFocus: function(container, snapshot) { restoreFocus(container, snapshot); }, ' +
+			'setActiveElement: function(element) { document.activeElement = element; } ' +
 			'};',
 	);
 	class FakeInput {}
@@ -1335,10 +1346,52 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 					incomingJob: unknown,
 				) => {id: string; status: string; message: string; progress: {completed: number}}[];
 				renderMetrics: (jobs: readonly unknown[]) => string;
+				confirmUpdate: (
+					repos: readonly unknown[],
+					selections: readonly {repository: string; id: string; target: string}[],
+				) => {title: string; body: string; hidden: boolean};
+				runScopedSelection: (
+					repos: readonly unknown[],
+					filter: string,
+					query: string,
+					mode: '' | 'visible' | 'fleet' | 'compatible',
+				) => {
+					selected: string[];
+					visible: string[];
+					updateAll: string;
+					updateAllDisabled: boolean;
+					updateFleet: string;
+					updateFleetHidden: boolean;
+					updateFleetDisabled: boolean;
+					selectAllChecked: boolean;
+					selectFleetHidden: boolean;
+					selectAllLabel: string;
+					count: string;
+					visibleUpdateCount: number;
+					fleetUpdateCount: number;
+				};
+				changeFilter: (query: string) => string[];
+				captureOpenDetails: (container: unknown) => Set<string>;
+				restoreOpenDetails: (container: unknown, open: ReadonlySet<string>) => void;
+				captureFocus: (container: unknown) => unknown;
+				restoreFocus: (container: unknown, snapshot: unknown) => void;
+				setActiveElement: (element: unknown) => void;
 			};
 		}
 	).dashboardTest;
 	assert(dashboardTest);
+	const drawerBodyStub = elements.get('#drawer-body');
+	assert(drawerBodyStub);
+	let drawerBodyWrites = 0;
+	let drawerBodyHtml = '';
+	Object.defineProperty(drawerBodyStub, 'innerHTML', {
+		get: () => drawerBodyHtml,
+		set: (value: string) => {
+			drawerBodyHtml = value;
+			drawerBodyWrites++;
+		},
+		configurable: true,
+	});
 	const linked: Finding = {
 		id: '.:dependencies:internal',
 		project: '.',
@@ -1939,6 +1992,102 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.equal(rowSelect.checked, false);
 	assert.equal(rowSelect.indeterminate, true);
 	assert.equal(drawerSelect.indeterminate, true);
+	const versionHtml = dashboardTest.renderRepository({
+		...dashboardRepo,
+		report: {...dashboardRepo.report, status: 'updates', problems: [], findings: [update('ready-package')]},
+	});
+	assert.match(versionHtml, /<span class="version">1\.0\.0 → 1\.1\.0<\/span>/);
+	assert.match(versionHtml, /<span class="candidate">latest 2\.0\.0<\/span>/);
+	const confirmation = dashboardTest.confirmUpdate(
+		[dashboardRepo],
+		[{repository: 'sample', id: '.:dependencies:ready-package', target: '1.1.0'}],
+	);
+	assert.equal(confirmation.hidden, false);
+	assert.equal(confirmation.title, 'Confirm dependency updates');
+	assert.match(confirmation.body, /committed as <code>chore\(deps\): update dependencies<\/code> and pushed/);
+	assert.match(confirmation.body, /branch <code>main<\/code>/);
+	assert.match(confirmation.body, /push fails after a verified commit, that commit remains local for retry/);
+	assert.doesNotMatch(confirmation.body, /remain uncommitted|temporary copy/i);
+	const scopedAlpha = {
+		...dashboardRepo,
+		name: 'alpha-scope',
+		report: {...dashboardRepo.report, status: 'updates', problems: [], findings: [update('pkg-a')]},
+	};
+	const scopedBeta = {
+		...dashboardRepo,
+		name: 'beta-scope',
+		report: {...dashboardRepo.report, status: 'updates', problems: [], findings: [update('pkg-b')]},
+	};
+	const visibleScope = dashboardTest.runScopedSelection([scopedAlpha, scopedBeta], 'all', 'alpha', 'visible');
+	assert.deepEqual([...visibleScope.visible], ['alpha-scope']);
+	assert.deepEqual([...visibleScope.selected], ['alpha-scope:.:dependencies:pkg-a']);
+	assert.equal(visibleScope.updateAll, 'Update visible (1)');
+	assert.equal(visibleScope.updateAllDisabled, false);
+	assert.equal(visibleScope.updateFleet, 'Update whole fleet (2)');
+	assert.equal(visibleScope.updateFleetHidden, false);
+	assert.equal(visibleScope.updateFleetDisabled, false);
+	assert.equal(visibleScope.selectAllLabel, 'Select visible');
+	assert.equal(visibleScope.selectAllChecked, true);
+	assert.equal(visibleScope.selectFleetHidden, false);
+	assert.match(visibleScope.count, /1 selected · 1 ready to update/);
+	assert.equal(visibleScope.visibleUpdateCount, 1);
+	assert.equal(visibleScope.fleetUpdateCount, 2);
+	const fleetScope = dashboardTest.runScopedSelection([scopedAlpha, scopedBeta], 'all', 'alpha', 'fleet');
+	assert.deepEqual([...fleetScope.selected], ['alpha-scope:.:dependencies:pkg-a', 'beta-scope:.:dependencies:pkg-b']);
+	assert.match(fleetScope.count, /2 selected · 1 outside current view · 2 ready to update/);
+	assert.equal(fleetScope.selectFleetHidden, false);
+	assert.deepEqual([...dashboardTest.changeFilter('alpha')], ['alpha-scope:.:dependencies:pkg-a']);
+	const unfilteredScope = dashboardTest.runScopedSelection([scopedAlpha, scopedBeta], 'all', '', '');
+	assert.equal(unfilteredScope.updateAll, 'Update all (2)');
+	assert.equal(unfilteredScope.updateFleetHidden, true);
+	assert.equal(unfilteredScope.selectAllLabel, 'Select all');
+	assert.equal(unfilteredScope.selectFleetHidden, true);
+	const openDetails = {
+		querySelectorAll(selector: string) {
+			return selector === 'details[data-detail-key]' ? this.details : [];
+		},
+		details: [{open: true, dataset: {detailKey: 'finding:sample:ready-package'}}],
+	};
+	const capturedOpenDetails = dashboardTest.captureOpenDetails(openDetails);
+	const restoredDetail = {open: false, dataset: {detailKey: 'finding:sample:ready-package'}};
+	dashboardTest.restoreOpenDetails({querySelectorAll: () => [restoredDetail]}, capturedOpenDetails);
+	assert.equal(restoredDetail.open, true);
+	const oldFocusButton = {tagName: 'BUTTON', id: '', className: '', dataset: {action: 'refresh', repository: 'sample'}, type: 'button'};
+	let restoredFocus: unknown = null;
+	const newFocusButton = {
+		...oldFocusButton,
+		dataset: {...oldFocusButton.dataset},
+		focus(options?: unknown) {
+			restoredFocus = options;
+		},
+	};
+	const focusContainer = {
+		contains(candidate: unknown) {
+			return candidate === oldFocusButton;
+		},
+		querySelectorAll(selector: string) {
+			return selector === 'BUTTON' ? [newFocusButton] : [];
+		},
+	};
+	dashboardTest.setActiveElement(oldFocusButton);
+	const focusSnapshot = dashboardTest.captureFocus(focusContainer);
+	dashboardTest.setActiveElement(null);
+	dashboardTest.restoreFocus(focusContainer, focusSnapshot);
+	assert.equal((restoredFocus as {preventScroll?: boolean} | null)?.preventScroll, true);
+	const cacheJob = {
+		...operationBase,
+		id: 'cache-job',
+		status: 'succeeded',
+		repositoryNames: ['sample'],
+		result: {updated: 1, changedFiles: [{repository: 'sample', path: 'cache-file.json'}], failures: []},
+		logs: ['sample: cached line'],
+	};
+	const beforeCacheRender = drawerBodyWrites;
+	dashboardTest.renderRepositoryDetails(dashboardRepo, [cacheJob]);
+	const afterFirstCacheRender = drawerBodyWrites;
+	assert.equal(afterFirstCacheRender, beforeCacheRender + 1);
+	dashboardTest.renderRepositoryDetails(dashboardRepo, [cacheJob]);
+	assert.equal(drawerBodyWrites, afterFirstCacheRender);
 	const orderedRepos = [
 		{...dashboardRepo, name: 'alpha-clean', report: {...dashboardRepo.report, status: 'clean'}},
 		{...dashboardRepo, name: 'beta-error', report: {...dashboardRepo.report, status: 'error'}},
