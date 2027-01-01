@@ -60,7 +60,7 @@ const styles = `:root {
 * { box-sizing: border-box; }
 body {
 	margin: 0;
-	padding: 28px 24px 64px;
+	padding: 18px 24px 60px;
 	background: radial-gradient(900px 360px at 50% -160px, var(--accent-soft), transparent 70%), var(--bg);
 	color: var(--ink);
 	font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -69,15 +69,15 @@ body {
 	-webkit-font-smoothing: antialiased;
 }
 main { max-width: 1360px; margin: 0 auto; }
-h1 { margin: 0; font-size: 1.55rem; font-weight: 750; line-height: 1.15; letter-spacing: -.03em; }
+h1 { margin: 0; font-size: 1.4rem; font-weight: 750; line-height: 1.15; letter-spacing: -.03em; }
 h2 { margin: 0; font-size: 1.05rem; font-weight: 700; line-height: 1.3; letter-spacing: -.015em; }
 h3 { margin: 0; font-size: 1rem; font-weight: 650; }
 h4 { margin: 0; font-size: .92rem; font-weight: 650; }
-.topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
-.brand { display: flex; align-items: center; gap: 13px; min-width: 0; }
-.brand-mark { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 13px; background: linear-gradient(135deg, var(--accent), #7c3aed); color: #ffffff; box-shadow: 0 8px 20px rgba(37, 99, 235, .22); }
+.topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 12px; }
+.brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.brand-mark { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 11px; background: linear-gradient(135deg, var(--accent), #7c3aed); color: #ffffff; box-shadow: 0 8px 20px rgba(37, 99, 235, .22); }
 .brand-copy { min-width: 0; }
-.page-status { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; margin-top: 5px; }
+.page-status { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin-top: 3px; }
 .page-meta, .muted { color: var(--muted); font-size: .8rem; }
 .page-meta { margin: 0; overflow-wrap: anywhere; }
 .connection { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--muted); font-size: .76rem; white-space: nowrap; }
@@ -101,12 +101,15 @@ button.danger { color: var(--bad); }
 button.danger:hover:not(:disabled) { border-color: var(--bad); background: var(--bad-soft); }
 button:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
 button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.overview { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; margin: 0 0 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--line); box-shadow: var(--shadow); overflow: hidden; }
-.metric { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 14px 16px 15px; background: var(--surface); }
-.metric-label { color: var(--muted); font-size: .69rem; font-weight: 650; line-height: 1.3; letter-spacing: .055em; text-transform: uppercase; }
-.metric-count { color: var(--ink); font-size: 1.55rem; font-weight: 750; line-height: 1.1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
-.toolbar-slot { display: grid; min-height: 50px; margin: 0 0 12px; }
-.toolbar { grid-area: 1 / 1; position: relative; z-index: 10; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+.overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 1px; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--line); box-shadow: var(--shadow); overflow: hidden; }
+.metric { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding: 10px 12px 11px; border: 0; border-radius: 0; background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; box-shadow: none; transition: background .15s; }
+.metric:hover:not(:disabled) { background: var(--surface-hover); }
+.metric[aria-pressed="true"] { background: var(--accent-soft); }
+.metric:disabled { opacity: .55; cursor: default; }
+.metric-label { color: var(--muted); font-size: .67rem; font-weight: 650; line-height: 1.25; letter-spacing: .055em; text-transform: uppercase; }
+.metric-count { color: var(--ink); font-size: 1.4rem; font-weight: 750; line-height: 1.1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.toolbar-slot { margin: 0; }
+.toolbar { position: relative; z-index: 10; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
 body.has-selection { padding-bottom: 96px; }
 body.has-selection .toolbar { position: fixed; left: 50%; bottom: 14px; width: min(1320px, calc(100vw - 24px)); transform: translateX(-50%); z-index: 20; box-shadow: 0 14px 40px rgba(0, 0, 0, .28), var(--shadow); }
 .selection-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
@@ -123,7 +126,18 @@ body.has-selection .toolbar { position: fixed; left: 50%; bottom: 14px; width: m
 .selection-details[open] summary::after { content: ' ▴'; }
 .selection-hint { position: absolute; bottom: calc(100% + 12px); left: 0; z-index: 22; width: min(540px, calc(100vw - 36px)); margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink-2); box-shadow: var(--shadow); font-size: .78rem; line-height: 1.45; }
 .selection-hint:empty { display: none; }
-.filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-sm); }
+.filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 10px; margin: 0 0 8px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-sm); }
+.result-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; color: var(--muted); font-size: .78rem; }
+.result-bar > .select-all-control { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-weight: 600; cursor: pointer; }
+#repository-result-count { margin-right: auto; }
+.result-bar button { padding: 5px 9px; font-size: .75rem; }
+.column-picker { position: relative; }
+.column-picker > summary { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: .75rem; font-weight: 550; line-height: 1.2; cursor: pointer; box-shadow: var(--shadow-sm); list-style: none; }
+.column-picker > summary::-webkit-details-marker { display: none; }
+.column-picker > summary::after { content: ' ▾'; color: var(--muted); }
+.column-picker[open] > summary::after { content: ' ▴'; }
+.column-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 25; display: grid; gap: 4px; min-width: 160px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); font-size: .78rem; }
+.column-menu label { display: flex; align-items: center; gap: 7px; padding: 3px 0; cursor: pointer; }
 .search-field { position: relative; flex: 1 1 320px; min-width: 220px; }
 .search-icon { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
 .search-field input { width: 100%; height: 36px; padding: 0 12px 0 35px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: .82rem; }
@@ -139,18 +153,20 @@ body.has-selection .toolbar { position: fixed; left: 50%; bottom: 14px; width: m
 .notice.error, .notice.ok { margin-bottom: 12px; padding: 9px 12px; border: 1px solid var(--line); border-left-width: 3px; border-radius: 8px; }
 .notice.error { border-left-color: var(--bad); background: var(--bad-soft); color: var(--bad); }
 .notice.ok { border-left-color: var(--good); background: var(--good-soft); color: var(--good); }
-.operation-progress { margin: 0 0 18px; padding: 14px 16px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
-.operation-row { margin: 0 0 16px; }
-.operation-row:last-child { margin-bottom: 0; }
-.operation-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-.operation-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.operation-title strong { font-size: .92rem; font-weight: 650; }
-.operation-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-left: auto; color: var(--muted); font-size: .78rem; font-variant-numeric: tabular-nums; }
+.operation-progress { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow-sm); }
+.operation-row { margin: 0; }
+.operation-row + .operation-row { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.operation-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.operation-title { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.operation-title strong { font-size: .84rem; font-weight: 650; }
+.operation-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; color: var(--muted); font-size: .73rem; font-variant-numeric: tabular-nums; }
 .operation-meta .muted { font-size: inherit; }
-.operation-head button { margin-left: 2px; }
-.operation-row progress { width: 100%; height: 7px; margin: 12px 0 8px; }
-.operation-row p { margin: 0; color: var(--muted); font-size: .78rem; }
-.operation-output { max-height: 11.5em; overflow: auto; margin: 0; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--code); color: var(--ink-2); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .73rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.operation-head button { margin-left: auto; padding: 4px 8px; font-size: .73rem; }
+.operation-row progress { flex: 1 1 140px; width: auto; max-width: 320px; height: 6px; margin: 0; }
+.operation-row p { margin: 0; color: var(--muted); font-size: .76rem; }
+.operation-details { margin-top: 6px; color: var(--muted); font-size: .74rem; }
+.operation-details summary { width: max-content; cursor: pointer; }
+.operation-output { max-height: 11.5em; overflow: auto; margin: 6px 0 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--code); color: var(--ink-2); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .72rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 progress { appearance: none; -webkit-appearance: none; border: 0; border-radius: 999px; background: var(--line); overflow: hidden; accent-color: var(--accent); }
 progress::-webkit-progress-bar { background: var(--line); }
 progress::-webkit-progress-value { border-radius: 999px; background: linear-gradient(90deg, var(--accent), #8b5cf6); }
@@ -188,6 +204,10 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .repo-table thead th { position: sticky; top: 0; z-index: 6; background: var(--surface-2); color: var(--muted); font-size: .67rem; font-weight: 650; letter-spacing: .055em; text-transform: uppercase; box-shadow: inset 0 -1px 0 var(--line); }
 .repo-table thead th:first-child { border-radius: 11px 0 0 0; }
 .repo-table thead th:last-child { border-radius: 0 11px 0 0; }
+.sort-button { display: inline-flex; align-items: center; padding: 0; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; font-size: inherit; font-weight: inherit; letter-spacing: inherit; text-transform: inherit; box-shadow: none; }
+.sort-button:hover:not(:disabled) { background: none; color: var(--ink); }
+.sort-indicator { margin-left: 3px; color: var(--accent); font-size: .8em; }
+.repo-table.hide-release .col-release, .repo-table.hide-branch .col-branch, .repo-table.hide-git .col-git, .repo-table.hide-ci .col-ci, .repo-table.hide-workingCopy .col-working-copy { display: none; }
 .repo-table tbody tr:first-child th, .repo-table tbody tr:first-child td { border-top: 0; }
 .repository-row { cursor: pointer; transition: background .12s; }
 .repository-row:hover, .repository-row:focus-within { background: var(--surface-2); }
@@ -222,8 +242,6 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .wc-managed { color: var(--accent); background: var(--accent-soft); }
 .wc-discovered { color: var(--good); background: var(--good-soft); }
 .wc-missing { color: var(--bad); background: var(--bad-soft); }
-.row-detail-cell { text-align: right !important; }
-.row-detail-cell button { padding: 5px 9px; font-size: .75rem; }
 .repo-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .repo-counts { color: var(--muted); font-size: .77rem; }
 .repo-meta { color: var(--muted); font-size: .76rem; }
@@ -345,9 +363,6 @@ body.drawer-open { overflow: hidden; }
 	.repo-table-scroll { overflow-x: auto; }
 	.repo-table thead th { position: static; box-shadow: none; }
 }
-@media (max-width: 1050px) {
-	.overview { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
 @media (max-width: 760px) {
 	body { padding: 16px 12px 40px; }
 	.topbar { align-items: flex-start; }
@@ -377,10 +392,9 @@ body.drawer-open { overflow: hidden; }
 }
 @media (max-width: 600px) {
 	.overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-	.brand-mark { width: 38px; height: 38px; border-radius: 11px; }
-	h1 { font-size: 1.3rem; }
-	.metric { padding: 12px 13px; }
-	.metric-count { font-size: 1.35rem; }
+	h1 { font-size: 1.25rem; }
+	.metric { padding: 9px 10px; }
+	.metric-count { font-size: 1.25rem; }
 	.selection-actions button { flex: 1 1 auto; }
 }`;
 
@@ -425,6 +439,11 @@ const clientScript = `<script>
 	const updateSelected = document.querySelector('#update-selected');
 	const updateAll = document.querySelector('#update-all');
 	const updateFleet = document.querySelector('#update-whole-fleet');
+	const toolbarEl = document.querySelector('.toolbar');
+	const overviewEl = document.querySelector('.overview');
+	const repositoryCountEl = document.querySelector('#repository-result-count');
+	const clearFiltersButton = document.querySelector('#clear-filters');
+	const columnPicker = document.querySelector('#column-picker');
 	const refreshSplit = document.querySelector('.refresh-split');
 	const refreshChanged = document.querySelector('#refresh-changed');
 	const refreshToggle = document.querySelector('#refresh-toggle');
@@ -438,6 +457,12 @@ const clientScript = `<script>
 	let showLinked = false;
 	let showInactive = readShowInactivePreference();
 	showInactiveInput.checked = showInactive;
+	const columnKeys = ['release', 'branch', 'git', 'ci', 'workingCopy'];
+	const columnPreferenceKey = 'dependency-maintainer.hiddenColumns';
+	let hiddenColumns = readHiddenColumnsPreference();
+	let sortKey = 'name';
+	let sortDirection = 'asc';
+	syncColumnPickerInputs();
 	let drawerRepositoryName = null;
 	let drawerReturnFocus = null;
 	let modalAction = null;
@@ -493,6 +518,7 @@ const clientScript = `<script>
 			target: data.target || '',
 			job: data.job || '',
 			path: data.path || '',
+			sort: data.sort || '',
 			detailKey: data.detailKey || '',
 			type: typeof element.type === 'string' ? element.type : '',
 		};
@@ -531,6 +557,7 @@ const clientScript = `<script>
 				&& (data.target || '') === snapshot.target
 				&& (data.job || '') === snapshot.job
 				&& (data.path || '') === snapshot.path
+				&& (data.sort || '') === snapshot.sort
 				&& (data.detailKey || '') === snapshot.detailKey
 				&& (typeof candidate.type === 'string' ? candidate.type : '') === snapshot.type;
 		});
@@ -571,6 +598,36 @@ const clientScript = `<script>
 			window.localStorage.setItem(showInactivePreferenceKey, value ? 'true' : 'false');
 		} catch {
 			// Storage can be unavailable in private or restricted contexts.
+		}
+	}
+
+	function readHiddenColumnsPreference() {
+		try {
+			const raw = window.localStorage.getItem(columnPreferenceKey);
+			if (!raw) {
+				return new Set();
+			}
+			const parsed = JSON.parse(raw);
+			return new Set(Array.isArray(parsed) ? parsed.filter((key) => columnKeys.includes(key)) : []);
+		} catch {
+			return new Set();
+		}
+	}
+
+	function persistHiddenColumnsPreference() {
+		try {
+			window.localStorage.setItem(columnPreferenceKey, JSON.stringify([...hiddenColumns]));
+		} catch {
+			// Storage can be unavailable in private or restricted contexts.
+		}
+	}
+
+	function syncColumnPickerInputs() {
+		if (!columnPicker || typeof columnPicker.querySelectorAll !== 'function') {
+			return;
+		}
+		for (const input of columnPicker.querySelectorAll('input[data-column]')) {
+			input.checked = !hiddenColumns.has(input.dataset.column);
 		}
 	}
 
@@ -1293,6 +1350,73 @@ const clientScript = `<script>
 		return true;
 	}
 
+	function repositorySortValue(repo, key) {
+		const report = repo.report;
+		const findings = report ? report.findings : [];
+		if (key === 'status') {
+			const status = report ? report.status : 'pending';
+			return statusLabels[status] || status;
+		}
+		if (key === 'updates') {
+			return report ? report.totals.eligible : -1;
+		}
+		if (key === 'attention') {
+			const review = findings.filter((finding) => finding.status === 'manual' || finding.status === 'unsupported').length;
+			return review + (report ? blockingProblemCount(report) : 0);
+		}
+		if (key === 'release') {
+			return report && report.latestRelease ? report.latestRelease.tag : '';
+		}
+		if (key === 'branch') {
+			return (repo.git && repo.git.branch) || (report && report.defaultBranch) || '';
+		}
+		if (key === 'git') {
+			const git = repo.git;
+			return git ? (git.ready ? 'ready ' : 'blocked ') + (git.summary || git.state || '') : '';
+		}
+		if (key === 'ci') {
+			return report && report.checks !== 'none' ? report.checks : '';
+		}
+		if (key === 'workingCopy') {
+			return workingCopyCell(repo).label;
+		}
+		return repo.name;
+	}
+
+	function compareRepositories(left, right) {
+		const leftValue = repositorySortValue(left, sortKey);
+		const rightValue = repositorySortValue(right, sortKey);
+		let comparison = typeof leftValue === 'number' && typeof rightValue === 'number'
+			? leftValue - rightValue
+			: String(leftValue).localeCompare(String(rightValue));
+		if (comparison === 0) {
+			comparison = left.name.localeCompare(right.name);
+		} else if (sortDirection === 'desc') {
+			comparison = -comparison;
+		}
+		return comparison;
+	}
+
+	function setSort(key) {
+		if (sortKey === key) {
+			sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
+		} else {
+			sortKey = key;
+			sortDirection = 'asc';
+		}
+		renderRepositories();
+		syncSelection();
+	}
+
+	function sortHeader(label, key, className) {
+		const active = sortKey === key;
+		const ariaSort = active ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none';
+		const indicator = active ? (sortDirection === 'asc' ? '↑' : '↓') : '';
+		return '<th scope="col"' + (className ? ' class="' + className + '"' : '') + ' aria-sort="' + ariaSort + '">'
+			+ '<button type="button" class="sort-button" data-action="sort" data-sort="' + esc(key) + '">'
+			+ esc(label) + '<span class="sort-indicator" aria-hidden="true">' + indicator + '</span></button></th>';
+	}
+
 	function applyFilters() {
 		if (!state) {
 			return;
@@ -1310,7 +1434,11 @@ const clientScript = `<script>
 			}
 			let statusMatch = true;
 			const projectStatuses = report ? report.projects.map((project) => projectStatus(report, project)) : [];
-			if (filter === 'attention') {
+			if (filter === 'ready') {
+				statusMatch = updateSelections(repo).length > 0;
+			} else if (filter === 'blocked') {
+				statusMatch = Boolean(report && report.findings.some((finding) => finding.status === 'blocked'));
+			} else if (filter === 'attention') {
 				statusMatch =
 					attention ||
 					projectStatuses.some((projectStatusValue) => ['updates', 'review', 'error'].includes(projectStatusValue));
@@ -1332,7 +1460,7 @@ const clientScript = `<script>
 			].join(' ').toLowerCase();
 			return text.includes(query);
 		});
-		visible.sort((left, right) => left.name.localeCompare(right.name));
+		visible.sort(compareRepositories);
 		return visible;
 	}
 
@@ -1616,12 +1744,11 @@ const clientScript = `<script>
 			+ '<td><div class="repo-status-cell">' + repositoryStatusHtml(report, status, activity, repo.busy) + '</div></td>'
 			+ '<td class="num-cell">' + numberCell(updates) + '</td>'
 			+ '<td class="num-cell attention-cell">' + attentionCell(review, problems) + '</td>'
-			+ '<td class="release-cell">' + releaseCell(repo) + '</td>'
-			+ '<td>' + branchCell(repo) + '</td>'
-			+ '<td class="git-cell">' + gitStatusCell(repo) + '</td>'
-			+ '<td>' + (report && report.checks !== 'none' ? esc(report.checks) : '<span class="muted">—</span>') + '</td>'
-			+ '<td><span class="wc-badge wc-' + workingCopy.kind + '" title="' + esc(workingCopy.title) + '">' + esc(workingCopy.label) + '</span></td>'
-			+ '<td class="row-detail-cell"><button type="button" data-action="details" data-repository="' + esc(repo.name) + '">Details</button></td></tr>';
+			+ '<td class="col-release release-cell">' + releaseCell(repo) + '</td>'
+			+ '<td class="col-branch">' + branchCell(repo) + '</td>'
+			+ '<td class="col-git git-cell">' + gitStatusCell(repo) + '</td>'
+			+ '<td class="col-ci">' + (report && report.checks !== 'none' ? esc(report.checks) : '<span class="muted">—</span>') + '</td>'
+			+ '<td class="col-working-copy"><span class="wc-badge wc-' + workingCopy.kind + '" title="' + esc(workingCopy.title) + '">' + esc(workingCopy.label) + '</span></td></tr>';
 	}
 
 	function renderProjectRow(repo, project) {
@@ -1642,12 +1769,11 @@ const clientScript = `<script>
 			+ '<td title="' + esc(title) + '">' + repositoryStatusHtml(report, status, '', false) + '</td>'
 			+ '<td class="num-cell">' + numberCell(updates) + '</td>'
 			+ '<td class="num-cell attention-cell">' + attentionCell(review, problems) + '</td>'
-			+ '<td><span class="muted">—</span></td>'
-			+ '<td><span class="muted">—</span></td>'
-			+ '<td><span class="muted">—</span></td>'
-			+ '<td><span class="muted">—</span></td>'
-			+ '<td><span class="muted">—</span></td>'
-			+ '<td class="row-detail-cell"><button type="button" data-action="details" data-repository="' + esc(repo.name) + '">Details</button></td></tr>';
+			+ '<td class="col-release"><span class="muted">—</span></td>'
+			+ '<td class="col-branch"><span class="muted">—</span></td>'
+			+ '<td class="col-git"><span class="muted">—</span></td>'
+			+ '<td class="col-ci"><span class="muted">—</span></td>'
+			+ '<td class="col-working-copy"><span class="muted">—</span></td></tr>';
 	}
 
 	function projectRows(repo) {
@@ -1747,14 +1873,35 @@ const clientScript = `<script>
 			return;
 		}
 		const scrollY = window.scrollY;
+		const hiddenClass = columnKeys.filter((key) => hiddenColumns.has(key)).map((key) => ' hide-' + key).join('');
+		const header = '<tr><th class="select-cell"><span class="visually-hidden">Select</span></th>'
+			+ sortHeader('Repository / Project', 'name', '')
+			+ sortHeader('Status', 'status', '')
+			+ sortHeader('Updates', 'updates', 'num-cell')
+			+ sortHeader('Attention', 'attention', 'num-cell attention-cell')
+			+ sortHeader('Release', 'release', 'col-release')
+			+ sortHeader('Branch', 'branch', 'col-branch')
+			+ sortHeader('Git status', 'git', 'col-git')
+			+ sortHeader('CI', 'ci', 'col-ci')
+			+ sortHeader('Working copy', 'workingCopy', 'col-working-copy')
+			+ '</tr>';
 		replaceContainerHtml(
 			repositoriesEl,
 			visible.length
-				? '<div class="repo-table-scroll"><table class="repo-table"><thead><tr><th class="select-cell"><span class="visually-hidden">Select</span></th><th>Repository / Project</th><th>Status</th><th class="num-cell">Updates</th><th class="num-cell attention-cell">Attention</th><th>Release</th><th>Branch</th><th>Git status</th><th>CI</th><th>Working copy</th><th><span class="visually-hidden">Actions</span></th></tr></thead><tbody>'
+				? '<div class="repo-table-scroll"><table class="repo-table' + hiddenClass + '"><thead>' + header + '</thead><tbody>'
 					+ visible.map((repo) => renderRepositoryRow(repo) + projectRows(repo)).join('')
 					+ '</tbody></table></div>'
 				: '<p class="muted">No repositories match the current filters.</p>',
 		);
+		if (repositoryCountEl) {
+			repositoryCountEl.textContent = 'Showing ' + visible.length + ' of ' + state.repositories.length + ' repositories';
+		}
+		if (clearFiltersButton) {
+			const active = hasActiveFilters();
+			clearFiltersButton.hidden = !active;
+			clearFiltersButton.disabled = !active;
+		}
+		syncMetricFilterStates();
 		window.scrollTo(0, scrollY);
 	}
 
@@ -1866,34 +2013,40 @@ const clientScript = `<script>
 		const active = activeJobs();
 		if (active.length === 0) {
 			operationProgressEl.hidden = true;
-			operationProgressEl.innerHTML = '';
+			replaceContainerHtml(operationProgressEl, '');
 			return;
 		}
 		const now = Date.now();
 		operationProgressEl.hidden = false;
-		operationProgressEl.innerHTML = active.map((job) => {
-			const total = Math.max(1, job.progress.total || job.repositoryNames.length || 1);
-			const completed = job.progress.completed || 0;
-			const percent = Math.min(100, Math.round((completed / total) * 100));
-			const activeNames = job.progress.active || [];
-			const started = Date.parse(job.startedAt || job.createdAt) || now;
-			const elapsed = now - started;
-			const liveOutput = job.kind === 'update' && Array.isArray(job.logs) ? job.logs.slice(-10) : [];
-			const detail = liveOutput.length
-				? '<pre class="operation-output" aria-label="Live command output">' + esc(liveOutput.join('\\n')) + '</pre>'
-				: '<p>' + (activeNames.length && job.kind === 'refresh' ? 'Currently scanning: ' + esc(activeNames.join(', ')) : esc(job.message || jobStatusLabels[job.status])) + '</p>';
-			return '<div class="operation-row">'
-				+ '<div class="operation-head"><div class="operation-title"><strong>' + esc(job.label) + '</strong><span class="status status-' + esc(job.status) + '">' + esc(jobStatusLabels[job.status]) + '</span></div>'
-				+ '<div class="operation-meta">'
-				+ '<span class="muted">' + completed + ' / ' + total + ' repositories · ' + percent + '%</span>'
-				+ '<span class="muted">Elapsed <span class="elapsed" data-started="' + started + '">' + esc(formatElapsed(elapsed)) + '</span></span>'
-				+ '<span class="muted">ETA <span class="eta" data-started="' + started + '" data-completed="' + completed + '" data-total="' + total + '">' + esc(formatEta(elapsed, completed, total)) + '</span></span>'
-				+ '</div>'
-				+ '<button type="button" class="danger" data-action="cancel-job" data-job="' + esc(job.id) + '">Cancel</button></div>'
-				+ '<progress max="' + total + '" value="' + Math.min(completed, total) + '" aria-label="' + esc(job.label) + ' progress"></progress>'
-				+ detail
-				+ '</div>';
-		}).join('');
+		replaceContainerHtml(
+			operationProgressEl,
+			active.map((job) => {
+				const total = Math.max(1, job.progress.total || job.repositoryNames.length || 1);
+				const completed = job.progress.completed || 0;
+				const percent = Math.min(100, Math.round((completed / total) * 100));
+				const activeNames = job.progress.active || [];
+				const started = Date.parse(job.startedAt || job.createdAt) || now;
+				const elapsed = now - started;
+				const liveOutput = job.kind === 'update' && Array.isArray(job.logs) ? job.logs.slice(-10) : [];
+				const detail = liveOutput.length
+					? '<pre class="operation-output" aria-label="Live command output">' + esc(liveOutput.join('\\n')) + '</pre>'
+					: '<p>' + (activeNames.length && job.kind === 'refresh' ? 'Currently scanning: ' + esc(activeNames.join(', ')) : esc(job.message || jobStatusLabels[job.status])) + '</p>';
+				const detailKey = 'operation:' + job.id;
+				return '<div class="operation-row">'
+					+ '<div class="operation-head"><div class="operation-title"><strong>' + esc(job.label) + '</strong><span class="status status-' + esc(job.status) + '">' + esc(jobStatusLabels[job.status]) + '</span></div>'
+					+ '<progress max="' + total + '" value="' + Math.min(completed, total) + '" aria-label="' + esc(job.label) + ' progress"></progress>'
+					+ '<div class="operation-meta">'
+					+ '<span class="muted">' + completed + ' / ' + total + ' repositories · ' + percent + '%</span>'
+					+ '<span class="muted">Elapsed <span class="elapsed" data-started="' + started + '">' + esc(formatElapsed(elapsed)) + '</span></span>'
+					+ '<span class="muted">ETA <span class="eta" data-started="' + started + '" data-completed="' + completed + '" data-total="' + total + '">' + esc(formatEta(elapsed, completed, total)) + '</span></span>'
+					+ '</div>'
+					+ '<button type="button" class="danger" data-action="cancel-job" data-job="' + esc(job.id) + '">Cancel</button></div>'
+					+ '<details class="operation-details" data-detail-key="' + esc(detailKey) + '"><summary data-detail-key="' + esc(detailKey) + '">Details</summary>'
+					+ detail
+					+ '</details>'
+					+ '</div>';
+			}).join(''),
+		);
 	}
 
 	function syncSelection() {
@@ -1923,6 +2076,9 @@ const clientScript = `<script>
 			selectFleet.disabled = allSelectable.length === 0;
 		}
 		const list = selectedList();
+		if (toolbarEl) {
+			toolbarEl.hidden = list.length === 0;
+		}
 		const visibleNames = visibleRepositoryNames();
 		const hiddenSelected = list.filter((item) => !visibleNames.has(item.repository)).length;
 		const eligibleUpdates = selectedEligibleUpdates();
@@ -2013,21 +2169,65 @@ const clientScript = `<script>
 	function renderMetrics() {
 		const reports = state.repositories.map((repo) => repo.report).filter(Boolean);
 		const findings = reports.flatMap((report) => report.findings);
-		const activeRepositories = activeJobs().reduce((count, job) => count + (job.progress.active || []).length, 0);
 		const values = {
 			repositories: state.repositories.length,
+			ready: updateSelections().length,
 			updates: findings.filter((finding) => finding.status === 'update').length,
 			review: findings.filter((finding) => finding.status === 'manual' || finding.status === 'unsupported').length,
 			blocked: findings.filter((finding) => finding.status === 'blocked').length,
 			errors: reports.filter((report) => report.status === 'error').length,
-			active: activeRepositories,
+			gitBlocked: state.repositories.filter((repo) => repo.git && !repo.git.ready).length,
 		};
 		document.querySelector('#metric-repositories').textContent = String(values.repositories);
+		document.querySelector('#metric-ready').textContent = String(values.ready);
 		document.querySelector('#metric-updates').textContent = String(values.updates);
 		document.querySelector('#metric-review').textContent = String(values.review);
 		document.querySelector('#metric-blocked').textContent = String(values.blocked);
 		document.querySelector('#metric-errors').textContent = String(values.errors);
-		document.querySelector('#metric-active').textContent = String(values.active);
+		document.querySelector('#metric-git-blocked').textContent = String(values.gitBlocked);
+	}
+
+	function syncMetricFilterStates() {
+		if (!state || typeof document.querySelectorAll !== 'function') {
+			return;
+		}
+		const query = (searchInput.value || '').trim();
+		const status = statusFilter.value;
+		const git = gitStatusFilter ? gitStatusFilter.value : 'all';
+		for (const button of document.querySelectorAll('button[data-metric]')) {
+			const metric = button.dataset ? button.dataset.metric : '';
+			let pressed = false;
+			if (!query) {
+				if (metric === 'all') {
+					pressed = status === 'all' && git === 'all';
+				} else if (metric === 'git') {
+					pressed = status === 'all' && git === 'attention';
+				} else if (metric === 'ready' || metric === 'updates' || metric === 'review' || metric === 'blocked' || metric === 'errors') {
+					pressed = git === 'all' && status === metric;
+				}
+			}
+			button.setAttribute('aria-pressed', String(pressed));
+		}
+	}
+
+	function applyMetricFilter(metric) {
+		if (!state) {
+			return;
+		}
+		searchInput.value = '';
+		if (metric === 'git') {
+			statusFilter.value = 'all';
+			if (gitStatusFilter) {
+				gitStatusFilter.value = 'attention';
+			}
+		} else {
+			const allowed = ['ready', 'updates', 'review', 'blocked', 'errors'];
+			statusFilter.value = allowed.includes(metric) ? metric : 'all';
+			if (gitStatusFilter) {
+				gitStatusFilter.value = 'all';
+			}
+		}
+		handleFiltersChanged();
 	}
 
 	function render() {
@@ -2450,6 +2650,35 @@ const clientScript = `<script>
 	});
 	statusFilter.addEventListener('change', handleFiltersChanged);
 	gitStatusFilter.addEventListener('change', handleFiltersChanged);
+	overviewEl.addEventListener('click', (event) => {
+		const target = event.target instanceof Element ? event.target.closest('button[data-metric]') : null;
+		if (target && target.dataset.metric) {
+			applyMetricFilter(target.dataset.metric);
+		}
+	});
+	clearFiltersButton.addEventListener('click', () => {
+		searchInput.value = '';
+		statusFilter.value = 'all';
+		if (gitStatusFilter) {
+			gitStatusFilter.value = 'all';
+		}
+		handleFiltersChanged();
+		searchInput.focus();
+	});
+	columnPicker.addEventListener('change', (event) => {
+		const target = event.target;
+		if (!target || !target.dataset || !target.dataset.column) {
+			return;
+		}
+		if (target.checked) {
+			hiddenColumns.delete(target.dataset.column);
+		} else {
+			hiddenColumns.add(target.dataset.column);
+		}
+		persistHiddenColumnsPreference();
+		renderRepositories();
+		syncSelection();
+	});
 	modalCancel.addEventListener('click', closeModal);
 	modalConfirm.addEventListener('click', () => {
 		void confirmModal();
@@ -2522,6 +2751,10 @@ const clientScript = `<script>
 		}
 		const action = target.dataset.action;
 		const repoName = target.dataset.repository;
+		if (action === 'sort' && target.dataset.sort) {
+			setSort(target.dataset.sort);
+			return;
+		}
 		if ((action === 'cancel-job' || action === 'retry-job') && target.dataset.job) {
 			if (action === 'cancel-job') {
 				void cancelJob(target.dataset.job);
@@ -2677,19 +2910,18 @@ export function renderWebDashboard(token: string): string {
 	</div>
 </header>
 <section class="overview" aria-label="Overview">
-	<span class="metric"><span class="metric-label">Repositories</span><strong id="metric-repositories" class="metric-count">0</strong></span>
-	<span class="metric"><span class="metric-label">Compatible updates</span><strong id="metric-updates" class="metric-count">0</strong></span>
-	<span class="metric"><span class="metric-label">Manual review</span><strong id="metric-review" class="metric-count">0</strong></span>
-	<span class="metric"><span class="metric-label">Waiting for compatibility</span><strong id="metric-blocked" class="metric-count">0</strong></span>
-	<span class="metric"><span class="metric-label">Scan errors</span><strong id="metric-errors" class="metric-count">0</strong></span>
-	<span class="metric"><span class="metric-label">Active repositories</span><strong id="metric-active" class="metric-count">0</strong></span>
+	<button type="button" class="metric" data-metric="all" aria-pressed="true"><span class="metric-label">Repositories</span><strong id="metric-repositories" class="metric-count">0</strong></button>
+	<button type="button" class="metric" data-metric="ready" aria-pressed="false"><span class="metric-label">Ready to update</span><strong id="metric-ready" class="metric-count">0</strong></button>
+	<button type="button" class="metric" data-metric="updates" aria-pressed="false"><span class="metric-label">Compatible updates</span><strong id="metric-updates" class="metric-count">0</strong></button>
+	<button type="button" class="metric" data-metric="review" aria-pressed="false"><span class="metric-label">Manual review</span><strong id="metric-review" class="metric-count">0</strong></button>
+	<button type="button" class="metric" data-metric="blocked" aria-pressed="false"><span class="metric-label">Waiting for compatibility</span><strong id="metric-blocked" class="metric-count">0</strong></button>
+	<button type="button" class="metric" data-metric="errors" aria-pressed="false"><span class="metric-label">Scan errors</span><strong id="metric-errors" class="metric-count">0</strong></button>
+	<button type="button" class="metric" data-metric="git" aria-pressed="false"><span class="metric-label">Git blocked</span><strong id="metric-git-blocked" class="metric-count">0</strong></button>
 </section>
 <div class="toolbar-slot">
-<section class="toolbar" aria-label="Update selection">
+<section class="toolbar" aria-label="Update selection" hidden>
 	<div class="selection-row">
 		<div class="selection-summary">
-			<label><input type="checkbox" id="select-all-updates" disabled> <span id="select-all-label">Select all</span></label>
-			<button type="button" id="select-whole-fleet" hidden disabled>Select whole fleet</button>
 			<span id="selection-count" role="status" aria-live="polite">0 selected</span>
 		</div>
 		<details id="selection-details" class="selection-details" hidden>
@@ -2713,9 +2945,11 @@ export function renderWebDashboard(token: string): string {
 	</label>
 	<label class="filter-field"><span>Status</span><select id="repo-status">
 		<option value="all">All repositories</option>
+		<option value="ready">Ready to update</option>
 		<option value="attention">Requiring attention</option>
 		<option value="updates">Updates available</option>
 		<option value="review">Needs review</option>
+		<option value="blocked">Waiting for compatibility</option>
 		<option value="error">Scan errors</option>
 		<option value="clean">Up to date</option>
 		<option value="unsupported">No npm/pnpm project</option>
@@ -2733,6 +2967,22 @@ export function renderWebDashboard(token: string): string {
 	</select></label>
 	<label class="toggle-label"><input type="checkbox" id="show-inactive"> <span>Show skipped and unsupported repositories <span id="hidden-repository-count" class="muted"></span></span></label>
 </section>
+<div class="result-bar">
+	<label class="select-all-control"><input type="checkbox" id="select-all-updates" disabled> <span id="select-all-label">Select all</span></label>
+	<span id="repository-result-count" role="status" aria-live="polite">Showing 0 of 0 repositories</span>
+	<button type="button" id="clear-filters" hidden disabled>Clear filters</button>
+	<button type="button" id="select-whole-fleet" hidden disabled>Select whole fleet</button>
+	<details id="column-picker" class="column-picker">
+		<summary>Columns</summary>
+		<div class="column-menu" role="group" aria-label="Visible repository columns">
+			<label><input type="checkbox" data-column="release" checked> Release</label>
+			<label><input type="checkbox" data-column="branch" checked> Branch</label>
+			<label><input type="checkbox" data-column="git" checked> Git status</label>
+			<label><input type="checkbox" data-column="ci" checked> CI</label>
+			<label><input type="checkbox" data-column="workingCopy" checked> Working copy</label>
+		</div>
+	</details>
+</div>
 <section id="operation-progress" class="operation-progress" role="status" aria-live="polite" hidden></section>
 <div id="notice" class="notice" role="status" aria-live="polite"></div>
 <section class="repositories-section" aria-labelledby="repositories-title">

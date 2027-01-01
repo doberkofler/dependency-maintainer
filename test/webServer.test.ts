@@ -1205,8 +1205,14 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(html, /<summary id="selection-summary"><\/summary>/);
 	assert.match(html, /\.repo-table thead th \{ position: sticky; top: 0;/);
 	assert.match(html, /body\.has-selection \.toolbar \{ position: fixed;/);
-	assert.match(html, /<th class="num-cell">Updates<\/th><th class="num-cell attention-cell">Attention<\/th><th>Release<\/th>/);
-	assert.match(html, /<th>Branch<\/th><th>Git status<\/th><th>CI<\/th><th>Working copy<\/th>/);
+	assert.match(html, /<button type="button" class="metric" data-metric="ready"/);
+	assert.match(html, /id="metric-git-blocked"/);
+	assert.match(html, /id="repository-result-count"/);
+	assert.match(html, /id="clear-filters"/);
+	assert.match(html, /id="column-picker"/);
+	assert.match(html, /<section class="toolbar" aria-label="Update selection" hidden>/);
+	assert.match(html, /sortHeader\('Repository \/ Project', 'name'/);
+	assert.match(html, /sortHeader\('Updates', 'updates', 'num-cell'\)/);
 	assert.doesNotMatch(html, /<th class="num-cell">Review<\/th>/);
 	assert.doesNotMatch(html, /<th class="num-cell">Problems<\/th>/);
 	assert.doesNotMatch(html, /\.toolbar \{ position: sticky;/);
@@ -1271,7 +1277,10 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 			'setShowLinked: function(value) { showLinked = value; }, ' +
 			'renderProgress: function(job) { state = {repositories: [], jobs: [job]}; renderOperationProgress(); return operationProgressEl.innerHTML; }, ' +
 			'acceptJob: function(currentJobs, incomingJob) { state = {repositories: [], jobs: currentJobs}; acceptQueuedJob({job: incomingJob}); return state.jobs; }, ' +
-			'renderMetrics: function(jobs) { state = {repositories: [], jobs: jobs}; renderMetrics(); return document.querySelector("#metric-active").textContent; }, ' +
+			'renderMetricsFor: function(repos, jobs) { state = {repositories: repos, jobs: jobs || []}; renderMetrics(); return {repositories: document.querySelector("#metric-repositories").textContent, ready: document.querySelector("#metric-ready").textContent, updates: document.querySelector("#metric-updates").textContent, review: document.querySelector("#metric-review").textContent, blocked: document.querySelector("#metric-blocked").textContent, errors: document.querySelector("#metric-errors").textContent, gitBlocked: document.querySelector("#metric-git-blocked").textContent}; }, ' +
+			'sortRepositories: function(repos, key, direction) { state = {repositories: repos, jobs: []}; statusFilter.value = "all"; gitStatusFilter.value = "all"; searchInput.value = ""; sortKey = key; sortDirection = direction; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
+			'renderTable: function(repos, hidden) { state = {repositories: repos, jobs: []}; statusFilter.value = "all"; gitStatusFilter.value = "all"; searchInput.value = ""; sortKey = "name"; sortDirection = "asc"; hiddenColumns = new Set(hidden || []); renderRepositories(); return {html: repositoriesEl.innerHTML, count: repositoryCountEl.textContent, clearHidden: clearFiltersButton.hidden}; }, ' +
+			'applyMetricFilterFor: function(repos, metric) { state = {repositories: repos, jobs: []}; statusFilter.value = "all"; gitStatusFilter.value = "all"; searchInput.value = ""; applyMetricFilter(metric); return {visible: (applyFilters() || []).map(function(repo) { return repo.name; }), status: statusFilter.value, git: gitStatusFilter.value, count: repositoryCountEl.textContent, clearHidden: clearFiltersButton.hidden}; }, ' +
 			'confirmUpdate: function(repos, selections) { state = {repositories: repos, jobs: []}; openUpdateConfirmation(selections); return {title: modalTitle.textContent, body: modalBody.innerHTML, hidden: modal.hidden}; }, ' +
 			'runScopedSelection: function(repos, filter, query, mode) { state = {repositories: repos, jobs: []}; selected = new Map(); statusFilter.value = filter || "all"; gitStatusFilter.value = "all"; searchInput.value = query || ""; handleFiltersChanged(); if (mode === "visible") { selectAll.checked = true; setVisibleFindingsSelection(true); } else if (mode === "fleet") { selectWholeFleet(); } else if (mode === "compatible") { selectCompatibleInView(); } syncSelection(); return {selected: selectedList().map(function(item) { return item.repository + ":" + item.id; }), visible: (applyFilters() || []).map(function(repo) { return repo.name; }), updateAll: updateAll.textContent, updateAllDisabled: updateAll.disabled, updateFleet: updateFleet.textContent, updateFleetHidden: updateFleet.hidden, updateFleetDisabled: updateFleet.disabled, selectAllChecked: selectAll.checked, selectFleetHidden: selectFleet.hidden, selectAllLabel: selectAllLabel.textContent, count: selectionCount.textContent, visibleUpdateCount: visibleUpdateSelections().length, fleetUpdateCount: updateSelections().length}; }, ' +
 			'changeFilter: function(query) { searchInput.value = query || ""; statusFilter.value = "all"; gitStatusFilter.value = "all"; handleFiltersChanged(); return selectedList().map(function(item) { return item.repository + ":" + item.id; }); }, ' +
@@ -1345,7 +1354,24 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 					currentJobs: readonly unknown[],
 					incomingJob: unknown,
 				) => {id: string; status: string; message: string; progress: {completed: number}}[];
-				renderMetrics: (jobs: readonly unknown[]) => string;
+				renderMetricsFor: (
+					repos: readonly unknown[],
+					jobs?: readonly unknown[],
+				) => {
+					repositories: string;
+					ready: string;
+					updates: string;
+					review: string;
+					blocked: string;
+					errors: string;
+					gitBlocked: string;
+				};
+				sortRepositories: (repos: readonly unknown[], key: string, direction: string) => string[];
+				renderTable: (repos: readonly unknown[], hidden?: readonly string[]) => {html: string; count: string; clearHidden: boolean};
+				applyMetricFilterFor: (
+					repos: readonly unknown[],
+					metric: string,
+				) => {visible: string[]; status: string; git: string; count: string; clearHidden: boolean};
 				confirmUpdate: (
 					repos: readonly unknown[],
 					selections: readonly {repository: string; id: string; target: string}[],
@@ -1481,7 +1507,12 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(rowHtml, /class="repository-row" data-repository="sample"/);
 	assert.match(rowHtml, /class="repo-select"/);
 	assert.match(rowHtml, /data-action="details" data-repository="sample"/);
-	assert.match(rowHtml, />Details<\/button>/);
+	assert.doesNotMatch(rowHtml, />Details<\/button>/);
+	assert.match(rowHtml, /class="col-release release-cell"/);
+	assert.match(rowHtml, /class="col-branch"/);
+	assert.match(rowHtml, /class="col-git git-cell"/);
+	assert.match(rowHtml, /class="col-ci"/);
+	assert.match(rowHtml, /class="col-working-copy"/);
 	assert.match(rowHtml, /wc-discovered/);
 	assert.match(rowHtml, /Scan incomplete/);
 	assert.match(
@@ -1503,7 +1534,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	});
 	assert.match(
 		releaseRowHtml,
-		/class="release-cell"><a href="https:\/\/github\.example\/release" target="_blank" rel="noreferrer" title="v1\.2\.3">v1\.2\.3<\/a><span class="release-commits"><a href="https:\/\/github\.example\/compare\/v1\.2\.3\.\.\.main" target="_blank" rel="noreferrer" title="4 commits since v1\.2\.3">\+4<\/a><\/span><\/td>/,
+		/class="col-release release-cell"><a href="https:\/\/github\.example\/release" target="_blank" rel="noreferrer" title="v1\.2\.3">v1\.2\.3<\/a><span class="release-commits"><a href="https:\/\/github\.example\/compare\/v1\.2\.3\.\.\.main" target="_blank" rel="noreferrer" title="4 commits since v1\.2\.3">\+4<\/a><\/span><\/td>/,
 	);
 	const longReleaseRowHtml = dashboardTest.renderRepositoryRow({
 		...dashboardRepo,
@@ -1561,7 +1592,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(blockedRowHtml, /class="git-status git-status-blocked"[^>]*>1 unpushed<\/span>/);
 	assert.match(blockedRowHtml, /title="Branch main has 1 unpushed commit relative to origin/);
 	assert.match(blockedRowHtml, /Push or reconcile it first\."/);
-	assert.match(blockedRowHtml, /<td>main<\/td><td class="git-cell">/);
+	assert.match(blockedRowHtml, /<td class="col-branch">main<\/td><td class="col-git git-cell">/);
 	assert.match(blockedRowHtml, /class="repo-select" disabled/);
 	assert.equal(dashboardTest.updateSelections(blockedRepo), 0);
 	const untrackedGit = {
@@ -2184,6 +2215,8 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(progressHtml, /ETA <span class="eta"[^>]*data-completed="1" data-total="2">1[23]s<\/span>/);
 	assert.match(progressHtml, /Currently scanning: beta/);
 	assert.match(progressHtml, /data-action="cancel-job"/);
+	assert.match(progressHtml, /<details class="operation-details" data-detail-key="operation:job-1">/);
+	assert.match(progressHtml, /<progress max="2" value="1"/);
 	const updateProgressHtml = dashboardTest.renderProgress({
 		...progressJob,
 		kind: 'update',
@@ -2214,15 +2247,89 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 		progress: {completed: 2, total: 2, current: null, active: []},
 		message: 'Refreshed 2 repository(ies).',
 	};
-	assert.equal(dashboardTest.renderMetrics([progressJob]), '1');
-	assert.equal(
-		dashboardTest.renderMetrics([
-			progressJob,
-			{...progressJob, id: 'job-3', progress: {completed: 3, total: 5, current: 'gamma', active: ['gamma', 'delta']}},
-		]),
-		'3',
+	const alphaReadyRepo = {
+		...dashboardRepo,
+		name: 'alpha-ready',
+		report: {...dashboardRepo.report, status: 'updates', problems: [], findings: [update('pkg-a')]},
+	};
+	const betaGitBlockedRepo = {
+		...dashboardRepo,
+		name: 'beta-git-blocked',
+		git: blockedGit,
+		report: {...dashboardRepo.report, status: 'updates', problems: [], findings: [update('pkg-b')]},
+	};
+	const gammaReviewRepo = {
+		...dashboardRepo,
+		name: 'gamma-review',
+		report: {...dashboardRepo.report, status: 'review', problems: [], findings: [manual]},
+	};
+	const deltaWaitingRepo = {
+		...dashboardRepo,
+		name: 'delta-waiting',
+		report: {
+			...dashboardRepo.report,
+			status: 'clean',
+			problems: [],
+			findings: [{...update('pkg-waiting'), status: 'blocked', target: '2.0.0'}],
+		},
+	};
+	const epsilonErrorRepo = {
+		...dashboardRepo,
+		name: 'epsilon-error',
+		report: {...dashboardRepo.report, status: 'error', problems: [], findings: []},
+	};
+	const metricRepos = [alphaReadyRepo, betaGitBlockedRepo, gammaReviewRepo, deltaWaitingRepo, epsilonErrorRepo];
+	const metrics = dashboardTest.renderMetricsFor(metricRepos, [progressJob]);
+	assert.deepEqual(
+		{...metrics},
+		{
+			repositories: '5',
+			ready: '1',
+			updates: '2',
+			review: '1',
+			blocked: '1',
+			errors: '1',
+			gitBlocked: '1',
+		},
 	);
-	assert.equal(dashboardTest.renderMetrics([finishedJob]), '0');
+	const table = dashboardTest.renderTable(metricRepos, ['release', 'git']);
+	assert.equal(table.count, 'Showing 5 of 5 repositories');
+	assert.equal(table.clearHidden, true);
+	assert.match(table.html, /<table class="repo-table hide-release hide-git">/);
+	assert.match(
+		table.html,
+		/aria-sort="ascending"><button type="button" class="sort-button" data-action="sort" data-sort="name">Repository \/ Project<span class="sort-indicator" aria-hidden="true">↑<\/span>/,
+	);
+	assert.match(table.html, /class="sort-button" data-action="sort" data-sort="updates"/);
+	assert.doesNotMatch(table.html, />Details<\/button>/);
+	const readyMetric = dashboardTest.applyMetricFilterFor(metricRepos, 'ready');
+	assert.deepEqual([...readyMetric.visible], ['alpha-ready']);
+	assert.equal(readyMetric.status, 'ready');
+	assert.equal(readyMetric.git, 'all');
+	assert.equal(readyMetric.count, 'Showing 1 of 5 repositories');
+	assert.equal(readyMetric.clearHidden, false);
+	const gitMetric = dashboardTest.applyMetricFilterFor(metricRepos, 'git');
+	assert.deepEqual([...gitMetric.visible], ['beta-git-blocked']);
+	assert.equal(gitMetric.status, 'all');
+	assert.equal(gitMetric.git, 'attention');
+	const allMetric = dashboardTest.applyMetricFilterFor(metricRepos, 'all');
+	assert.deepEqual([...allMetric.visible], ['alpha-ready', 'beta-git-blocked', 'delta-waiting', 'epsilon-error', 'gamma-review']);
+	assert.equal(allMetric.count, 'Showing 5 of 5 repositories');
+	assert.equal(allMetric.clearHidden, true);
+	const zetaTwo = {
+		...dashboardRepo,
+		name: 'zeta-two',
+		report: report('zeta-two', [update('pkg-one'), update('pkg-two')]),
+	};
+	const alphaOne = {
+		...dashboardRepo,
+		name: 'alpha-one',
+		report: report('alpha-one', [update('pkg-one')]),
+	};
+	assert.deepEqual([...dashboardTest.sortRepositories([zetaTwo, alphaOne], 'name', 'asc')], ['alpha-one', 'zeta-two']);
+	assert.deepEqual([...dashboardTest.sortRepositories([zetaTwo, alphaOne], 'name', 'desc')], ['zeta-two', 'alpha-one']);
+	assert.deepEqual([...dashboardTest.sortRepositories([zetaTwo, alphaOne], 'updates', 'desc')], ['zeta-two', 'alpha-one']);
+	assert.deepEqual([...dashboardTest.sortRepositories([zetaTwo, alphaOne], 'updates', 'asc')], ['alpha-one', 'zeta-two']);
 	const cancelledJob = {...finishedJob, id: 'job-4', status: 'cancelled', message: 'Cancelled.'};
 	const staleCancelResponse = {...progressJob, id: 'job-4', message: 'Cancelling...'};
 	const afterStaleCancel = dashboardTest.acceptJob([cancelledJob], staleCancelResponse);
