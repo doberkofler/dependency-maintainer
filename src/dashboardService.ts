@@ -626,7 +626,9 @@ export class DashboardService {
 		if (workingCopy === null || !workingCopy.ready) {
 			return null;
 		}
-		return this.dependencies.readiness(workingCopy.path, signal);
+		return this.dependencies.readiness(workingCopy.path, signal, {
+			gitConfig: authorization(state.repository, this.token),
+		});
 	}
 
 	private async scanOne(name: string, signal: AbortSignal): Promise<FleetRepository> {

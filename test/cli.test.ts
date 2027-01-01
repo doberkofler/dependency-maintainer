@@ -236,6 +236,20 @@ test('--apply requires a clean synchronized Git checkout and refuses collateral 
 	assert.match(unsynchronized.stderr, /is not synchronized with origin\/main/);
 	await exec('git', ['reset', '--hard', 'origin/main'], {cwd: root});
 
+	const other = join(await temporary(context), 'clone');
+	await exec('git', ['clone', '-b', 'main', remote, other]);
+	await exec('git', ['config', 'user.name', 'Fixture'], {cwd: other});
+	await exec('git', ['config', 'user.email', 'fixture@example.com'], {cwd: other});
+	await writeFile(join(other, 'README.md'), 'remote change\n');
+	await exec('git', ['add', 'README.md'], {cwd: other});
+	await exec('git', ['commit', '-m', 'remote change'], {cwd: other});
+	await exec('git', ['push'], {cwd: other});
+	const stale = await update();
+	assert.equal(stale.code, 1);
+	assert.match(stale.stderr, /is not synchronized with origin\/main/);
+	assert.match(stale.stderr, /1 commit behind origin\/main/);
+	await exec('git', ['reset', '--hard', 'origin/main'], {cwd: root});
+
 	await mkdir(join(root, '.dependency-maintainer.lock'));
 	const locked = await update();
 	assert.equal(locked.code, 1);

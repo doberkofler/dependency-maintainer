@@ -183,7 +183,7 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .repositories-section { margin-top: 2px; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; margin: 0 0 10px; }
 .repo-table-scroll { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
-.repo-table { width: 100%; min-width: 940px; border-collapse: separate; border-spacing: 0; font-size: .8rem; }
+.repo-table { width: 100%; min-width: 1080px; border-collapse: separate; border-spacing: 0; font-size: .8rem; }
 .repo-table th, .repo-table td { padding: 10px 12px; text-align: left; vertical-align: middle; border-top: 1px solid var(--line); white-space: nowrap; }
 .repo-table thead th { position: sticky; top: 0; z-index: 6; background: var(--surface-2); color: var(--muted); font-size: .67rem; font-weight: 650; letter-spacing: .055em; text-transform: uppercase; box-shadow: inset 0 -1px 0 var(--line); }
 .repo-table thead th:first-child { border-radius: 11px 0 0 0; }
@@ -245,7 +245,10 @@ progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .repository-detail > .repo-toolbar { padding-bottom: 2px; }
 .status { display: inline-flex; align-items: center; justify-content: center; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: .7rem; font-weight: 650; line-height: 1.45; white-space: nowrap; }
 .status-updates, .status-review, .status-git-blocked { color: var(--warn); background: var(--warn-soft); }
-.branch-sync { display: block; margin-top: 2px; color: var(--warn); font-size: .68rem; }
+.git-status { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: .68rem; font-weight: 650; white-space: nowrap; }
+.git-status-clean { color: var(--good); background: var(--good-soft); }
+.git-status-warn { color: var(--warn); background: var(--warn-soft); }
+.git-status-blocked { color: var(--bad); background: var(--bad-soft); }
 .repo-meta .git-warning { color: var(--warn); }
 .status-pending, .status-queued, .status-running { color: var(--accent); background: var(--accent-soft); }
 .status-clean, .status-succeeded { color: var(--good); background: var(--good-soft); }
@@ -410,6 +413,7 @@ const clientScript = `<script>
 	const modalCancel = document.querySelector('#modal-cancel');
 	const searchInput = document.querySelector('#repo-search');
 	const statusFilter = document.querySelector('#repo-status');
+	const gitStatusFilter = document.querySelector('#repo-git-status');
 	const selectAll = document.querySelector('#select-all-updates');
 	const selectCompatible = document.querySelector('#select-cli-compatible');
 	const selectionCount = document.querySelector('#selection-count');
@@ -750,12 +754,61 @@ const clientScript = `<script>
 		return [git.reason, git.suggestion].filter(Boolean).join(' ') || git.summary || 'Git working copy is not ready.';
 	}
 
-	function gitStatusHtml(repo) {
-		const git = repo && repo.git;
-		if (!git || git.ready || !repo.report || repo.report.status === 'skipped') {
-			return '';
+	function gitStatusTitle(git) {
+		const parts = [];
+		if (git.reason) {
+			parts.push(git.reason);
 		}
-		return '<span class="status status-git-blocked" title="' + esc(gitBlocker(repo)) + '">Update blocked: ' + esc(git.summary || 'Git not ready') + '</span>';
+		if (git.suggestion) {
+			parts.push(git.suggestion);
+		}
+		if (parts.length === 0 && git.untracked > 0) {
+			parts.push(git.untracked + (git.untracked === 1 ? ' untracked file' : ' untracked files') + '; updates leave untracked files untouched.');
+		}
+		if (parts.length === 0) {
+			parts.push('Working tree is clean and synchronized with ' + (git.upstream || 'the upstream branch') + '.');
+		}
+		return parts.join(' ');
+	}
+
+	function gitStatusCell(repo) {
+		const git = repo && repo.git;
+		if (!git) {
+			return '<span class="muted">—</span>';
+		}
+		const labels = [];
+		if (git.staged > 0) {
+			labels.push(git.staged + ' staged');
+		}
+		if (git.modified > 0) {
+			labels.push(git.modified + ' modified');
+		}
+		if (git.untracked > 0) {
+			labels.push(git.untracked + ' untracked');
+		}
+		if (git.state === 'not-git') {
+			labels.push('Not a Git checkout');
+		} else if (git.state === 'detached') {
+			labels.push('Detached HEAD');
+		} else if (git.state === 'no-upstream') {
+			labels.push('No upstream');
+		} else if (git.state === 'unavailable') {
+			if (labels.length === 0) {
+				labels.push(git.summary || 'Unavailable');
+			}
+		} else {
+			if (git.ahead > 0) {
+				labels.push(git.ahead + ' unpushed');
+			}
+			if (git.behind > 0) {
+				labels.push(git.behind + ' behind');
+			}
+		}
+		if (labels.length === 0) {
+			return '<span class="git-status git-status-clean" title="' + esc(gitStatusTitle(git)) + '">Clean</span>';
+		}
+		const tone = git.ready ? 'warn' : 'blocked';
+		return '<span class="git-status git-status-' + tone + '" title="' + esc(gitStatusTitle(git)) + '">' + esc(labels.join(' · ')) + '</span>';
 	}
 
 	function attentionCell(review, problems) {
@@ -788,19 +841,7 @@ const clientScript = `<script>
 
 	function branchCell(repo) {
 		const branch = repo.git && repo.git.branch ? repo.git.branch : repo.report && repo.report.defaultBranch;
-		if (!branch) {
-			return '<span class="muted">—</span>';
-		}
-		const detail = [];
-		if (repo.git && repo.git.upstream && !repo.git.ready) {
-			if (repo.git.ahead > 0) {
-				detail.push(repo.git.ahead + ' ahead');
-			}
-			if (repo.git.behind > 0) {
-				detail.push(repo.git.behind + ' behind');
-			}
-		}
-		return esc(branch) + (detail.length ? '<span class="branch-sync">' + esc(detail.join(' · ')) + '</span>' : '');
+		return branch ? esc(branch) : '<span class="muted">—</span>';
 	}
 
 	function activityLabel(repo) {
@@ -1046,12 +1087,45 @@ const clientScript = `<script>
 		return parts.join(' · ') || statusLabels[report.status];
 	}
 
+	function matchesGitFilter(repo, filter) {
+		if (!filter || filter === 'all') {
+			return true;
+		}
+		const git = repo && repo.git;
+		if (filter === 'attention') {
+			return Boolean(git && !git.ready);
+		}
+		if (!git) {
+			return false;
+		}
+		if (filter === 'untracked') {
+			return git.untracked > 0;
+		}
+		if (filter === 'uncommitted') {
+			return git.staged + git.modified > 0;
+		}
+		if (filter === 'unpushed') {
+			return git.ahead > 0;
+		}
+		if (filter === 'behind') {
+			return git.behind > 0;
+		}
+		if (filter === 'diverged') {
+			return git.ahead > 0 && git.behind > 0;
+		}
+		if (filter === 'clean') {
+			return git.ready && git.untracked === 0 && git.staged === 0 && git.modified === 0;
+		}
+		return true;
+	}
+
 	function applyFilters() {
 		if (!state) {
 			return;
 		}
 		const query = (searchInput.value || '').trim().toLowerCase();
 		const filter = statusFilter.value;
+		const gitFilter = gitStatusFilter ? gitStatusFilter.value : 'all';
 		const showInactiveRepositories = showInactive || filter === 'skipped' || filter === 'unsupported';
 		const visible = state.repositories.filter((repo) => {
 			const report = repo.report;
@@ -1069,7 +1143,7 @@ const clientScript = `<script>
 			} else if (filter !== 'all') {
 				statusMatch = status === filter || projectStatuses.includes(filter);
 			}
-			if (!statusMatch) {
+			if (!statusMatch || !matchesGitFilter(repo, gitFilter)) {
 				return false;
 			}
 			if (!query) {
@@ -1355,11 +1429,12 @@ const clientScript = `<script>
 		return '<tr class="repository-row" data-repository="' + esc(repo.name) + '">'
 			+ '<td class="select-cell">' + selector + '</td>'
 			+ '<th scope="row" class="repo-cell"><button type="button" class="repo-open" data-action="details" data-repository="' + esc(repo.name) + '">' + esc(repo.name) + '</button>' + projectToggle + tagHtml + '</th>'
-			+ '<td><div class="repo-status-cell">' + repositoryStatusHtml(report, status, activity, repo.busy) + gitStatusHtml(repo) + '</div></td>'
+			+ '<td><div class="repo-status-cell">' + repositoryStatusHtml(report, status, activity, repo.busy) + '</div></td>'
 			+ '<td class="num-cell">' + numberCell(updates) + '</td>'
 			+ '<td class="num-cell attention-cell">' + attentionCell(review, problems) + '</td>'
 			+ '<td class="release-cell">' + releaseCell(repo) + '</td>'
 			+ '<td>' + branchCell(repo) + '</td>'
+			+ '<td class="git-cell">' + gitStatusCell(repo) + '</td>'
 			+ '<td>' + (report && report.checks !== 'none' ? esc(report.checks) : '<span class="muted">—</span>') + '</td>'
 			+ '<td><span class="wc-badge wc-' + workingCopy.kind + '" title="' + esc(workingCopy.title) + '">' + esc(workingCopy.label) + '</span></td>'
 			+ '<td class="row-detail-cell"><button type="button" data-action="details" data-repository="' + esc(repo.name) + '">Details</button></td></tr>';
@@ -1383,6 +1458,7 @@ const clientScript = `<script>
 			+ '<td title="' + esc(title) + '">' + repositoryStatusHtml(report, status, '', false) + '</td>'
 			+ '<td class="num-cell">' + numberCell(updates) + '</td>'
 			+ '<td class="num-cell attention-cell">' + attentionCell(review, problems) + '</td>'
+			+ '<td><span class="muted">—</span></td>'
 			+ '<td><span class="muted">—</span></td>'
 			+ '<td><span class="muted">—</span></td>'
 			+ '<td><span class="muted">—</span></td>'
@@ -1447,7 +1523,7 @@ const clientScript = `<script>
 			? '<p class="repo-path"><button type="button" class="copy-path" data-action="copy-path" data-path="' + esc(repo.localPath) + '" title="Copy path" aria-label="Copy path ' + esc(repo.localPath) + '"><code>' + esc(repo.localPath) + '</code></button></p>'
 			: '';
 		return '<section class="repository-detail" data-repository="' + esc(repo.name) + '">'
-			+ '<div class="repo-detail-head"><div class="repo-heading">' + repositoryStatusHtml(report, status, activity, repo.busy) + gitStatusHtml(repo) + '</div>'
+			+ '<div class="repo-detail-head"><div class="repo-heading">' + repositoryStatusHtml(report, status, activity, repo.busy) + '</div>'
 			+ '<span class="repo-counts">' + esc(counts(repo)) + '</span></div>'
 			+ '<p class="repo-meta muted">' + meta.join(' · ') + '</p>'
 			+ urlLine
@@ -1487,7 +1563,7 @@ const clientScript = `<script>
 		}
 		const scrollY = window.scrollY;
 		repositoriesEl.innerHTML = visible.length
-			? '<div class="repo-table-scroll"><table class="repo-table"><thead><tr><th class="select-cell"><span class="visually-hidden">Select</span></th><th>Repository / Project</th><th>Status</th><th class="num-cell">Updates</th><th class="num-cell attention-cell">Attention</th><th>Release</th><th>Branch</th><th>CI</th><th>Working copy</th><th><span class="visually-hidden">Actions</span></th></tr></thead><tbody>'
+			? '<div class="repo-table-scroll"><table class="repo-table"><thead><tr><th class="select-cell"><span class="visually-hidden">Select</span></th><th>Repository / Project</th><th>Status</th><th class="num-cell">Updates</th><th class="num-cell attention-cell">Attention</th><th>Release</th><th>Branch</th><th>Git status</th><th>CI</th><th>Working copy</th><th><span class="visually-hidden">Actions</span></th></tr></thead><tbody>'
 				+ visible.map((repo) => renderRepositoryRow(repo) + projectRows(repo)).join('')
 				+ '</tbody></table></div>'
 			: '<p class="muted">No repositories match the current filters.</p>';
@@ -2156,6 +2232,7 @@ const clientScript = `<script>
 		renderRepositories();
 	});
 	statusFilter.addEventListener('change', renderRepositories);
+	gitStatusFilter.addEventListener('change', renderRepositories);
 	modalCancel.addEventListener('click', closeModal);
 	modalConfirm.addEventListener('click', () => {
 		void confirmModal();
@@ -2424,6 +2501,16 @@ export function renderWebDashboard(token: string): string {
 		<option value="clean">Up to date</option>
 		<option value="unsupported">No npm/pnpm project</option>
 		<option value="skipped">Skipped</option>
+	</select></label>
+	<label class="filter-field"><span>Git status</span><select id="repo-git-status">
+		<option value="all">All Git states</option>
+		<option value="attention">Git needs attention</option>
+		<option value="untracked">Untracked files</option>
+		<option value="uncommitted">Uncommitted changes</option>
+		<option value="unpushed">Unpushed commits</option>
+		<option value="behind">Behind upstream</option>
+		<option value="diverged">Diverged</option>
+		<option value="clean">Clean</option>
 	</select></label>
 	<label class="toggle-label"><input type="checkbox" id="show-inactive"> <span>Show skipped and unsupported repositories <span id="hidden-repository-count" class="muted"></span></span></label>
 </section>

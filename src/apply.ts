@@ -6,6 +6,7 @@ import {parseDocument} from 'yaml';
 
 import {runCommand} from './command.js';
 import {isMissing} from './config.js';
+import {gitReadiness} from './gitReadiness.js';
 import {readLock, type Lock} from './lockfile.js';
 import {catalogReference, portablePath, sections, type Project, type Scope} from './project.js';
 import {type Update} from './scan.js';
@@ -318,40 +319,37 @@ function editablePaths(groups: ReadonlyMap<Scope, Planned[]>): Set<string> {
 	return paths;
 }
 
-async function assertGitReady(root: string, signal: AbortSignal, onOutput?: OutputCallback): Promise<void> {
-	let inside: string;
-	try {
-		inside = (await git(root, ['rev-parse', '--is-inside-work-tree'], signal, onOutput)).trim();
-	} catch (error) {
-		signal.throwIfAborted();
-		throw new Error(`Cannot update ${root}: expected a Git working copy.`, {cause: error});
+async function assertGitReady(
+	root: string,
+	signal: AbortSignal,
+	onOutput?: OutputCallback,
+	gitConfig: readonly string[] = [],
+): Promise<void> {
+	const readiness = await gitReadiness(root, signal, {
+		gitConfig,
+		...(onOutput === undefined ? {} : {onOutput}),
+	});
+	if (readiness.ready) {
+		return;
 	}
-	if (inside !== 'true') {
+	if (readiness.state === 'not-git') {
 		throw new Error(`Cannot update ${root}: expected a Git working copy.`);
 	}
-	let branch: string;
-	try {
-		branch = (await git(root, ['symbolic-ref', '--short', '-q', 'HEAD'], signal, onOutput)).trim();
-	} catch (error) {
-		signal.throwIfAborted();
-		throw new Error(`Cannot update ${root}: detached HEAD cannot be pushed. Check out a branch first.`, {cause: error});
+	if (readiness.state === 'detached') {
+		throw new Error(`Cannot update ${root}: detached HEAD cannot be pushed. Check out a branch first.`);
 	}
-	let upstream: string;
-	try {
-		upstream = (await git(root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], signal, onOutput)).trim();
-	} catch (error) {
-		signal.throwIfAborted();
-		throw new Error(`Cannot update ${root}: branch ${branch} has no upstream branch.`, {cause: error});
+	if (readiness.state === 'no-upstream') {
+		throw new Error(`Cannot update ${root}: branch ${readiness.branch} has no upstream branch.`);
 	}
-	const status = await git(root, ['status', '--porcelain', '--untracked-files=no'], signal, onOutput);
-	if (status.trim() !== '') {
+	if (readiness.state === 'uncommitted') {
 		throw new Error(`Cannot update ${root}: working tree has uncommitted changes. Commit or stash them first.`);
 	}
-	const head = (await git(root, ['rev-parse', 'HEAD'], signal, onOutput)).trim();
-	const upstreamHead = (await git(root, ['rev-parse', '@{u}'], signal, onOutput)).trim();
-	if (head !== upstreamHead) {
-		throw new Error(`Cannot update ${root}: branch ${branch} is not synchronized with ${upstream}. Push or reconcile it first.`);
+	if (readiness.state === 'unavailable') {
+		throw new Error(`Cannot update ${root}: ${[readiness.reason, readiness.suggestion].filter(Boolean).join(' ')}`);
 	}
+	throw new Error(
+		`Cannot update ${root}: branch ${readiness.branch} is not synchronized with ${readiness.upstream}. ${readiness.reason} Push or reconcile it first.`,
+	);
 }
 
 async function assertOnlyExpectedChanges(
@@ -385,7 +383,7 @@ export async function apply(
 	const groups = groupUpdates(projects, updates);
 	const leases: string[] = [];
 	try {
-		await assertGitReady(root, signal, onOutput);
+		await assertGitReady(root, signal, onOutput, gitConfig);
 		for (const directory of [...new Set([...groups.keys()].map((scope) => scope.directory))].sort()) {
 			const lease = join(directory, '.dependency-maintainer.lock');
 			try {

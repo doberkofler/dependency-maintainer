@@ -325,6 +325,9 @@ async function fixture(
 					upstream: 'origin/main',
 					ahead: 0,
 					behind: 0,
+					staged: 0,
+					modified: 0,
+					untracked: 0,
 					summary: '',
 					reason: '',
 					suggestion: '',
@@ -380,6 +383,7 @@ test('live server serves the shell, protects API requests, and reports increment
 	assert.match(html, /id="refresh-all"/);
 	assert.match(html, /id="update-all"/);
 	assert.match(html, /id="repo-status"/);
+	assert.match(html, /id="repo-git-status"/);
 	assert.doesNotMatch(html, /id="repo-sort"/);
 	assert.doesNotMatch(html, />Sort</);
 	assert.match(html, /id="operation-progress"/);
@@ -875,6 +879,9 @@ test('update rejects repositories with an unsettled Git checkout and exposes the
 		upstream: 'origin/main',
 		ahead: 1,
 		behind: 0,
+		staged: 0,
+		modified: 0,
+		untracked: 0,
 		summary: '1 unpushed commit',
 		reason: 'Branch main has 1 unpushed commit relative to origin/main.',
 		suggestion: 'Push or reconcile it first.',
@@ -1199,6 +1206,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.match(html, /\.repo-table thead th \{ position: sticky; top: 0;/);
 	assert.match(html, /body\.has-selection \.toolbar \{ position: fixed;/);
 	assert.match(html, /<th class="num-cell">Updates<\/th><th class="num-cell attention-cell">Attention<\/th><th>Release<\/th>/);
+	assert.match(html, /<th>Branch<\/th><th>Git status<\/th><th>CI<\/th><th>Working copy<\/th>/);
 	assert.doesNotMatch(html, /<th class="num-cell">Review<\/th>/);
 	assert.doesNotMatch(html, /<th class="num-cell">Problems<\/th>/);
 	assert.doesNotMatch(html, /\.toolbar \{ position: sticky;/);
@@ -1252,8 +1260,9 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 			'selectDependency: function(repo, id, checked) { state = {repositories: [repo], jobs: []}; const input = new HTMLInputElement(); input.checked = checked; input.classList = {contains: function(name) { return name === "update-select"; }}; input.dataset = {repository: repo.name, id: id}; handleRepositoryChange({target: input}); }, ' +
 			'copyRepositoryPath: function(path) { state = {repositories: [], jobs: []}; const element = new Element(); element.dataset = {action: "copy-path", path: path}; handleRepositoryClick({target: element}); }, ' +
 			'copyRepositoryLogs: function(job, repoName) { state = {repositories: [], jobs: [job]}; const element = new Element(); element.dataset = {action: "copy-logs", job: job.id, repository: repoName}; handleRepositoryClick({target: element}); }, ' +
-			'orderRepositories: function(repos, jobs) { state = {repositories: repos, jobs: jobs || []}; statusFilter.value = "all"; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
-			'filterRepositories: function(repos, filter) { state = {repositories: repos, jobs: []}; statusFilter.value = filter; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
+			'orderRepositories: function(repos, jobs) { state = {repositories: repos, jobs: jobs || []}; statusFilter.value = "all"; gitStatusFilter.value = "all"; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
+			'filterRepositories: function(repos, filter) { state = {repositories: repos, jobs: []}; statusFilter.value = filter; gitStatusFilter.value = "all"; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
+			'filterRepositoriesByGit: function(repos, filter) { state = {repositories: repos, jobs: []}; statusFilter.value = "all"; gitStatusFilter.value = filter; return applyFilters().map(function(repo) { return repo.name; }); }, ' +
 			'showInactiveCount: function(repos) { state = {repositories: repos, jobs: []}; updateHiddenRepositoryCount(); return hiddenRepositoryCount.textContent; }, ' +
 			'setShowInactive: function(value) { showInactive = value; showInactiveInput.checked = value; persistShowInactivePreference(value); }, ' +
 			'setShowLinked: function(value) { showLinked = value; }, ' +
@@ -1316,6 +1325,7 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 				copyRepositoryLogs: (job: unknown, repoName: string) => void;
 				orderRepositories: (repos: readonly unknown[], jobs?: readonly unknown[]) => string[];
 				filterRepositories: (repos: readonly unknown[], filter: string) => string[];
+				filterRepositoriesByGit: (repos: readonly unknown[], filter: string) => string[];
 				showInactiveCount: (repos: readonly unknown[]) => string;
 				setShowInactive: (value: boolean) => void;
 				setShowLinked: (value: boolean) => void;
@@ -1366,6 +1376,9 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 			upstream: 'origin/main',
 			ahead: 0,
 			behind: 0,
+			staged: 0,
+			modified: 0,
+			untracked: 0,
 			summary: '',
 			reason: '',
 			suggestion: '',
@@ -1477,6 +1490,9 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 		upstream: 'origin/main',
 		ahead: 1,
 		behind: 0,
+		staged: 0,
+		modified: 0,
+		untracked: 0,
 		summary: '1 unpushed commit',
 		reason: 'Branch main has 1 unpushed commit relative to origin/main.',
 		suggestion: 'Push or reconcile it first.',
@@ -1488,12 +1504,47 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	};
 	const blockedRowHtml = dashboardTest.renderRepositoryRow(blockedRepo);
 	assert.match(blockedRowHtml, />Updates available</);
-	assert.match(blockedRowHtml, />Update blocked: 1 unpushed commit</);
+	assert.doesNotMatch(blockedRowHtml, /Update blocked:/);
+	assert.match(blockedRowHtml, /class="git-status git-status-blocked"[^>]*>1 unpushed<\/span>/);
 	assert.match(blockedRowHtml, /title="Branch main has 1 unpushed commit relative to origin/);
 	assert.match(blockedRowHtml, /Push or reconcile it first\."/);
-	assert.match(blockedRowHtml, /<span class="branch-sync">1 ahead<\/span>/);
+	assert.match(blockedRowHtml, /<td>main<\/td><td class="git-cell">/);
 	assert.match(blockedRowHtml, /class="repo-select" disabled/);
 	assert.equal(dashboardTest.updateSelections(blockedRepo), 0);
+	const untrackedGit = {
+		...blockedGit,
+		ready: true,
+		state: 'ready',
+		ahead: 0,
+		behind: 0,
+		untracked: 2,
+		summary: '',
+		reason: '',
+		suggestion: '',
+	};
+	const untrackedRepo = {...dashboardRepo, git: untrackedGit, report: {...dashboardRepo.report, status: 'updates', problems: []}};
+	const untrackedRowHtml = dashboardTest.renderRepositoryRow(untrackedRepo);
+	assert.match(untrackedRowHtml, /class="git-status git-status-warn"[^>]*>2 untracked<\/span>/);
+	assert.match(untrackedRowHtml, /updates leave untracked files untouched/);
+	assert.equal(dashboardTest.updateSelections(untrackedRepo), 1);
+	const mixedGit = {
+		...blockedGit,
+		state: 'diverged',
+		ahead: 2,
+		behind: 1,
+		staged: 1,
+		modified: 2,
+		untracked: 3,
+		summary: '1 uncommitted change · 2 ahead, 1 behind origin/main',
+		reason: 'Working tree has 1 uncommitted change. Branch main has diverged from origin/main: 2 unpushed commits and 1 incoming commit.',
+		suggestion: 'Commit or stash them first. Push or reconcile the commits first.',
+	};
+	const mixedRowHtml = dashboardTest.renderRepositoryRow({...dashboardRepo, git: mixedGit});
+	assert.match(
+		mixedRowHtml,
+		/class="git-status git-status-blocked"[^>]*>1 staged · 2 modified · 3 untracked · 2 unpushed · 1 behind<\/span>/,
+	);
+	assert.match(mixedRowHtml, /Working tree has 1 uncommitted change\. Branch main has diverged/);
 	const blockedDetailHtml = dashboardTest.renderRepository(blockedRepo);
 	assert.match(blockedDetailHtml, /Automatic updates temporarily unavailable/);
 	assert.match(blockedDetailHtml, /Branch main has 1 unpushed commit relative to origin/);
@@ -1917,6 +1968,44 @@ test('renderWebDashboard escapes its token and embeds a valid browser script', a
 	assert.equal(dashboardTest.showInactiveCount(orderedRepos), '(2)');
 	assert.deepEqual(dashboardTest.filterRepositories(orderedRepos, 'skipped'), ['foxtrot-skipped']);
 	assert.deepEqual(dashboardTest.filterRepositories(orderedRepos, 'unsupported'), ['golf-unsupported']);
+	const gitFilterRepos = [
+		{...dashboardRepo, name: 'alpha-clean'},
+		{...dashboardRepo, name: 'beta-untracked', git: untrackedGit},
+		{...dashboardRepo, name: 'charlie-modified', git: {...blockedGit, state: 'uncommitted', ahead: 0, modified: 1}},
+		{...dashboardRepo, name: 'delta-unpushed', git: blockedGit},
+		{...dashboardRepo, name: 'echo-behind', git: {...blockedGit, state: 'behind', ahead: 0, behind: 2}},
+		{...dashboardRepo, name: 'foxtrot-diverged', git: {...blockedGit, state: 'diverged', ahead: 1, behind: 1}},
+		{
+			...dashboardRepo,
+			name: 'golf-unavailable',
+			git: {
+				...blockedGit,
+				ready: false,
+				state: 'unavailable',
+				ahead: 0,
+				behind: 0,
+				summary: 'Cannot fetch origin/main',
+				reason: 'Could not refresh origin/main: failed.',
+			},
+		},
+	];
+	assert.deepEqual(
+		dashboardTest.filterRepositoriesByGit(gitFilterRepos, 'all'),
+		gitFilterRepos.map((repo) => repo.name),
+	);
+	assert.deepEqual(dashboardTest.filterRepositoriesByGit(gitFilterRepos, 'untracked'), ['beta-untracked']);
+	assert.deepEqual(dashboardTest.filterRepositoriesByGit(gitFilterRepos, 'uncommitted'), ['charlie-modified']);
+	assert.deepEqual(dashboardTest.filterRepositoriesByGit(gitFilterRepos, 'unpushed'), ['delta-unpushed', 'foxtrot-diverged']);
+	assert.deepEqual(dashboardTest.filterRepositoriesByGit(gitFilterRepos, 'behind'), ['echo-behind', 'foxtrot-diverged']);
+	assert.deepEqual(dashboardTest.filterRepositoriesByGit(gitFilterRepos, 'diverged'), ['foxtrot-diverged']);
+	assert.deepEqual(dashboardTest.filterRepositoriesByGit(gitFilterRepos, 'clean'), ['alpha-clean']);
+	assert.deepEqual(dashboardTest.filterRepositoriesByGit(gitFilterRepos, 'attention'), [
+		'charlie-modified',
+		'delta-unpushed',
+		'echo-behind',
+		'foxtrot-diverged',
+		'golf-unavailable',
+	]);
 	dashboardTest.setShowInactive(true);
 	assert.equal(storage.get('dependency-maintainer.showInactiveRepositories'), 'true');
 	assert.deepEqual(dashboardTest.orderRepositories(orderedRepos), expectedOrder);
