@@ -35,34 +35,52 @@ export function FleetMeta({
 	);
 	const config =
 		state.configPath && state.configPath.length > 0 ? (
-			<>
-				{' · '}
-				<span className="muted">Configuration</span>{' '}
-				<span className="copyable">
-					<code>{state.configPath}</code>
-					<CopyControl value={state.configPath} label={`Copy fleet configuration path ${state.configPath}`} />
-				</span>
-			</>
+			<span className="copyable">
+				<code>{state.configPath}</code>
+				<CopyControl value={state.configPath} label={`Copy fleet configuration path ${state.configPath}`} />
+			</span>
 		) : null;
-	if (live) {
-		const status = activeCount > 0 ? ' · scanning in progress' : ' · all scans complete';
-		const last = lastFinished ? ` · last operation ${formatTime(lastFinished)}` : '';
-		return (
-			<>
-				{owner} · {root}
-				{status}
-				{last}
-				{config}
-			</>
-		);
-	}
-	const suffix = state.root && state.root !== state.owner ? <> · {root}</> : null;
+	const summary = state.owner || 'Fleet details';
 	return (
-		<>
-			{owner}
-			{suffix} · generated {formatTime(state.generatedAt)}
-			{config}
-		</>
+		<details className="fleet-details">
+			<summary className="fleet-details-summary" aria-label={`Fleet details for ${summary}`} title="View fleet details">
+				<span className="fleet-details-owner">{summary}</span>
+				<span className="fleet-details-caret" aria-hidden="true">
+					▾
+				</span>
+			</summary>
+			<div className="fleet-details-panel">
+				<dl className="fleet-details-list">
+					<dt>Owner</dt>
+					<dd>{owner}</dd>
+					<dt>Scan root</dt>
+					<dd>{root}</dd>
+					{config ? (
+						<>
+							<dt>Configuration</dt>
+							<dd>{config}</dd>
+						</>
+					) : null}
+					{live ? (
+						<>
+							<dt>Status</dt>
+							<dd>{activeCount > 0 ? 'Scanning in progress' : 'All scans complete'}</dd>
+							{lastFinished ? (
+								<>
+									<dt>Last operation</dt>
+									<dd>{formatTime(lastFinished)}</dd>
+								</>
+							) : null}
+						</>
+					) : (
+						<>
+							<dt>Report</dt>
+							<dd>Generated {formatTime(state.generatedAt)}</dd>
+						</>
+					)}
+				</dl>
+			</div>
+		</details>
 	);
 }
 
@@ -70,30 +88,24 @@ export function TopActions({
 	capabilities,
 	state,
 	refreshBusy,
-	refreshMenuOpen,
 	hasActiveFilters,
 	fleetUpdateCount,
 	visibleUpdateCount,
 	onRefresh,
-	onToggleMenu,
 	onRefreshAll,
 	onUpdateAll,
 	onUpdateFleet,
-	toggleRef,
 }: {
 	readonly capabilities: DashboardCapabilities;
 	readonly state: DashboardState | null;
 	readonly refreshBusy: boolean;
-	readonly refreshMenuOpen: boolean;
 	readonly hasActiveFilters: boolean;
 	readonly fleetUpdateCount: number;
 	readonly visibleUpdateCount: number;
 	readonly onRefresh: () => void;
-	readonly onToggleMenu: () => void;
 	readonly onRefreshAll: () => void;
 	readonly onUpdateAll: () => void;
 	readonly onUpdateFleet: () => void;
-	readonly toggleRef: RefObject<HTMLButtonElement | null>;
 }) {
 	if (!capabilities.refreshRepositories && !capabilities.applyUpdates) {
 		return (
@@ -105,44 +117,25 @@ export function TopActions({
 	return (
 		<div className="top-actions">
 			<div className="refresh-group">
-				<div className="refresh-split">
-					<button
-						type="button"
-						id="refresh-changed"
-						title="Rescan repositories whose local files or remote branch changed since the last scan. Unchanged repositories are skipped without a release lookup."
-						disabled={refreshBusy}
-						onClick={onRefresh}
-					>
-						Rescan changed inputs
-					</button>
-					<button
-						type="button"
-						id="refresh-toggle"
-						aria-label="More rescan and release-check options"
-						aria-haspopup="menu"
-						aria-expanded={refreshMenuOpen ? 'true' : 'false'}
-						disabled={refreshBusy}
-						ref={toggleRef}
-						onClick={(event) => {
-							event.stopPropagation();
-							onToggleMenu();
-						}}
-					>
-						▾
-					</button>
-					<div id="refresh-menu" className="refresh-menu" role="menu" hidden={!refreshMenuOpen}>
-						<button type="button" id="refresh-all" role="menuitem" disabled={refreshBusy} onClick={onRefreshAll}>
-							Check all for new releases
-						</button>
-						<small>
-							Reloads the repository list and rescans every repository, including remote changes and newly published dependency releases.
-						</small>
-					</div>
-				</div>
-				<small className="refresh-help">
-					Rescan changed inputs checks local and remote changes only; unchanged repositories skip release lookups. Use Check all for new
-					releases to query every repository for newly published versions.
-				</small>
+				<button
+					type="button"
+					id="refresh-changed"
+					title="Rescan repositories whose local files or remote branch changed since the last scan. Unchanged repositories are skipped without a release lookup."
+					disabled={refreshBusy}
+					onClick={onRefresh}
+				>
+					Rescan changed inputs
+				</button>
+				<button
+					type="button"
+					id="refresh-all"
+					title="Reload the repository list and rescan every repository, including newly published dependency releases."
+					disabled={refreshBusy}
+					onClick={onRefreshAll}
+				>
+					Check all for new releases
+				</button>
+				<small className="refresh-help">Rescan checks local and remote changes; Check all also queries every registry.</small>
 			</div>
 			<button type="button" id="update-all" className="primary" disabled={visibleUpdateCount === 0} onClick={onUpdateAll}>
 				{state
@@ -548,14 +541,21 @@ export function RepositoriesTable({
 	sortKey,
 	sortDirection,
 	hiddenColumns,
+	scrollRef,
+	scrollable = false,
 }: {
 	readonly state: DashboardState | null;
 	readonly visibleRepositories: readonly DashboardRepository[];
 	readonly sortKey: string;
 	readonly sortDirection: 'asc' | 'desc';
 	readonly hiddenColumns: ReadonlySet<string>;
+	readonly scrollRef?: RefObject<HTMLDivElement | null>;
+	readonly scrollable?: boolean;
 }) {
 	const context = useDashboardRenderContext();
+	const hiddenClass = COLUMN_KEYS.filter((key) => hiddenColumns.has(key))
+		.map((key) => ` hide-${key}`)
+		.join('');
 	if (!state) {
 		return (
 			<div id="repositories" aria-label="Repositories">
@@ -563,13 +563,10 @@ export function RepositoriesTable({
 			</div>
 		);
 	}
-	const hiddenClass = COLUMN_KEYS.filter((key) => hiddenColumns.has(key))
-		.map((key) => ` hide-${key}`)
-		.join('');
 	return (
 		<div id="repositories" aria-label="Repositories">
 			{visibleRepositories.length ? (
-				<div className="repo-table-scroll">
+				<div className={`repo-table-scroll${scrollable ? ' scrollable' : ''}`} ref={scrollRef}>
 					<table className={`repo-table${hiddenClass}`}>
 						<thead>
 							<TableHeader sortKey={sortKey} direction={sortDirection} />

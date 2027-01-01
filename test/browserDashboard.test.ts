@@ -158,6 +158,39 @@ async function readClipboard(page: Page): Promise<string> {
 	return await page.evaluate(async () => await navigator.clipboard.readText());
 }
 
+type DensityLayout = {
+	readonly headerHeight: number;
+	readonly firstTop: number;
+	readonly rowHeight: number;
+	readonly visible: number;
+	readonly pageOverflow: number;
+	readonly tableOverflow: number;
+};
+
+async function densityLayout(page: Page): Promise<DensityLayout> {
+	return await page.evaluate(() => {
+		const rows = [...document.querySelectorAll<HTMLElement>('.repository-row')];
+		const first = rows[0];
+		if (!first) {
+			throw new Error('No repository rows rendered.');
+		}
+		const table = first.closest('table');
+		const container = table?.parentElement;
+		if (!container) {
+			throw new Error('Repository table container is missing.');
+		}
+		const header = document.querySelector<HTMLElement>('.topbar');
+		return {
+			headerHeight: header?.getBoundingClientRect().height ?? 0,
+			firstTop: first.getBoundingClientRect().top,
+			rowHeight: Math.max(...rows.map((row) => row.getBoundingClientRect().height)),
+			visible: rows.filter((row) => row.getBoundingClientRect().bottom <= window.innerHeight).length,
+			pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+			tableOverflow: container.scrollWidth - container.clientWidth,
+		};
+	});
+}
+
 test.skipIf(executablePath === undefined)(
 	'static fleet report supports filters, compatible selection, clipboard, and focus',
 	async (context) => {
@@ -292,6 +325,55 @@ test.skipIf(executablePath === undefined)(
 );
 
 test.skipIf(executablePath === undefined)(
+	'dashboard keeps header compact, rows single-line, and table overflow contained',
+	async (context) => {
+		const root = await temporary(context);
+		const repositories = Array.from({length: 35}, (_, index) =>
+			fleetRepository(`repo-${String(index).padStart(2, '0')}-sample`, [], {private: index % 7 === 0}),
+		);
+		const url = await writeReport(
+			root,
+			'density.html',
+			renderFleetDashboard({
+				version: 1,
+				generatedAt: '2026-12-30T08:37:21.221Z',
+				owner: 'fleet-owner',
+				repositories,
+			}),
+		);
+		await withBrowser(context, async (_browser, page) => {
+			await page.goto(url);
+			await page.waitForSelector('.repository-row');
+			assert.equal(await page.locator('.repository-row').count(), 35);
+
+			await page.setViewportSize({width: 1460, height: 800});
+			const wide = await densityLayout(page);
+			assert.ok(wide.headerHeight <= 64, `header is ${String(wide.headerHeight)} px high`);
+			assert.ok(wide.firstTop <= 300, `first repository starts at ${String(wide.firstTop)} px`);
+			assert.ok(wide.rowHeight <= 36, `row is ${String(wide.rowHeight)} px high`);
+			assert.ok(wide.visible >= 16, `only ${String(wide.visible)} repositories are fully visible`);
+			assert.equal(wide.pageOverflow, 0);
+			assert.equal(wide.tableOverflow, 0);
+
+			await page.setViewportSize({width: 1280, height: 800});
+			const medium = await densityLayout(page);
+			assert.ok(medium.headerHeight <= 64, `header is ${String(medium.headerHeight)} px high at 1280`);
+			assert.ok(medium.rowHeight <= 36, `row is ${String(medium.rowHeight)} px high at 1280`);
+			assert.ok(medium.visible >= 15, `only ${String(medium.visible)} repositories are visible at 1280`);
+			assert.equal(medium.pageOverflow, 0);
+			assert.equal(medium.tableOverflow, 0);
+
+			await page.setViewportSize({width: 1024, height: 800});
+			await page.waitForFunction(() => document.querySelector('.repo-table-scroll')?.classList.contains('scrollable'));
+			const narrow = await densityLayout(page);
+			assert.ok(narrow.rowHeight <= 36, `row is ${String(narrow.rowHeight)} px high at 1024`);
+			assert.equal(narrow.pageOverflow, 0);
+			assert.ok(narrow.tableOverflow > 0, 'narrow table should scroll inside its own container');
+		});
+	},
+);
+
+test.skipIf(executablePath === undefined)(
 	'live dashboard keeps drawer focus across snapshots and confirms update side effects',
 	async (context) => {
 		const root = await temporary(context);
@@ -369,7 +451,18 @@ test.skipIf(executablePath === undefined)(
 			await page.waitForSelector('.repository-row');
 			await page.waitForFunction(() => document.querySelector('#connection')?.textContent === 'Live connection active');
 			assert.equal(await page.locator('#refresh-changed').count(), 1);
+			assert.equal(await page.locator('#refresh-all').count(), 1);
+			assert.equal(await page.locator('#refresh-toggle').count(), 0);
+			assert.equal(await page.locator('#refresh-menu').count(), 0);
 			assert.equal(await page.locator('#update-all').count(), 1);
+			const liveHeaderHeight = await page.locator('.topbar').evaluate((element) => element.getBoundingClientRect().height);
+			assert.ok(liveHeaderHeight <= 64, `live header is ${String(liveHeaderHeight)} px high`);
+			await page.click('.fleet-details-summary');
+			await page.waitForSelector('.fleet-details-panel');
+			const detailsText = await page.locator('.fleet-details-panel').innerText();
+			assert.match(detailsText, /Scan root/);
+			assert.match(detailsText, /All scans complete/);
+			await page.click('.fleet-details-summary');
 
 			await page.fill('#repo-search', 'beta');
 			assert.equal(await page.locator('.repository-row').count(), 1);

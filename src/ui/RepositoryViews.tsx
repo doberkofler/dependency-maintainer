@@ -25,7 +25,16 @@ import {
 } from '../browser/model.js';
 import {selectableFindings, selectedPayloads, selectionKey, updateSelections} from '../browser/selection.js';
 import {useDashboardInteraction, useDashboardRenderContext, type DashboardRenderContext} from './context.js';
-import {CopyControl, CopyLabeledButton, CopyablePath, CopyableUrl, CopyableValue, ExternalLinkIcon, SelectCheckbox} from './primitives.js';
+import {
+	CopyControl,
+	CopyLabeledButton,
+	CopyablePath,
+	CopyableUrl,
+	CopyableValue,
+	ExternalLinkIcon,
+	LockIcon,
+	SelectCheckbox,
+} from './primitives.js';
 import {LinkedToggle, ProjectSections, workingCopyLabel} from './ProjectSections.js';
 import {ConfigurationSection, DeferRules, ExcludeRules, MetadataSection, ProblemsSection} from './RepositoryDetailsSections.js';
 import {RepositoryOperation} from './OperationViews.js';
@@ -241,19 +250,26 @@ export function RepositoryRow({repo, context}: {readonly repo: DashboardReposito
 	const updates = report ? report.totals.eligible : 0;
 	const problems = report ? blockingProblemCount(report) : 0;
 	const numberCell = (value: number): ReactNode => (value > 0 ? String(value) : <span className="muted">—</span>);
-	const tags = [...(repo.private ? ['private'] : []), ...(repo.archived ? ['archived'] : []), ...(repo.fork ? ['fork'] : [])];
-	const tagHtml = tags.length ? (
-		<>
-			{' '}
-			<span className="repo-tags">
-				{tags.map((tag) => (
-					<span key={tag} className="tag">
-						{tag}
-					</span>
-				))}
-			</span>
-		</>
-	) : null;
+	const tags = [...(repo.archived ? ['archived'] : []), ...(repo.fork ? ['fork'] : [])];
+	const tagHtml =
+		repo.private || tags.length ? (
+			<>
+				{' '}
+				<span className="repo-tags">
+					{repo.private ? (
+						<span className="repo-lock" title="Private repository">
+							<LockIcon />
+							<span className="visually-hidden">Private</span>
+						</span>
+					) : null}
+					{tags.map((tag) => (
+						<span key={tag} className="tag">
+							{tag}
+						</span>
+					))}
+				</span>
+			</>
+		) : null;
 	const rawSelectable = report ? report.findings.filter((finding) => finding.status === 'update' || finding.status === 'manual').length : 0;
 	const gitBlock = gitBlocker(repo);
 	const selector = repositorySelector(repo, context, gitBlock, rawSelectable);
@@ -304,11 +320,6 @@ export function RepositoryRow({repo, context}: {readonly repo: DashboardReposito
 			<td>
 				<div className="repo-status-cell">
 					<RepositoryStatus report={report} status={status} activity={activity} busy={repo.busy} />
-					{context.capabilities.refreshRepositories ? (
-						<span className="repo-release-check" title="Last time package registries were queried for newly published dependency versions">
-							Last checked for new releases: {formatTime(repo.releasesCheckedAt)}
-						</span>
-					) : null}
 				</div>
 			</td>
 			<td className="num-cell">{numberCell(updates)}</td>

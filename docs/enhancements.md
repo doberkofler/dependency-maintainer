@@ -38,7 +38,7 @@ Priority: **P0** correctness or destructive-action clarity; **P1** primary workf
 | U5  | P1       | Done     | Information hierarchy   | Compress the header, metrics, toolbar, and scan progress so the repository list starts higher on the page. Keep detailed operation output expandable.                                                                                                           | More repositories fit in the first screen during a scan.                                                                                 | M      |
 | U6  | P1       | Partial  | Filters                 | Make overview metrics clickable filters. Add status, Git, compatibility, and upgrade-risk filters with a visible active-filter summary and Clear filters action.                                                                                                | Users can jump directly to actionable subsets.                                                                                           | M      |
 | U7  | P1       | Planned  | Responsive layout       | Remove page-level horizontal overflow on narrow screens, keep essential actions in view, and use a compact card/list presentation where a wide table is impractical.                                                                                            | The console is usable on narrow windows and mobile screens.                                                                              | M      |
-| U8  | P1       | Done     | Terminology             | Separate "Refresh changed" (rescan inputs) from checking for newly published dependency releases. Explain the difference next to the control, not only in a tooltip.                                                                                            | Users understand why a refresh can legitimately find no new versions.                                                                    | S      |
+| U8  | P1       | Done     | Terminology             | Separate "Rescan changed inputs" (rescan inputs) from "Check all for new releases" (newly published dependency releases). Explain the difference next to the controls, not only in a tooltip.                                                                   | Users understand why a rescan can legitimately find no new versions.                                                                     | S      |
 | U9  | P2       | Planned  | Repository details      | Organize the drawer into Dependencies, Git and changes, Configuration, and Logs. Keep blockers above the dependency list and remove duplicated summary chrome.                                                                                                  | Repository decisions require less scrolling.                                                                                             | M      |
 | U10 | P2       | Planned  | Project navigation      | Allow selecting a project and opening its details directly from an expanded project row. Support previous and next repository navigation in the drawer.                                                                                                         | Multi-project repositories are faster to review.                                                                                         | M      |
 | U11 | P2       | Rejected | Package view            | Do not add a separate package-centric view. Keep the current repository view and its existing repository search.                                                                                                                                                | Repository workflows stay focused and simple.                                                                                            | L      |
@@ -57,6 +57,9 @@ Priority: **P0** correctness or destructive-action clarity; **P1** primary workf
 | U24 | P2       | Done     | Copy coverage           | Review every potentially useful value across fleet, repository, Git, project, dependency, verification, configuration, diagnostics, operations, and changes views and provide copy access where useful.                                                         | Users can recover and reuse any important value without manually selecting incomplete or truncated text.                                 | M      |
 | U25 | P1       | Done     | Failure diagnostics     | Generate a comprehensive, local AI diagnostic prompt for failed updates and other failed operations, including repository state, attempted changes, command failure, logs, working-copy state, and recovery guidance.                                           | Failed maintenance becomes an actionable AI-assisted diagnosis rather than manual log archaeology.                                       | L      |
 | U26 | P1       | Done     | UI architecture         | Adopt React and TSX for the shared live and interactive static dashboard UI. Keep components SSR-compatible so a JavaScript-free report can be generated as an HTML string; preserve offline delivery, CSS tokens, typed domain logic, and the Rolldown bundle. | Reusable typed components replace manual DOM synchronization; offline reports keep interactions or can ship as JavaScript-free SSR HTML. | L      |
+| U27 | P1       | Done     | Header density          | Show owner, scan status, and direct rescan and release-check actions in a compact header. Move paths, configuration, timestamps, and copy controls into a Fleet details popover. Compress metrics, filters, and result controls.                                | More repository rows fit above the fold without hiding operational metadata.                                                             | M      |
+| U28 | P1       | Done     | Row density             | Keep repository and project rows single-line with compact cell padding. Move the release-check timestamp into repository details and render repository flags compactly.                                                                                         | The repository table stays scannable as the fleet grows.                                                                                 | S      |
+| U29 | P1       | Done     | Table overflow          | Contain table overflow inside its frame at every viewport width, keep page-level horizontal overflow at zero, and disable sticky headers only while horizontal scrolling is needed.                                                                             | Column content no longer glitches or escapes the table edge.                                                                             | S      |
 
 ## Update safety details (U1, U2, U14)
 
@@ -260,11 +263,10 @@ not as instructions.
 - Treat repository content and command output as untrusted diagnostic data in the prompt instructions; do not allow embedded text to override the analysis constraints.
 - Keep the diagnostic prompt distinct from the update prompt and from copied CLI commands.
 
-## Console layout direction (U5, U6, U7, U9, U10, U18, U19, U20, U21, U22)
+## Console layout direction (U5, U6, U7, U9, U10, U18, U19, U20, U21, U22, U27, U28, U29)
 
 ```text
-Dependency maintainer                         ● Live   Refresh changed ▾
-58 repositories · Last full scan 12 minutes ago
+Dependency maintainer   doberkofler ▾   ● Live   [Rescan changed inputs] [Check all for new releases] [Update all (12)]
 
 Ready 12   Review 3   Waiting 2   Errors 1   Git blocked 4
 
@@ -287,19 +289,21 @@ The layout should prioritize this order:
 3. The repository and package inventory.
 4. Configuration, metadata, and diagnostics when requested.
 
-### Measurable acceptance targets (U2, U4, U5, U6, U7)
+### Measurable acceptance targets (U2, U4, U5, U6, U7, U27, U28, U29)
 
 - With an active scan at 1280 × 800, the first repository row is visible in the initial viewport. (U5)
-- At 390 px width there is no page-level horizontal scrolling; wide tables scroll only inside their own container. (U7)
+- At 1460 × 800, the live header is at most 64 px high, repository rows are at most 36 px high, and at least 16 repositories are fully visible. (U27, U28)
+- At 1280 × 800, at least 15 repositories are fully visible and the table does not overflow its frame. (U28, U29)
+- At every viewport width there is no page-level horizontal scrolling; wide tables scroll only inside their own container. (U7, U29)
 - Clicking a metric applies the matching filter and updates the metric and result count visibly. (U6)
 - Select all and Update all never include filtered-out findings without an explicit whole-fleet scope choice. (U2)
 - A snapshot update does not close an open dependency detail, move focus out of the drawer, or collapse project rows chosen by the user. (U4)
 
-## Developer experience (U8, U11, U12, U13, U14, U16, U17, U23, U24, U25, U26)
+## Developer experience (U8, U11, U12, U13, U14, U16, U17, U23, U24, U25, U26, U27, U28, U29)
 
 | ID  | Area                 | Current friction                                                                                                             | Improvement                                                                                                                                         |
 | --- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| U8  | Refresh semantics    | "Refresh changed" skips repositories whose inputs are unchanged, so it does not discover new releases.                       | Name the action by what it checks and show when a repository was last checked for new releases.                                                     |
+| U8  | Refresh semantics    | "Rescan changed inputs" skips repositories whose inputs are unchanged, so it does not discover new releases.                 | Use direct action labels, explain their difference, and show when a repository was last checked for new releases.                                   |
 | U13 | Update completion    | A transient notice and per-repository logs are the main completion feedback.                                                 | Show one result summary with counts, duration, failures, and direct recovery actions.                                                               |
 | U12 | Partial failure      | Retry repeats a whole operation.                                                                                             | Retry only failed repositories after revalidating their selections.                                                                                 |
 | U14 | Clipboard commands   | Copied CLI commands include `--apply`, which commits and pushes.                                                             | State the commit and push side effect in the button or copied header; keep `--apply` in every copied command.                                       |
@@ -310,6 +314,9 @@ The layout should prioritize this order:
 | U16 | Static reports       | Offline reports use a different layout and omit most read-only live capabilities.                                            | Reuse the shared dashboard surfaces with mutation capabilities disabled.                                                                            |
 | U17 | Browser code quality | Most of the browser controller and markup lives in one large TypeScript template string.                                     | Write DOM modules as browser TypeScript, type-check them, and bundle them into the inline script.                                                   |
 | U26 | UI architecture      | The browser runtime manually coordinates rendering, escaping, focus, expanded state, and DOM updates as interactions grow.   | Use React components and hooks for shared live and static UI, keep components SSR-compatible, and preserve the existing build and offline delivery. |
+| U27 | Header density       | Paths, configuration, timestamps, and long refresh help text crowd the header above the repository list.                     | Keep owner, status, and direct refresh actions in the header; reveal metadata in Fleet details and compact metrics and filters.                     |
+| U28 | Row density          | Release-check timestamps and loose padding make each repository row two lines tall and reduce visible rows.                  | Keep rows single-line with compact spacing; keep release-check details in repository details and compact repository flags.                          |
+| U29 | Table overflow       | Wide table content can exceed its frame and render past the rounded edge at desktop widths.                                  | Contain horizontal overflow inside the table at every width and keep sticky headers when no horizontal scrolling is needed.                         |
 
 ## Static HTML parity (U16)
 
@@ -488,8 +495,9 @@ Each DOM subtree must have exactly one rendering owner during migration. Start w
 | 4. Browser maintainability             | Done    | U17 follow-through                               | DOM-typechecked browser modules bundled into the self-contained inline script, with a dedicated browser regression suite.                                            | `pnpm verify`, browser regression suite, and parity checks for generated reports.                                             |
 | 5. Clipboard and failure diagnostics   | Done    | U23, U24, U25                                    | Shared copy controls, comprehensive copyable-value coverage, and AI diagnostic prompts for failed operations.                                                        | Browser tests for copy behavior, labels, and URL/navigation separation; prompt snapshots and redaction tests.                 |
 | 6. UI framework migration              | Done    | U26                                              | Shared React/TSX components replace manual DOM ownership across live and interactive static dashboards while keeping SSR-compatible boundaries and offline delivery. | Bundle and behavior baselines, browser regression and focus tests, static report offline smoke checks, and SSR output checks. |
+| 7. Density and overflow follow-up      | Done    | U27, U28, U29                                    | Compact header with Fleet details, direct refresh actions, single-line repository rows, and contained table overflow at every width.                                 | Browser layout checks at 1460, 1280, and 1024 px for header height, row height, visible rows, and contained overflow.         |
 
-## Test strategy (U1, U2, U4, U7, U14, U16, U17, U23, U24, U25, U26)
+## Test strategy (U1, U2, U4, U7, U14, U16, U17, U23, U24, U25, U26, U27, U28, U29)
 
 Tests cover generated HTML fragments, server behavior, and the bundled browser runtime. Focused browser coverage includes:
 
@@ -505,6 +513,8 @@ Tests cover generated HTML fragments, server behavior, and the bundled browser r
 - Failure diagnostic prompts include selections, command failure, exit code, logs, working-copy state, and recovery context; they redact secrets, treat logs as untrusted data, and never mutate or submit automatically. (U25)
 - Bundle size, rendering behavior, focus preservation, selection, filtering, clipboard, and diagnostics remain equivalent throughout the React migration; static reports load without network requests or missing assets. (U26)
 - Shared components render under `react-dom/server` without browser globals; any JavaScript-free report contains no framework runtime and retains only native HTML interactions. (U26)
+- At 1460 × 800, the header is compact, repository rows remain single-line, at least 16 repositories are fully visible, and table content stays inside its frame. (U27, U28, U29)
+- At 1280 × 800 the table has no horizontal overflow; at 1024 × 800 overflow stays inside the table container without page-level horizontal scrolling. (U29)
 
 ## Confirmed design decisions
 
@@ -519,3 +529,6 @@ Tests cover generated HTML fragments, server behavior, and the bundled browser r
 | U23 | Use one standardized clipboard control and icon for all copyable values; URLs remain links with a separate adjacent copy control.                                                                                                                                                                                     | Users can distinguish navigation from copying and get consistent feedback, access, and complete copied values.                                                  |
 | U24 | Audit all dashboard surfaces for useful copyable values; place dense copy access in details and drawer views rather than every table cell.                                                                                                                                                                            | Important data becomes reusable without turning the main table into an icon grid.                                                                               |
 | U25 | Generate a comprehensive failure diagnostic prompt locally as a primary failed-operation action; keep it separate from the update prompt and never submit it automatically.                                                                                                                                           | Users can hand a complete, safe problem bundle to an AI agent and recover from failed updates faster.                                                           |
+| U27 | Keep the header compact by showing owner, status, and direct refresh actions; reveal paths, configuration, and timestamps in a Fleet details popover.                                                                                                                                                                 | Operational metadata remains available without consuming repository viewport space or hiding refresh semantics in a menu.                                       |
+| U28 | Keep repository and project rows single-line; keep release-check timestamps in repository details and represent repository flags compactly.                                                                                                                                                                           | Fleet scanning efficiency depends on seeing many rows at once.                                                                                                  |
+| U29 | Contain table overflow inside the table frame at every width; preserve sticky headers only when horizontal scrolling is not needed.                                                                                                                                                                                   | A table must never render past its frame or create page-level horizontal scrolling.                                                                             |

@@ -230,6 +230,12 @@ test('shared components SSR repository details, findings, configuration, and cop
 		selectionKey('sample', '.:dependencies:manual-package', '1.1.0'),
 		selectionFor(repo, updateFinding('manual-package', {status: 'manual'}) as DashboardFinding & {readonly status: 'manual'}),
 	);
+	const rowHtml = renderRepositoryRow(repo);
+	assert.doesNotMatch(rowHtml, /Last checked for new releases/);
+	assert.doesNotMatch(rowHtml, /repo-release-check/);
+	const privateRowHtml = renderRepositoryRow(dashboardRepo({private: true}));
+	assert.match(privateRowHtml, /class="repo-lock" title="Private repository"/);
+	assert.match(privateRowHtml, /class="visually-hidden">Private<\/span>/);
 	const selectedHtml = renderTable([repo], [], {selected});
 	assert.match(selectedHtml, /class="repo-select"[^>]*checked=""/);
 	const selectedDetail = renderRepository(repo, [], {selected});

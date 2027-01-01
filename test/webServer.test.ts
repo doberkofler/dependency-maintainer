@@ -381,9 +381,9 @@ test('live server serves the shell, protects API requests, and reports increment
 	const html = await htmlResponse.text();
 	assert.match(html, /<title>Dependency maintainer<\/title>/);
 	assert.match(html, /id="refresh-changed"/);
-	assert.match(html, /id="refresh-toggle"/);
-	assert.match(html, /id="refresh-menu"[^>]*role="menu"/);
 	assert.match(html, /id="refresh-all"/);
+	assert.doesNotMatch(html, /id="refresh-toggle"/);
+	assert.doesNotMatch(html, /id="refresh-menu"/);
 	assert.match(html, /id="update-all"/);
 	assert.match(html, /id="repo-status"/);
 	assert.match(html, /id="repo-git-status"/);

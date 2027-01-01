@@ -44,7 +44,6 @@ const serverCallbacks: DashboardViewCallbacks = {
 	onUpdateFleet: noop,
 	onUpdateSelected: noop,
 	onRefreshChanged: noop,
-	onToggleRefreshMenu: noop,
 	onRefreshAll: noop,
 	onCloseDrawer: noop,
 	onModalCancel: noop,
@@ -91,7 +90,6 @@ export function renderDashboardServerMarkup(props: DashboardServerProps): string
 			initialMeta={props.initialMeta}
 			{...(props.repositoriesHeading === undefined ? {} : {repositoriesHeading: props.repositoriesHeading})}
 			filters={filters}
-			refreshMenuOpen={false}
 			drawerRepository={null}
 			modal={null}
 			modalError=""

@@ -77,7 +77,6 @@ export type DashboardViewCallbacks = {
 	readonly onUpdateFleet: () => void;
 	readonly onUpdateSelected: () => void;
 	readonly onRefreshChanged: () => void;
-	readonly onToggleRefreshMenu: () => void;
 	readonly onRefreshAll: () => void;
 	readonly onCloseDrawer: () => void;
 	readonly onModalCancel: () => void;
@@ -97,7 +96,6 @@ export type DashboardViewProps = {
 	readonly initialMeta: string;
 	readonly repositoriesHeading?: string;
 	readonly filters: DashboardFilterState;
-	readonly refreshMenuOpen: boolean;
 	readonly drawerRepository: string | null;
 	readonly modal: DashboardModalState | null;
 	readonly modalError: string;
@@ -105,7 +103,8 @@ export type DashboardViewProps = {
 	readonly now: number;
 	readonly interaction: DashboardInteraction;
 	readonly callbacks: DashboardViewCallbacks;
-	readonly refreshToggleRef?: RefObject<HTMLButtonElement | null>;
+	readonly tableScrollRef?: RefObject<HTMLDivElement | null>;
+	readonly tableScrollable?: boolean;
 	readonly drawerCloseRef?: RefObject<HTMLButtonElement | null>;
 	readonly modalBodyRef?: RefObject<HTMLDivElement | null>;
 	readonly modalConfirmRef?: RefObject<HTMLButtonElement | null>;
@@ -121,7 +120,6 @@ export function DashboardView({
 	initialMeta,
 	repositoriesHeading,
 	filters,
-	refreshMenuOpen,
 	drawerRepository,
 	modal,
 	modalError,
@@ -129,7 +127,8 @@ export function DashboardView({
 	now,
 	interaction,
 	callbacks,
-	refreshToggleRef,
+	tableScrollRef,
+	tableScrollable,
 	drawerCloseRef,
 	modalBodyRef,
 	modalConfirmRef,
@@ -222,7 +221,7 @@ export function DashboardView({
 								<div className="brand-copy">
 									<h1>{heading}</h1>
 									<div className="page-status">
-										<p id="page-meta" className="page-meta">
+										<div id="page-meta" className="page-meta">
 											{state ? (
 												<FleetMeta
 													state={state}
@@ -233,7 +232,7 @@ export function DashboardView({
 											) : (
 												initialMeta
 											)}
-										</p>
+										</div>
 										<p id="connection" className={connection.className}>
 											{connection.text}
 										</p>
@@ -244,16 +243,13 @@ export function DashboardView({
 								capabilities={capabilities}
 								state={state}
 								refreshBusy={refreshBusy}
-								refreshMenuOpen={refreshMenuOpen}
 								hasActiveFilters={activeFilters}
 								fleetUpdateCount={fleetUpdates.length}
 								visibleUpdateCount={visibleUpdates.length}
 								onRefresh={callbacks.onRefreshChanged}
-								onToggleMenu={callbacks.onToggleRefreshMenu}
 								onRefreshAll={callbacks.onRefreshAll}
 								onUpdateAll={callbacks.onUpdateAll}
 								onUpdateFleet={callbacks.onUpdateFleet}
-								toggleRef={refreshToggleRef ?? {current: null}}
 							/>
 						</header>
 						<Metrics
@@ -326,16 +322,15 @@ export function DashboardView({
 						>
 							{notice?.text ?? ''}
 						</div>
-						<section className="repositories-section" aria-labelledby="repositories-title">
-							<div className="section-heading">
-								<h2 id="repositories-title">{repositoriesHeading ?? 'Repositories'}</h2>
-							</div>
+						<section className="repositories-section" aria-label={repositoriesHeading ?? 'Repositories'}>
 							<RepositoriesTable
 								state={state}
 								visibleRepositories={visibleRepositories}
 								sortKey={filters.sortKey}
 								sortDirection={filters.sortDirection}
 								hiddenColumns={filters.hiddenColumns}
+								{...(tableScrollRef === undefined ? {} : {scrollRef: tableScrollRef})}
+								scrollable={tableScrollable ?? false}
 							/>
 						</section>
 					</main>

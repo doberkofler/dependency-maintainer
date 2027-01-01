@@ -123,7 +123,6 @@ export function BrowserDashboard({
 	const [modal, setModal] = useState<DashboardModalState | null>(null);
 	const [modalError, setModalError] = useState('');
 	const [modalBusy, setModalBusy] = useState(false);
-	const [refreshMenuOpen, setRefreshMenuOpen] = useState(false);
 	const [notice, setNotice] = useState<NoticeState>(null);
 	const [connection, setConnection] = useState(() =>
 		capabilities.observeJobs
@@ -137,14 +136,8 @@ export function BrowserDashboard({
 	const drawerCloseRef = useRef<HTMLButtonElement>(null);
 	const modalBodyRef = useRef<HTMLDivElement>(null);
 	const modalConfirmRef = useRef<HTMLButtonElement>(null);
-	const refreshToggleRef = useRef<HTMLButtonElement>(null);
-	const previousRefreshBusy = useRef(false);
-
-	const refreshBusy = state
-		? state.jobs.some(
-				(job) => (job.status === 'queued' || job.status === 'running') && job.kind === 'refresh' && job.repositoryNames.length > 1,
-			)
-		: false;
+	const tableScrollRef = useRef<HTMLDivElement>(null);
+	const [tableScrollable, setTableScrollable] = useState(false);
 
 	const applyState = (next: DashboardState): void => {
 		setState(next);
@@ -221,11 +214,27 @@ export function BrowserDashboard({
 	}, [embedded, token]);
 
 	useEffect(() => {
-		if (refreshBusy && !previousRefreshBusy.current) {
-			setRefreshMenuOpen(false);
+		const container = tableScrollRef.current;
+		if (!container) {
+			return;
 		}
-		previousRefreshBusy.current = refreshBusy;
-	}, [refreshBusy]);
+		const update = (): void => {
+			const next = container.scrollWidth > container.clientWidth + 1;
+			setTableScrollable((current) => (current === next ? current : next));
+		};
+		update();
+		const observer = new ResizeObserver(update);
+		observer.observe(container);
+		const table = container.querySelector('table');
+		if (table) {
+			observer.observe(table);
+		}
+		window.addEventListener('resize', update);
+		return () => {
+			observer.disconnect();
+			window.removeEventListener('resize', update);
+		};
+	}, [state, query, statusFilter, gitFilter, showInactive, hiddenColumns, sortKey, sortDirection, projectExpansion]);
 
 	useEffect(() => {
 		const open = drawerRepository !== null;
@@ -288,35 +297,11 @@ export function BrowserDashboard({
 	}, [modal]);
 
 	useEffect(() => {
-		if (!refreshMenuOpen) {
-			return;
-		}
-		const refreshAll = document.querySelector<HTMLButtonElement>('#refresh-all');
-		if (refreshAll) {
-			refreshAll.focus();
-		}
-		const handleClick = (event: MouseEvent): void => {
-			const target = event.target;
-			if (target instanceof Element && target.closest('.refresh-split')) {
-				return;
-			}
-			setRefreshMenuOpen(false);
-		};
-		document.addEventListener('click', handleClick);
-		return () => {
-			document.removeEventListener('click', handleClick);
-		};
-	}, [refreshMenuOpen]);
-
-	useEffect(() => {
 		const handleKey = (event: KeyboardEvent): void => {
 			if (event.key !== 'Escape') {
 				return;
 			}
-			if (refreshMenuOpen) {
-				setRefreshMenuOpen(false);
-				refreshToggleRef.current?.focus();
-			} else if (modal !== null) {
+			if (modal !== null) {
 				setModal(null);
 				setModalError('');
 				setModalBusy(false);
@@ -328,7 +313,7 @@ export function BrowserDashboard({
 		return () => {
 			document.removeEventListener('keydown', handleKey);
 		};
-	}, [refreshMenuOpen, modal, drawerRepository]);
+	}, [modal, drawerRepository]);
 
 	useEffect(() => {
 		if (!modal || modal.kind !== 'changes' || !modal.loading) {
@@ -864,13 +849,9 @@ export function BrowserDashboard({
 			openUpdateConfirmation(selections);
 		},
 		onRefreshChanged: () => {
-			setRefreshMenuOpen(false);
 			void refreshRepository(undefined, 'changed');
 		},
-		onToggleRefreshMenu: () => setRefreshMenuOpen((open) => !open),
 		onRefreshAll: () => {
-			setRefreshMenuOpen(false);
-			refreshToggleRef.current?.focus();
 			void refreshRepository(undefined, 'all');
 		},
 		onCloseDrawer: () => setDrawerRepository(null),
@@ -910,7 +891,6 @@ export function BrowserDashboard({
 			initialMeta={initialMeta}
 			{...(repositoriesHeading === undefined ? {} : {repositoriesHeading})}
 			filters={filters}
-			refreshMenuOpen={refreshMenuOpen}
 			drawerRepository={drawerRepository}
 			modal={modal}
 			modalError={modalError}
@@ -918,7 +898,8 @@ export function BrowserDashboard({
 			now={now}
 			interaction={interaction}
 			callbacks={callbacks}
-			refreshToggleRef={refreshToggleRef}
+			tableScrollRef={tableScrollRef}
+			tableScrollable={tableScrollable}
 			drawerCloseRef={drawerCloseRef}
 			modalBodyRef={modalBodyRef}
 			modalConfirmRef={modalConfirmRef}

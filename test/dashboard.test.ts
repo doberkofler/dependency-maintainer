@@ -333,7 +333,8 @@ test('renderFleetDashboard embeds a read-only shared console state and capabilit
 	const html = renderFleetDashboard(report);
 	const markup = staticMarkup(html);
 	assert.match(html, /<title>Dependency maintenance dashboard<\/title>/);
-	assert.match(markup, /fleet-owner · generated 2026-12-30 08:37 UTC/);
+	assert.match(markup, /class="fleet-details-owner">fleet-owner<\/span>/);
+	assert.match(markup, /Generated 2026-12-30 08:37 UTC/);
 	assert.match(markup, /Offline report/);
 	assert.match(markup, /id="repo-search"/);
 	assert.match(markup, /id="repo-status"/);
@@ -387,7 +388,8 @@ test('renderFleetDashboard handles an empty repository list', () => {
 	const html = renderFleetDashboard({version: 1, generatedAt: '2026-12-30T08:37:21.221Z', owner: 'fleet-owner', repositories: []});
 	const payload = embeddedPayload(html);
 	assert.deepEqual(payload.state.repositories, []);
-	assert.match(staticMarkup(html), /fleet-owner · generated 2026-12-30 08:37 UTC/);
+	assert.match(staticMarkup(html), /class="fleet-details-owner">fleet-owner<\/span>/);
+	assert.match(staticMarkup(html), /Generated 2026-12-30 08:37 UTC/);
 	assert.match(clientScript(html), /No repositories were found\./);
 	assert.doesNotThrow(() => new Script(clientScript(html)));
 });
