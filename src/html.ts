@@ -1,11 +1,8 @@
 import {renderLocalDashboard} from './dashboard.js';
+import {escapeHtml, findingLabels, sectionLabels, shortDate, statusLabels, timestamp} from './dashboardModel.js';
 import {type FleetReport, type FleetRepository, type FleetStatus} from './fleet.js';
-import {blockingProblems, type Problem, type Section} from './project.js';
+import {blockingProblems, type Problem} from './project.js';
 import {type Finding, type Report} from './scan.js';
-
-function escapeHtml(text: string): string {
-	return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
-}
 
 function problemText(problems: readonly Problem[]): string[] {
 	return problems.map(({project, message}) => `! ${project}: ${message}`);
@@ -15,25 +12,6 @@ function problemText(problems: readonly Problem[]): string[] {
 export function renderReport(report: Report, root: string): string {
 	return renderLocalDashboard(report, root);
 }
-
-const statusLabels: Record<FleetStatus, string> = {
-	updates: 'Updates available',
-	review: 'Needs review',
-	clean: 'Up to date',
-	unsupported: 'No npm/pnpm project',
-	skipped: 'Skipped',
-	error: 'Scan incomplete',
-};
-
-const findingLabels: Record<Finding['status'], string> = {
-	update: 'Update available',
-	manual: 'Needs review',
-	blocked: 'Waiting for compatibility',
-	deferred: 'Deferred',
-	linked: 'Linked',
-	unsupported: 'Unsupported',
-	acknowledged: 'Acknowledged',
-};
 
 const statusColors: Record<FleetStatus, string> = {
 	updates: '#9a6700',
@@ -57,13 +35,6 @@ const attentionRank: Record<FleetStatus, number> = {
 	skipped: 5,
 };
 
-const sectionLabels: Record<Section, string> = {
-	dependencies: 'Prod',
-	devDependencies: 'Dev',
-	optionalDependencies: 'Optional',
-	peerDependencies: 'Peer',
-};
-
 function repositoryAnchor(repository: FleetRepository): string {
 	return `repo-${repository.name}`;
 }
@@ -78,14 +49,6 @@ function statusText(status: FleetStatus): string {
 
 function badge(label: string): string {
 	return `<span style="display:inline-block;margin-left:6px;padding:0 6px;border:1px solid #d0d7de;border-radius:9px;color:#57606a;font-size:11px;font-weight:400;vertical-align:middle">${escapeHtml(label)}</span>`;
-}
-
-function timestamp(value: string): string {
-	return `${value.replace('T', ' ').slice(0, 16)} UTC`;
-}
-
-function shortDate(value: string | null): string {
-	return value === null ? '—' : value.slice(0, 10);
 }
 
 function summaryCounts(report: FleetReport): readonly {label: string; value: number}[] {

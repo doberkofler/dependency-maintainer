@@ -499,12 +499,37 @@ test('fleet check defaults to the authenticated owner and renders a digest witho
 	assert.match(html, /sample-repo/);
 	assert.match(html, /Updates available/);
 	assert.match(html, new RegExp(packageName));
-	assert.match(html, /<section id="repo-sample-repo"/);
-	assert.match(html, /<section id="repo-archived-repo"/);
-	assert.match(html, /<section id="repo-private-repo"/);
-	assert.match(html, /https:\/\/github.example\/fleet-owner\/sample-repo/);
 	assert.match(html, /Copy AI prompt/);
-	assert.match(html, /Prod · \./);
+	const embedded = html.match(/<script type="application\/json" id="dashboard-data">([\s\S]*?)<\/script>/)?.[1];
+	assert(embedded);
+	const dashboardState = z
+		.object({
+			capabilities: z.object({applyUpdates: z.boolean(), copyPromptAndCommands: z.boolean()}),
+			state: z.object({
+				repositories: z.array(
+					z.object({
+						name: z.string(),
+						url: z.string(),
+						report: z.object({
+							findings: z.array(z.object({package: z.string(), section: z.string(), project: z.string()})),
+						}),
+					}),
+				),
+			}),
+		})
+		.parse(JSON.parse(embedded));
+	assert.equal(dashboardState.capabilities.applyUpdates, false);
+	assert.equal(dashboardState.capabilities.copyPromptAndCommands, true);
+	assert.deepEqual(
+		dashboardState.state.repositories.map(({name}) => name),
+		['archived-repo', 'private-repo', 'sample-repo'],
+	);
+	const sampleHtml = dashboardState.state.repositories.find(({name}) => name === 'sample-repo');
+	assert(sampleHtml);
+	assert.equal(sampleHtml.url, 'https://github.example/fleet-owner/sample-repo');
+	assert.equal(sampleHtml.report.findings[0]?.package, packageName);
+	assert.equal(sampleHtml.report.findings[0]?.project, '.');
+	assert.equal(sampleHtml.report.findings[0]?.section, 'dependencies');
 });
 
 test('fleet report maps local working copies and verification for dashboard commands', async (context) => {
@@ -531,9 +556,27 @@ test('fleet report maps local working copies and verification for dashboard comm
 	assert.equal(sample.localPath, join(root, 'local/sample-repo'));
 	assert.deepEqual(sample.projects, [{path: '.', verify: ['npm', 'run', 'verify']}]);
 	const html = await readFile(htmlPath, 'utf8');
-	assert.ok(html.includes(join(root, 'local/sample-repo')));
-	assert.match(html, /&quot;cliEligible&quot;:true/);
-	assert.match(html, /- &#39;npm&#39; &#39;run&#39; &#39;verify&#39;/);
+	const embedded = html.match(/<script type="application\/json" id="dashboard-data">([\s\S]*?)<\/script>/)?.[1];
+	assert(embedded);
+	const dashboardState = z
+		.object({
+			state: z.object({
+				repositories: z.array(
+					z.object({
+						name: z.string(),
+						localPath: z.string().nullable(),
+						report: z.object({
+							projects: z.array(z.object({path: z.string(), verify: z.array(z.string()).nullable()})),
+						}),
+					}),
+				),
+			}),
+		})
+		.parse(JSON.parse(embedded));
+	const sampleDashboard = dashboardState.state.repositories.find(({name}) => name === 'sample-repo');
+	assert(sampleDashboard);
+	assert.equal(sampleDashboard.localPath, join(root, 'local/sample-repo'));
+	assert.deepEqual(sampleDashboard.report.projects, [{path: '.', verify: ['npm', 'run', 'verify']}]);
 });
 
 test('fleet check discovers nested local checkouts under the home discovery root', async (context) => {
@@ -700,10 +743,39 @@ test('fleet check treats deferred dependencies as up to date without demanding a
 		],
 	);
 	const html = await readFile(htmlPath, 'utf8');
-	assert.equal([...html.matchAll(/<span class="status status-clean">Up to date<\/span>/g)].length, 2);
-	assert.equal([...html.matchAll(/1 deferred/g)].length, 2);
+	const embedded = html.match(/<script type="application\/json" id="dashboard-data">([\s\S]*?)<\/script>/)?.[1];
+	assert(embedded);
+	const dashboardState = z
+		.object({
+			state: z.object({
+				repositories: z.array(
+					z.object({
+						name: z.string(),
+						report: z.object({
+							status: z.string(),
+							findings: z.array(z.object({status: z.string()})),
+						}),
+					}),
+				),
+			}),
+		})
+		.parse(JSON.parse(embedded));
+	assert.deepEqual(
+		dashboardState.state.repositories.map(({name, report: repositoryReport}) => ({name, status: repositoryReport.status})),
+		[
+			{name: 'archived-repo', status: 'skipped'},
+			{name: 'private-repo', status: 'clean'},
+			{name: 'sample-repo', status: 'clean'},
+		],
+	);
+	assert.equal(
+		dashboardState.state.repositories
+			.flatMap(({report: repositoryReport}) => repositoryReport.findings)
+			.filter(({status}) => status === 'deferred').length,
+		2,
+	);
 	assert.doesNotMatch(html, /Postponed/);
-	assert.match(html, /action-deferred">Deferred</);
+	assert.match(html, /Deferred/);
 });
 
 test('fleet applies repository scan overrides and reports each problem once', async (context) => {

@@ -7,10 +7,26 @@ import {
 	dashboardCliBlockReason,
 	dashboardCommands,
 	dashboardPrompt,
+	localDashboardRepository,
 	renderFleetDashboard,
 	renderLocalDashboard,
 	type DashboardSelection,
 } from '../src/dashboard.js';
+import {
+	dashboardTotals,
+	findingDetailRows,
+	findingLabels,
+	findingLine,
+	isSelectableFinding,
+	projectLockfile,
+	selectionPayload,
+	staticFleetDashboardCapabilities,
+	staticLocalDashboardCapabilities,
+	statusLabels,
+	verificationLines,
+	versionSummaryParts,
+	type DashboardCapabilities,
+} from '../src/dashboardModel.js';
 import {repositoryStatus, type FleetReport, type FleetRepository} from '../src/fleet.js';
 import {problem} from '../src/project.js';
 import {type Finding, type Report} from '../src/scan.js';
@@ -73,6 +89,45 @@ function selection(overrides: Partial<DashboardSelection> = {}): DashboardSelect
 		cliEligible: true,
 		...overrides,
 	};
+}
+
+type EmbeddedPayload = {
+	readonly capabilities: DashboardCapabilities;
+	readonly state: {
+		readonly version: number;
+		readonly owner: string;
+		readonly root: string;
+		readonly generatedAt: string;
+		readonly repositories: readonly {
+			readonly name: string;
+			readonly url: string;
+			readonly localPath: string | null;
+			readonly localKind: string | null;
+			readonly localReady: boolean;
+			readonly configuration: unknown;
+			readonly report: FleetRepository;
+		}[];
+		readonly jobs: readonly unknown[];
+	};
+};
+
+function embeddedPayload(html: string): EmbeddedPayload {
+	const match = html.match(/<script type="application\/json" id="dashboard-data">([\s\S]*?)<\/script>/);
+	assert(match?.[1], 'embedded dashboard state is missing');
+	return JSON.parse(match[1]) as EmbeddedPayload;
+}
+
+function staticMarkup(html: string): string {
+	const index = html.indexOf('<script type="application/json"');
+	assert.notEqual(index, -1);
+	return html.slice(0, index);
+}
+
+function clientScript(html: string): string {
+	const start = html.lastIndexOf('<script>');
+	const end = html.lastIndexOf('</script>');
+	assert(start >= 0 && end > start);
+	return html.slice(start + '<script>'.length, end);
 }
 
 test('dashboardPrompt groups selected findings by repository and project', () => {
@@ -188,7 +243,33 @@ test('dashboardCliBlockReason names manual-review packages and missing working c
 	);
 });
 
-test('renderFleetDashboard summarises dependency states and renders interactive controls', () => {
+test('shared dashboard model exposes canonical labels, version summaries, and capabilities', () => {
+	assert.equal(statusLabels.updates, 'Updates available');
+	assert.equal(statusLabels.clean, 'Up to date');
+	assert.equal(findingLabels.blocked, 'Waiting for compatibility');
+	assert.equal(findingLabels.update, 'Update');
+	const summary = versionSummaryParts(finding({id: '.:dependencies:alpha', package: 'alpha', status: 'update', target: '1.1.0'}));
+	assert.equal(summary.primary, '<span class="version">1.0.0 → 1.1.0</span>');
+	assert.equal(summary.secondary, '<span class="candidate">latest 2.0.0</span>');
+	assert.deepEqual(
+		{
+			...staticLocalDashboardCapabilities,
+		},
+		{
+			observeJobs: false,
+			refreshRepositories: false,
+			applyUpdates: false,
+			inspectChanges: false,
+			manageExclusions: false,
+			copyPromptAndCommands: true,
+			selectFindings: true,
+			filterRepositories: false,
+		},
+	);
+	assert.equal(staticFleetDashboardCapabilities.filterRepositories, true);
+});
+
+test('renderFleetDashboard embeds a read-only shared console state and capability-gated shell', () => {
 	const report: FleetReport = {
 		version: 1,
 		generatedAt: '2026-12-30T08:37:21.221Z',
@@ -198,6 +279,8 @@ test('renderFleetDashboard summarises dependency states and renders interactive 
 				name: 'sample-repo',
 				status: 'updates',
 				localPath: '/work/sample-repo',
+				localKind: 'discovered',
+				localReady: true,
 				checks: 'success',
 				latestRelease: {
 					tag: 'v1.2.3',
@@ -236,74 +319,68 @@ test('renderFleetDashboard summarises dependency states and renders interactive 
 		],
 	};
 	const html = renderFleetDashboard(report);
+	const markup = staticMarkup(html);
 	assert.match(html, /<title>Dependency maintenance dashboard<\/title>/);
-	assert.match(html, /fleet-owner · generated 2026-12-30 08:37 UTC/);
-	assert.match(html, /Compatible updates<\/span><strong class="metric-count">1<\/strong>/);
-	assert.match(html, /Manual review<\/span><strong class="metric-count">2<\/strong>/);
-	assert.match(html, /Scan errors<\/span><strong class="metric-count">1<\/strong>/);
-	assert.doesNotMatch(html, /Postponed<\/span>/);
-	assert.match(html, /1 deferred/);
-	assert.match(html, /id="select-all-updates"/);
-	assert.match(html, /id="only-problems" checked/);
-	assert.match(html, /id="repo-search"/);
-	assert.match(html, /id="copy-ai-prompt"[^>]*data-label="Copy AI prompt" disabled/);
-	assert.match(html, /id="copy-cli-commands"[^>]*data-label="Copy CLI commands" disabled/);
-	assert.match(html, /class="update-select"/);
-	assert.equal([...html.matchAll(/class="update-select"/g)].length, 2);
-	assert.match(html, /id="repo-sample-repo" class="repository" data-attention="true"/);
-	assert.match(html, /id="repo-broken-repo" class="repository" data-attention="true"/);
-	assert.match(html, /Local path: <code>\/work\/sample-repo<\/code>/);
-	assert.match(html, /Verification: npm run verify/);
-	assert.match(html, /No &quot;verify&quot; script found; using the &quot;ci&quot; script\./);
-	assert.match(html, /class="repository-select"/);
-	assert.doesNotMatch(html, /class="project-select"/);
-	assert.match(html, /data-copy-repository="sample-repo" data-copy-kind="ai"/);
-	assert.match(html, /data-copy-repository="sample-repo" data-copy-kind="cli"/);
-	assert.doesNotMatch(html, /<h4>Root project<\/h4>/);
-	assert.match(html, /<div class="project-meta">/);
-	assert.match(html, /npm · workspace root \. · package-lock\.json/);
-	assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+	assert.match(markup, /fleet-owner · generated 2026-12-30 08:37 UTC/);
+	assert.match(markup, /Offline report/);
+	assert.match(markup, /id="repo-search"/);
+	assert.match(markup, /id="repo-status"/);
+	assert.match(markup, /id="show-inactive"/);
+	assert.match(markup, /id="select-all-updates"/);
+	assert.match(markup, /id="select-whole-fleet"/);
+	assert.match(markup, /id="copy-ai-prompt"/);
+	assert.match(markup, /id="copy-cli-commands"/);
+	assert.match(markup, /id="select-cli-compatible"/);
+	assert.match(markup, /id="column-picker"/);
+	assert.match(markup, /id="repository-result-count"/);
+	assert.match(markup, /id="repository-drawer"/);
+	assert.match(markup, /id="drawer-body"/);
+	assert.match(markup, /id="selection-details"/);
+	assert.match(markup, /data-metric="updates"/);
+	assert.match(markup, /--accent: #2563eb/);
+	assert.doesNotMatch(markup, /id="refresh-changed"/);
+	assert.doesNotMatch(markup, /id="update-all"/);
+	assert.doesNotMatch(markup, /id="update-selected"/);
+	assert.doesNotMatch(markup, /id="repo-git-status"/);
+	assert.doesNotMatch(markup, /id="operation-progress"/);
+	const payload = embeddedPayload(html);
+	assert.equal(payload.capabilities.observeJobs, false);
+	assert.equal(payload.capabilities.applyUpdates, false);
+	assert.equal(payload.capabilities.copyPromptAndCommands, true);
+	assert.equal(payload.capabilities.selectFindings, true);
+	assert.equal(payload.capabilities.filterRepositories, true);
+	assert.equal(payload.state.owner, 'fleet-owner');
+	assert.equal(payload.state.generatedAt, '2026-12-30T08:37:21.221Z');
+	assert.deepEqual(
+		payload.state.repositories.map((entry) => entry.name),
+		['sample-repo', 'broken-repo'],
+	);
+	const sample = payload.state.repositories[0];
+	assert(sample);
+	assert.equal(sample.report.findings.length, 4);
+	assert.equal(sample.report.findings[1]?.package, '<script>alert(1)</script>');
+	assert.equal(sample.report.projects[0]?.verifySource, 'ci');
+	assert.equal(sample.localKind, 'discovered');
+	assert.equal(payload.state.repositories[1]?.report.problems[0]?.message, 'No npm or pnpm manager evidence.');
 	assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
-	assert.match(html, /Scan problems \(1\)<\/h4>/);
-	assert.match(html, /test\/fixtures\/broken/);
-	assert.match(html, /No npm or pnpm manager evidence\./);
-	assert.match(html, /Repository metadata/);
-	assert.match(html, /Wait for compatibility\./);
-	assert.match(html, /Peer ranges need manual review\./);
-	assert.match(html, /dashboardPrompt = function dashboardPrompt|dashboardPrompt = dashboardPrompt/);
-	assert.match(html, /navigator\.clipboard\.writeText/);
-	assert.match(html, /repository\.hidden = !attention \|\| !matches/);
-	assert.match(html, /const visible = visibleSelects\(\);/);
-	assert.match(html, /selectAll\.checked = visible\.length > 0 && activeVisible\.length === visible\.length/);
-	assert.match(html, /for \(const input of visibleSelects\(\)\)/);
-	assert.match(html, /input\.checked = false;/);
-	assert.match(html, /onlyProblems\?\.addEventListener\('change', onFilterChange\)/);
-	const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
-	assert(script);
+	assert.match(html, /\\u003cscript\\u003ealert/);
+	const script = clientScript(html);
 	assert.doesNotThrow(() => new Script(script));
-	const payloads = [...html.matchAll(/data-payload="([^"]*)"/g)].map((match) => match[1] ?? '');
-	assert.equal(payloads.length, 2);
-	const first = JSON.parse(
-		(payloads[0] ?? '')
-			.replaceAll('&quot;', '"')
-			.replaceAll('&#39;', "'")
-			.replaceAll('&lt;', '<')
-			.replaceAll('&gt;', '>')
-			.replaceAll('&amp;', '&'),
-	) as DashboardSelection;
-	assert.equal(first.localPath, '/work/sample-repo');
-	assert.equal(first.lockfile, 'package-lock.json');
-	assert.deepEqual(first.verification, ["- 'npm' 'run' 'verify'", '- Warning: No "verify" script found; using the "ci" script.']);
-	assert.equal(first.cliEligible, true);
+	assert.match(script, /const embedded = /);
+	assert.match(script, /capabilities\.applyUpdates/);
+	assert.match(script, /No repositories match the current filters/);
 });
 
 test('renderFleetDashboard handles an empty repository list', () => {
 	const html = renderFleetDashboard({version: 1, generatedAt: '2026-12-30T08:37:21.221Z', owner: 'fleet-owner', repositories: []});
-	assert.match(html, /No repositories were found\./);
-	assert.match(html, /Compatible updates<\/span><strong class="metric-count">0<\/strong>/);
+	const payload = embeddedPayload(html);
+	assert.deepEqual(payload.state.repositories, []);
+	assert.match(staticMarkup(html), /fleet-owner · generated 2026-12-30 08:37 UTC/);
+	assert.match(clientScript(html), /No repositories were found\./);
+	assert.doesNotThrow(() => new Script(clientScript(html)));
 });
 
-test('renderFleetDashboard shows project headings only for multi-project repositories and labels managed working copies', () => {
+test('renderFleetDashboard preserves multi-project repositories and managed working copies in embedded state', () => {
 	const report: FleetReport = {
 		version: 1,
 		generatedAt: '2026-12-30T08:37:21.221Z',
@@ -334,15 +411,19 @@ test('renderFleetDashboard shows project headings only for multi-project reposit
 		],
 	};
 	const html = renderFleetDashboard(report);
-	assert.doesNotMatch(html, /class="project-select"/);
-	assert.doesNotMatch(html, /Select project updates/);
-	assert.match(html, /<h4>Root project<\/h4>/);
-	assert.match(html, /<h4>apps\/web<\/h4>/);
-	assert.match(html, /Managed working copy \(created on first update\)/);
-	assert.match(html, /id="select-cli-compatible"/);
+	const payload = embeddedPayload(html);
+	const repo = payload.state.repositories[0];
+	assert(repo);
+	assert.equal(repo.localKind, 'managed');
+	assert.equal(repo.localReady, false);
+	assert.deepEqual(
+		repo.report.projects.map((project) => project.path),
+		['.', 'apps/web'],
+	);
+	assert.match(staticMarkup(html), /id="select-cli-compatible"/);
 });
 
-test('renderLocalDashboard reuses selection controls for a single checkout', () => {
+test('renderLocalDashboard uses the shared read-only console without repository filters', () => {
 	const report: Report = {
 		version: 1,
 		projects: [{path: '.', manager: 'npm', workspace: '.', lockfile: 'package-lock.json', verify: ['npm', 'run', 'verify']}],
@@ -353,24 +434,27 @@ test('renderLocalDashboard reuses selection controls for a single checkout', () 
 		problems: [problem({project: '.', code: 'scan-lockfile', message: 'Refresh the lockfile.'})],
 	};
 	const html = renderLocalDashboard(report, '/work/sample-repo');
+	const markup = staticMarkup(html);
 	assert.match(html, /<title>Dependency maintenance report<\/title>/);
-	assert.match(html, /<code>\/work\/sample-repo<\/code>/);
-	assert.match(html, /Compatible updates<\/span><strong class="metric-count">1<\/strong>/);
-	assert.match(html, /Scan problems<\/span><strong class="metric-count">1<\/strong>/);
-	assert.match(html, /<details open>/);
-	assert.doesNotMatch(html, /View on GitHub/);
-	assert.doesNotMatch(html, /Repository metadata/);
-	assert.match(html, /Local path: <code>\/work\/sample-repo<\/code>/);
-	assert.match(html, /Refresh the lockfile\./);
-	assert.match(html, /<span class="version">1\.0\.0 → 1\.1\.0<\/span><span class="candidate">latest 2\.0\.0<\/span>/);
-	assert.match(html, /&quot;cliEligible&quot;:true/);
-	assert.match(html, /data-attention="true"/);
-	const parser = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
-	assert(parser);
-	assert.doesNotThrow(() => new Script(parser));
+	assert.match(markup, /sample-repo · \/work\/sample-repo/);
+	assert.match(markup, /id="copy-ai-prompt"/);
+	assert.match(markup, /id="repository-drawer"/);
+	assert.doesNotMatch(markup, /aria-label="Repository filters"/);
+	assert.doesNotMatch(markup, /id="repo-search"/);
+	assert.doesNotMatch(markup, /id="refresh-changed"/);
+	const payload = embeddedPayload(html);
+	assert.equal(payload.capabilities.filterRepositories, false);
+	assert.equal(payload.capabilities.applyUpdates, false);
+	const repo = payload.state.repositories[0];
+	assert(repo);
+	assert.equal(repo.name, 'sample-repo');
+	assert.equal(repo.localPath, '/work/sample-repo');
+	assert.equal(repo.report.findings.length, 2);
+	assert.equal(repo.report.problems[0]?.message, 'Refresh the lockfile.');
+	assert.doesNotThrow(() => new Script(clientScript(html)));
 });
 
-test('renderLocalDashboard reports compatibility-blocked findings as up to date without offering an update', () => {
+test('localDashboardRepository reports compatibility-blocked findings as up to date without offering an update', () => {
 	const report: Report = {
 		version: 1,
 		projects: [{path: '.', manager: 'npm', workspace: '.', lockfile: 'package-lock.json', verify: ['npm', 'run', 'verify']}],
@@ -386,15 +470,18 @@ test('renderLocalDashboard reports compatibility-blocked findings as up to date 
 		],
 		problems: [],
 	};
+	const repositoryValue = localDashboardRepository(report, '/work/sample-repo');
+	assert.equal(repositoryValue.status, 'clean');
+	assert.equal(repositoryValue.totals.review, 0);
+	assert.equal(repositoryValue.totals.blocked, 1);
+	assert.equal(repositoryValue.totals.eligible, 0);
 	const html = renderLocalDashboard(report, '/work/sample-repo');
-	assert.match(html, /Manual review<\/span><strong class="metric-count">0<\/strong>/);
-	assert.match(html, /Waiting for compatibility<\/span><strong class="metric-count">1<\/strong>/);
-	assert.match(html, /<span class="status status-clean">Up to date<\/span>/);
-	assert.doesNotMatch(html, /<span class="status status-review">/);
-	assert.doesNotMatch(html, /Postpone/);
-	assert.match(html, /action-blocked">Waiting for compatibility</);
-	assert.match(html, /Blocked by typedoc@0\.28\.0 requires typescript &lt;7\./);
-	assert.doesNotMatch(html, /class="update-select"/);
+	const payload = embeddedPayload(html);
+	const repo = payload.state.repositories[0];
+	assert(repo);
+	assert.equal(repo.report.status, 'clean');
+	assert.equal(repo.report.findings[0]?.status, 'blocked');
+	assert.doesNotThrow(() => new Script(clientScript(html)));
 });
 
 test('repositoryStatus treats compatibility-blocked and deferred findings as up to date', () => {
@@ -408,7 +495,7 @@ test('repositoryStatus treats compatibility-blocked and deferred findings as up 
 	assert.equal(repositoryStatus(1, [finding({id: '.:dependencies:xlsx', package: 'xlsx', status: 'acknowledged'})], 0), 'clean');
 });
 
-test('renderFleetDashboard renders repository metadata, warnings, and non-attention states', () => {
+test('renderFleetDashboard preserves repository metadata, warnings, and non-attention states in embedded state', () => {
 	const report: FleetReport = {
 		version: 1,
 		generatedAt: '2026-12-30T08:37:21.221Z',
@@ -428,17 +515,20 @@ test('renderFleetDashboard renders repository metadata, warnings, and non-attent
 			}),
 		],
 	};
-	const html = renderFleetDashboard(report);
-	assert.match(html, /data-attention="true"/);
-	assert.match(html, /main · pushed — · CI failure · private · archived · fork/);
-	assert.match(html, /production: success \(2026-12-29\)/);
-	assert.match(html, /Metadata warnings \(2\)/);
-	assert.match(html, /Release lookup failed\./);
-	assert.match(html, /Warning only\./);
-	assert.match(html, /1 problem/);
+	const payload = embeddedPayload(renderFleetDashboard(report));
+	const repo = payload.state.repositories[0];
+	assert(repo);
+	assert.equal(repo.report.status, 'clean');
+	assert.equal(repo.report.private, true);
+	assert.equal(repo.report.fork, true);
+	assert.equal(repo.report.archived, true);
+	assert.equal(repo.report.checks, 'failure');
+	assert.equal(repo.report.deployment?.environment, 'production');
+	assert.deepEqual(repo.report.warnings, ['Release lookup failed.', 'Deployment lookup failed.']);
+	assert.equal(repo.report.problems[0]?.message, 'Warning only.');
 });
 
-test('renderFleetDashboard lists clean and unsupported projects individually', () => {
+test('renderFleetDashboard preserves clean and unsupported projects individually in embedded state', () => {
 	const report: FleetReport = {
 		version: 1,
 		generatedAt: '2026-12-30T08:37:21.221Z',
@@ -470,17 +560,23 @@ test('renderFleetDashboard lists clean and unsupported projects individually', (
 			}),
 		],
 	};
-	const html = renderFleetDashboard(report);
-	assert.match(html, /data-search="[^"]*electron-test/);
-	assert.match(html, /<h4>ollama<\/h4>/);
-	assert.match(html, /No outdated dependencies\./);
-	assert.match(html, /<h4>electron-test<\/h4>/);
-	assert.match(html, /Not scanned: No npm or pnpm manager evidence\./);
-	assert.match(html, /no manager · not scanned/);
-	assert.doesNotMatch(html, /Verification: not configured/);
+	const payload = embeddedPayload(renderFleetDashboard(report));
+	const repo = payload.state.repositories[0];
+	assert(repo);
+	assert.deepEqual(
+		repo.report.projects.map((project) => ({path: project.path, status: project.status, lockfile: project.lockfile})),
+		[
+			{path: 'ollama', status: 'supported', lockfile: 'pnpm-lock.yaml'},
+			{path: 'electron-test', status: 'unsupported', lockfile: null},
+		],
+	);
+	assert.equal(repo.report.problems[0]?.message, 'No npm or pnpm manager evidence.');
+	const script = clientScript(renderFleetDashboard(report));
+	assert.match(script, /No outdated dependencies/);
+	assert.match(script, /Not scanned: /);
 });
 
-test('renderFleetDashboard pluralises repository counts and renders fallback project metadata', () => {
+test('renderFleetDashboard preserves multi-project findings and totals for shared client rendering', () => {
 	const report: FleetReport = {
 		version: 1,
 		generatedAt: '2026-12-30T08:37:21.221Z',
@@ -506,8 +602,146 @@ test('renderFleetDashboard pluralises repository counts and renders fallback pro
 			}),
 		],
 	};
+	const payload = embeddedPayload(renderFleetDashboard(report));
+	const repo = payload.state.repositories[0];
+	assert(repo);
+	assert.equal(repo.report.findings.length, 7);
+	assert.equal(repo.report.problems.length, 2);
+	assert.equal(repo.report.totals.eligible, 2);
 	const html = renderFleetDashboard(report);
-	assert.match(html, /2 updates · 3 reviews · 2 deferred · 2 problems/);
-	assert.match(html, /unknown · no lockfile/);
-	assert.match(html, /<h4>packages\/web<\/h4>/);
+	assert.match(staticMarkup(html), /id="column-picker"/);
+	assert.doesNotMatch(staticMarkup(html), /id="update-selected"/);
+});
+
+test('shared presentation helpers cover version, detail, line, and selection payload variants', () => {
+	const updateFinding = finding({id: '.:dependencies:alpha', package: 'alpha', status: 'update', target: '1.1.0'});
+	const sameLatest = finding({id: '.:dependencies:beta', package: 'beta', status: 'update', target: '2.0.0'});
+	const manualFinding = finding({id: '.:dependencies:gamma', package: 'gamma', status: 'manual', target: '3.0.0'});
+	const declaredOnly: Finding = {
+		id: '.:dependencies:local',
+		project: '.',
+		section: 'dependencies',
+		package: 'local',
+		declared: 'file:../local',
+		status: 'linked',
+		reason: 'Linked package.',
+	};
+	assert.equal(versionSummaryParts(updateFinding).primary, '<span class="version">1.0.0 → 1.1.0</span>');
+	assert.equal(versionSummaryParts(updateFinding).secondary, '<span class="candidate">latest 2.0.0</span>');
+	assert.equal(versionSummaryParts(sameLatest).secondary, '');
+	assert.equal(versionSummaryParts(manualFinding).secondary, '<span class="candidate">candidate 3.0.0</span>');
+	assert.equal(versionSummaryParts(declaredOnly).primary, 'file:../local');
+	assert.equal(versionSummaryParts(declaredOnly).secondary, '');
+	const missingVersions = {...manualFinding, status: 'manual' as const, current: '1.0.0', latest: '2.0.0', target: '2.0.0'};
+	assert.equal(versionSummaryParts(missingVersions).secondary, '');
+	assert.deepEqual(findingDetailRows(updateFinding), [
+		['Finding ID', '.:dependencies:alpha'],
+		['Declared', '^1.0.0'],
+		['Locked', '1.0.0'],
+		['Latest', '2.0.0'],
+		['Target', '1.1.0'],
+	]);
+	assert.deepEqual(findingDetailRows(manualFinding), [
+		['Finding ID', '.:dependencies:gamma'],
+		['Declared', '^1.0.0'],
+		['Locked', '1.0.0'],
+		['Latest', '2.0.0'],
+		['Candidate', '3.0.0'],
+	]);
+	assert.deepEqual(findingDetailRows({...updateFinding, replacement: '^1.1.0'}).at(-1), ['Replacement', '^1.1.0']);
+	assert.equal(isSelectableFinding(updateFinding), true);
+	assert.equal(isSelectableFinding(manualFinding), true);
+	assert.equal(isSelectableFinding(declaredOnly), false);
+	assert.equal(
+		findingLine(updateFinding),
+		'- alpha (Dev): declared ^1.0.0, locked 1.0.0, latest 2.0.0, target 1.1.0. Update the declaration and lockfile.',
+	);
+	assert.equal(findingLine(declaredOnly), '- local (Prod): declared file:../local, locked unknown, latest unknown. Linked package.');
+	const baseProject = {
+		path: '.',
+		manager: 'npm',
+		workspace: '.',
+		lockfile: 'package-lock.json',
+		verify: ['npm', 'run', 'verify'],
+		status: 'supported' as const,
+	};
+	assert.equal(projectLockfile(baseProject), 'package-lock.json');
+	assert.equal(projectLockfile({...baseProject, workspace: null}), 'package-lock.json');
+	assert.equal(projectLockfile({...baseProject, workspace: 'packages/web'}), 'packages/web/package-lock.json');
+	assert.equal(projectLockfile({...baseProject, lockfile: null}), null);
+	assert.deepEqual(verificationLines(baseProject), ["- 'npm' 'run' 'verify'"]);
+	assert.deepEqual(verificationLines({...baseProject, verifyWarning: 'Using fallback.'}), [
+		"- 'npm' 'run' 'verify'",
+		'- Warning: Using fallback.',
+	]);
+	assert.deepEqual(verificationLines({...baseProject, verify: null}), [
+		'- Run the project’s configured checks. Local dependency-maintainer updates require a verification command in dependency-maintainer.config.json.',
+	]);
+	assert.deepEqual(verificationLines(undefined), [
+		'- Run the project’s configured checks. Local dependency-maintainer updates require a verification command in dependency-maintainer.config.json.',
+	]);
+	const localRepo = repository({name: 'local-repo', status: 'updates', url: '', localPath: null, defaultBranch: ''});
+	const payload = selectionPayload(localRepo, undefined, {...updateFinding, status: 'update' as const}, 'line');
+	assert.equal(payload.repository, 'local-repo');
+	assert.equal(payload.localPath, null);
+	assert.equal(payload.localReady, false);
+	assert.equal(payload.branch, undefined);
+	assert.equal(payload.cloneUrl, undefined);
+	assert.equal(payload.lockfile, null);
+	assert.equal(payload.cliEligible, false);
+	assert.equal(payload.verification.length, 1);
+	const hostedRepo = repository({
+		name: 'hosted-repo',
+		status: 'updates',
+		url: 'https://github.example/owner/hosted-repo/',
+		localPath: '/work/hosted-repo',
+		localKind: 'managed',
+		localReady: false,
+		defaultBranch: 'main',
+	});
+	const manualPayload = selectionPayload(
+		hostedRepo,
+		{...baseProject, workspace: 'packages/web', lockfile: 'pnpm-lock.yaml'},
+		{...manualFinding, status: 'manual' as const},
+		'line',
+	);
+	assert.equal(manualPayload.cloneUrl, 'https://github.example/owner/hosted-repo.git');
+	assert.equal(manualPayload.branch, 'main');
+	assert.equal(manualPayload.localKind, 'managed');
+	assert.equal(manualPayload.localReady, false);
+	assert.equal(manualPayload.lockfile, 'packages/web/pnpm-lock.yaml');
+	assert.equal(manualPayload.cliEligible, false);
+	const repoWithClone = repository({
+		name: 'clone-repo',
+		status: 'updates',
+		localPath: '/work/clone-repo',
+		localKind: 'configured',
+		cloneUrl: 'https://example.com/clone.git',
+	});
+	const clonePayload = selectionPayload(repoWithClone, baseProject, {...updateFinding, status: 'update' as const}, 'line');
+	assert.equal(clonePayload.cloneUrl, 'https://example.com/clone.git');
+	assert.equal(clonePayload.localReady, true);
+	assert.equal(clonePayload.cliEligible, true);
+});
+
+test('dashboardTotals counts updates, review states, compatibility blockers, and errors', () => {
+	const totals = dashboardTotals({
+		repositories: [
+			repository({
+				name: 'alpha',
+				status: 'updates',
+				findings: [
+					finding({id: 'a:u', package: 'u', status: 'update'}),
+					finding({id: 'a:m', package: 'm', status: 'manual'}),
+					finding({id: 'a:b', package: 'b', status: 'blocked'}),
+				],
+			}),
+			repository({
+				name: 'beta',
+				status: 'error',
+				findings: [finding({id: 'b:u', package: 'u2', status: 'update'}), finding({id: 'b:s', package: 's', status: 'unsupported'})],
+			}),
+		],
+	});
+	assert.deepEqual({...totals}, {updates: 2, review: 2, blocked: 1, errors: 1});
 });
